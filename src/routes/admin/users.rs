@@ -92,19 +92,45 @@ pub fn handle_users(server: &mut Server) {
                 read_txn.open_table(DEVICE_SESSIONS_TABLE),
                 read_txn.open_table(SESSIONS_TABLE),
             ) {
+                // Device mappings are optional metadata, not the source of
+                // truth for customer identity. Browser-token sessions may
+                // legitimately have no MAC mapping (including the demo flow).
+                let mut mac_by_session = std::collections::HashMap::new();
                 if let Ok(iter) = devices.iter() {
                     for item in iter {
                         let Ok((mac, session_id)) = item else { continue };
-                        let Ok(Some(value)) = sessions.get(session_id.value()) else { continue };
-                        let Ok(session) = serde_json::from_str::<crate::utils::db::Session>(value.value()) else {
+                        mac_by_session
+                            .entry(session_id.value().to_string())
+                            .or_insert_with(|| mac.value().to_string());
+                    }
+                }
+
+                if let Ok(iter) = sessions.iter() {
+                    for item in iter {
+                        let Ok((session_id, value)) = item else { continue };
+                        let Ok(session) =
+                            serde_json::from_str::<crate::utils::db::Session>(value.value())
+                        else {
                             continue;
                         };
 
                         let remaining_seconds = session.remaining_at(now);
 
+                        // The Users page lists sessions that still have time,
+                        // whether or not a device/MAC mapping exists.
+                        if remaining_seconds == 0 {
+                            continue;
+                        }
+
+                        let session_id = session_id.value().to_string();
+                        let mac = mac_by_session
+                            .get(&session_id)
+                            .cloned()
+                            .unwrap_or_else(|| "-".to_string());
+
                         all_users.push(UserWithMac {
-                            mac: mac.value().to_string(),
-                            session_id: session_id.value().to_string(),
+                            mac,
+                            session_id,
                             name: session.name,
                             ip: session.ip,
                             paused: session.paused,

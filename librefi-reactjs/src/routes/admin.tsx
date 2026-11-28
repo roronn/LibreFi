@@ -19,6 +19,7 @@ function AdminLogin() {
     const [, setLocation] = useLocation();
 
     async function login(k: string, p: string) {
+        console.log("[ADMIN AUTH DEBUG] login key matches input:", k === document.querySelector<HTMLInputElement>("#adminkey")?.value, "length:", k.length);
         setIsLoading(true);
         try {
             const encryptedPayload = await encrypt(k, p);

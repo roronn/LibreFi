@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { encrypt, getAdminKey } from "#lib/utils";
+import { adminQuery } from "#lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -19,10 +19,9 @@ export default function AdminSettings() {
     const [loadingWifi, setLoadingWifi] = useState(false);
 
     async function loadSettings() {
-        const key = getAdminKey();
-        const payload = await encrypt(key, JSON.stringify({ action: "get" }));
+        const query = adminQuery({ action: "get" });
 
-        const resQos = await fetch(`/api/admin/qos?payload=${encodeURIComponent(payload || "")}`);
+        const resQos = await fetch(`/api/admin/qos?payload=${encodeURIComponent(query)}`);
         if (resQos.ok) {
             const data = await resQos.json();
             setQos({
@@ -33,7 +32,7 @@ export default function AdminSettings() {
             });
         }
 
-        const resWifi = await fetch(`/api/admin/wifi?payload=${encodeURIComponent(payload || "")}`);
+        const resWifi = await fetch(`/api/admin/wifi?payload=${encodeURIComponent(query)}`);
         if (resWifi.ok) {
             const data = await resWifi.json();
             setWifi(data);
@@ -49,7 +48,8 @@ export default function AdminSettings() {
         setLoadingQos(true);
         const res = await fetch("/api/admin/qos", {
             method: "POST",
-            body: JSON.stringify({ payload: await encrypt(getAdminKey(), JSON.stringify(qos)) })
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(qos)
         });
         if (res.ok) {
             toast.success("Success", { position: "top-center", description: "QoS settings applied successfully." });
@@ -63,7 +63,8 @@ export default function AdminSettings() {
         setLoadingWifi(true);
         const res = await fetch("/api/admin/wifi", {
             method: "POST",
-            body: JSON.stringify({ payload: await encrypt(getAdminKey(), JSON.stringify(wifi)) })
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(wifi)
         });
         if (res.ok) {
             toast.success("Success", { position: "top-center", description: "WiFi configuration updated successfully." });

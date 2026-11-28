@@ -1,7 +1,6 @@
 import { Button } from "#components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "#components/ui/dialog";
 import { toast } from "#components/ui/toast";
-import { encrypt, getAdminKey } from "#lib/utils";
 import { Loader2, Trash2 } from "lucide-react";
 import { useState } from "react";
 
@@ -13,7 +12,8 @@ export default function DeleteVoucher({ code, getVouchers }: { code: string, get
         setLoading(true)
         const res = await fetch("/api/admin/vouchers", {
             method: "DELETE",
-            body: JSON.stringify({ payload: await encrypt(getAdminKey(), JSON.stringify({ code })) })
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ code })
         })
 
         if (res.ok) {

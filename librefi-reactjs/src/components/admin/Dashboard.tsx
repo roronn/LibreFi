@@ -6,7 +6,7 @@ import {
     HardDrive,
     Activity
 } from "lucide-react";
-import { encrypt, getAdminKey } from "#lib/utils";
+import { adminQuery } from "#lib/utils";
 import { useLocation } from "wouter";
 
 interface DashBoardT {
@@ -25,8 +25,7 @@ function AdminDashboard() {
     const [data, setData] = useState<DashBoardT | null>();
 
     async function getDashboard() {
-        const encryptedPayload = await encrypt(getAdminKey(), JSON.stringify({ "id": 1 }));
-        const res = await fetch("/api/admin/dashboard?payload=" + encodeURIComponent(encryptedPayload || ""));
+        const res = await fetch("/api/admin/dashboard?payload=" + encodeURIComponent(adminQuery({ "id": 1 })));
         if (res.ok) {
             const json = await res.json();
             setData(json)

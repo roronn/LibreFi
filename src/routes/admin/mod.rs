@@ -18,7 +18,6 @@ use vendos::handle_vendos;
 
 pub const LAN_SUBNET: &str = "10.0.";
 
-pub const LAN_SUBNET: &str = "10.0.";
 pub fn admin(server: &mut Server) {
     handle_rates(server);
     handle_vouchers(server);

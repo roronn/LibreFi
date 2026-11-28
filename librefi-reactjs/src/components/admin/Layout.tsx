@@ -8,8 +8,6 @@ import {
     User,
     SunMoonIcon,
     Shuffle,
-    LogOut,
-    ChevronRight
 } from "lucide-react";
 import { cn } from "#lib/utils";
 import { Button } from "#components/ui/button";
@@ -21,7 +19,7 @@ import {
 import { toggleTheme } from "#components/More";
 
 function AdminLayout({ children }: { children: React.ReactNode }) {
-    const [location, setLocation] = useLocation();
+    const [location] = useLocation();
 
     const navItems = [
         { path: "/dashboard", icon: HomeIcon, label: "Home" },
@@ -70,14 +68,6 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
                                     <SunMoonIcon size="17" />
                                     <span className="grow">Toggle Theme</span>
                                     <Shuffle size="17" className="mt-px" />
-                                </button>
-                                <button onClick={() => {
-                                    window.localStorage.removeItem("adminkey");
-                                    setLocation("/")
-                                }} className="w-full text-left p-3 flex gap-4 border-b border-foreground/5 cursor-pointer hover:bg-destructive/10 transition-colors duration-75 bg-destructive/5 text-destructive">
-                                    <LogOut size="17" />
-                                    <span className="grow">Logout</span>
-                                    <ChevronRight size="17" className="mt-px" />
                                 </button>
                             </div>
                         </PopoverContent>

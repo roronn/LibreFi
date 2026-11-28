@@ -14,7 +14,7 @@ import {
     DialogTitle,
 } from "../ui/dialog";
 import { useState } from "react";
-import { encrypt, formatSeconds, getAdminKey } from "#lib/utils";
+import { formatSeconds } from "#lib/utils";
 import { Button } from "../ui/button";
 
 type Voucher = {
@@ -75,25 +75,12 @@ export default function CreateEditVoucher({
         setLoading(true);
 
         try {
-            const encryptedPayload = await encrypt(
-                getAdminKey(),
-                JSON.stringify({
-                    price: numericPrice,
-                    time: numericTime,
-                    quantity: numericQuantity,
-                })
-            );
-
-            if (!encryptedPayload) {
-                throw new Error("Could not encrypt the voucher request.");
-            }
-
             const res = await fetch("/api/admin/vouchers", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify({ payload: encryptedPayload }),
+                body: JSON.stringify({ price: numericPrice, time: numericTime, quantity: numericQuantity }),
             });
 
             const json = await res.json();

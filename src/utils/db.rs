@@ -1851,16 +1851,9 @@ fn credit_vendo_payment_internal(
     }
 
     // Session credit, daily sales, transaction, and sequence commit together.
-    // Release the reservation after successful payment processing.
-    {
-        let mut reservations = write_txn
-            .open_table(VENDO_RESERVATIONS_TABLE)
-            .map_err(|e| e.to_string())?;
-
-        reservations
-            .remove(event.vendo_id.as_str())
-            .map_err(|e| e.to_string())?;
-    }
+    // Keep the reservation so this customer can continue using the same vendo
+    // for additional coin payments. It is released when the customer leaves
+    // the payment flow or the session expires.
     write_txn.commit().map_err(|e| e.to_string())?;
 
     Ok(VendoPaymentResult::Credited {
@@ -2709,12 +2702,13 @@ mod session_logic_tests {
             _ => panic!("First payment should be credited"),
         }
 
-        // A successful payment must release the reservation immediately.
-        assert!(
+        // A successful payment keeps the reservation for additional coins.
+        assert_eq!(
             get_vendo_reservation_for_vendo(&vendo_one.vendo_id)
                 .unwrap()
-                .is_none(),
-            "Successful payment must release the vendo reservation"
+                .unwrap()
+                .session_id,
+            "test-vendo-payment-session"
         );
 
         // An identical retry must not credit the session again.
@@ -2771,15 +2765,8 @@ mod session_logic_tests {
             .is_err()
         );
 
-        // A successful payment releases its reservation. A new payment
-        // requires a fresh reservation before it can be accepted.
+        // The same reservation remains valid for the next coin payment.
         set_vendo_enabled(&vendo_one.vendo_id, true).unwrap();
-        reserve_vendo_for_session(
-            &vendo_one.vendo_id,
-            "test-vendo-payment-session",
-            "test-vendo-payment-mac",
-        )
-        .unwrap();
 
         // Disabling a vendo must not block a payment that is already reserved.
         set_vendo_enabled(&vendo_one.vendo_id, false).unwrap();
@@ -2913,15 +2900,7 @@ mod session_logic_tests {
             VendoPaymentResult::Credited { .. }
         ));
 
-        // The first successful payment released the reservation.
-        // Reserve again before accepting the next payment event.
-        reserve_vendo_for_session(
-            &vendo_two.vendo_id,
-            "test-second-vendo-session",
-            "test-second-vendo-mac",
-        )
-        .unwrap();
-
+        // The first successful payment keeps the reservation for the next coin.
         // A failed payment must not consume the next sequence number.
         let second_vendo_event_two = VendoPaymentEvent {
             vendo_id: vendo_two.vendo_id.clone(),
@@ -2970,11 +2949,13 @@ mod session_logic_tests {
             25
         );
 
-        assert!(
+        assert_eq!(
             get_vendo_reservation_for_vendo(&vendo_two.vendo_id)
                 .unwrap()
-                .is_none(),
-            "Successful retry must release the reservation"
+                .unwrap()
+                .session_id,
+            "test-second-vendo-session",
+            "A successful payment must keep the customer assigned to this vendo"
         );
 
         assert!(

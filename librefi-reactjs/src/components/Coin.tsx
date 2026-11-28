@@ -71,7 +71,10 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
 
     async function loadLastVoucher() {
         const savedVoucher = localStorage.getItem("librefi_last_voucher") || "";
-        setLastVoucher(savedVoucher);
+
+        // Never show a browser-cached code until the backend confirms that it
+        // is still the current recovery credential for an active session.
+        setLastVoucher("");
         setRecoveryStatus(null);
 
         if (!savedVoucher) return;
@@ -86,14 +89,14 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
 
             if (response.ok) {
                 const data = await response.json();
-                if (typeof data.recoverable === "boolean") {
-                    setRecoveryStatus(data.recoverable);
-                    if (!data.recoverable) {
-                        // A voucher deleted from the database or superseded by
-                        // a newer credential must not remain in this browser.
-                        localStorage.removeItem("librefi_last_voucher");
-                        setLastVoucher("");
-                    }
+                if (data.recoverable === true) {
+                    setLastVoucher(savedVoucher);
+                    setRecoveryStatus(true);
+                } else if (data.recoverable === false) {
+                    // Deleted, expired, or superseded codes must not reappear.
+                    localStorage.removeItem("librefi_last_voucher");
+                    setLastVoucher("");
+                    setRecoveryStatus(false);
                 }
             }
         } catch (error) {

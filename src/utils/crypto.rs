@@ -139,6 +139,40 @@ mod vendo_crypto_tests {
     use super::*;
 
     #[test]
+    fn browser_generated_admin_payload_decrypts_with_runtime_key() {
+        use base64::Engine as _;
+
+        // One-off interoperability diagnostic. The key is read only from the
+        // local environment and is never printed or embedded in the source.
+        let secret = std::env::var("LIBREFI_KEY")
+            .expect("Set LIBREFI_KEY in this PowerShell session before running this test");
+        assert!(secret.len() >= 16, "LIBREFI_KEY must be at least 16 bytes");
+
+        let mut key = [0u8; 32];
+        let source = secret.as_bytes();
+        let length = source.len().min(32);
+        key[..length].copy_from_slice(&source[..length]);
+
+        let key_digest = Sha256::digest(key);
+        let key_fingerprint: String = key_digest
+            .iter()
+            .map(|byte| format!("{:02x}", byte))
+            .collect();
+
+        let payload = "QadoD1xMFzMFQ3RDXOknL0sihBDTxt8x/oJfuYBkLvTy88UW";
+        let encrypted = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .expect("Browser payload must be valid Base64");
+
+        eprintln!("[AES INTEROP TEST] runtime key SHA-256: {}", key_fingerprint);
+        assert_eq!(encrypted.len(), 36, "Unexpected encrypted payload length");
+        assert_eq!(
+            decrypt_payload(&encrypted, &key).expect("Rust AES-GCM must decrypt browser payload"),
+            r#"{"id":1}"#
+        );
+    }
+
+    #[test]
     fn encrypted_payload_round_trips_and_rejects_tampering() {
         let key = [0x5au8; 32];
         let plaintext = r#"{"type":"PAYMENT","amount":5}"#;

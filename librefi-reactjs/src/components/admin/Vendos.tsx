@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { encrypt, getAdminKey } from "#lib/utils";
+
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
@@ -28,18 +28,14 @@ export default function AdminVendos() {
     const [busyId, setBusyId] = useState("");
     const [credentialNotice, setCredentialNotice] = useState<CredentialNotice | null>(null);
 
-    const adminPayload = useCallback(async (value: unknown) => {
-        const encrypted = await encrypt(getAdminKey(), JSON.stringify(value));
-        if (!encrypted) throw new Error("Could not encrypt the admin request.");
-        return encrypted;
-    }, []);
+    const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
 
     const loadVendos = useCallback(async () => {
         setLoading(true);
         try {
-            const payload = await adminPayload({ action: "get" });
+            const payload = adminPayload({ action: "get" });
             const response = await fetch(
-                `/api/admin/vendos?payload=${encodeURIComponent(payload)}`
+                `/api/admin/vendos?payload=${encodeURIComponent(btoa(payload))}`
             );
             const data = await response.json();
             if (!response.ok || !data.ok) {
@@ -68,9 +64,7 @@ export default function AdminVendos() {
             const response = await fetch("/api/admin/vendos", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    payload: await adminPayload({ name: trimmedName }),
-                }),
+                body: adminPayload({ name: trimmedName }),
             });
             const data = await response.json();
             if (!response.ok || !data.ok || !data.credential) {
@@ -115,7 +109,7 @@ export default function AdminVendos() {
             const response = await fetch(endpoint, {
                 method,
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ payload: await adminPayload(payload) }),
+                body: adminPayload(payload),
             });
             const data = await response.json();
             if (!response.ok || !data.ok) {

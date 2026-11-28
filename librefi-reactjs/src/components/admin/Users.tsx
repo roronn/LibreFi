@@ -1,4 +1,4 @@
-import { encrypt, formatSeconds, getAdminKey } from "#lib/utils";
+import { adminQuery, formatSeconds } from "#lib/utils";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { Button } from "../ui/button";
 import { Trash2, Loader2 } from "lucide-react";
@@ -22,8 +22,7 @@ function AdminUsers() {
     const [deletingId, setDeletingId] = useState<string | null>(null);
 
     async function getUsers() {
-        const encryptedPayload = await encrypt(getAdminKey(), JSON.stringify({ id: 1, page }));
-        const res = await fetch("/api/admin/users?payload=" + encodeURIComponent(encryptedPayload || ""));
+        const res = await fetch("/api/admin/users?payload=" + encodeURIComponent(adminQuery({ id: 1, page })));
         if (res.ok) {
             const json = await res.json();
             setUsers(json.users);
@@ -39,12 +38,10 @@ function AdminUsers() {
         if (!window.confirm(`Permanently delete ${user.name.trim() || user.mac}? This revokes the customer's browser/device access and releases any vendo reservation.`)) return;
         setDeletingId(user.session_id);
         try {
-            const encryptedPayload = await encrypt(getAdminKey(), JSON.stringify({ session_id: user.session_id }));
-            if (!encryptedPayload) throw new Error("Could not encrypt the admin request.");
             const response = await fetch("/api/admin/users", {
                 method: "DELETE",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ payload: encryptedPayload }),
+                body: JSON.stringify({ session_id: user.session_id }),
             });
             const data = await response.json();
             if (!response.ok || !data.ok) throw new Error(data.error || `Delete failed (HTTP ${response.status})`);

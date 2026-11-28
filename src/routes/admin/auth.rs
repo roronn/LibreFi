@@ -84,7 +84,11 @@ pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
 
     // Fingerprint the key actually read by this server process for local diagnostics.
     let admin_key = key_bytes();
-    let key_fingerprint = format!("{:x}", Sha256::digest(admin_key));
+    let key_digest = Sha256::digest(admin_key);
+    let key_fingerprint: String = key_digest
+        .iter()
+        .map(|byte| format!("{:02x}", byte))
+        .collect();
 
     // Decrypt and authenticate the admin payload.
     match decrypt_payload(&encrypted, &admin_key) {

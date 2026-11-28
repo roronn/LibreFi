@@ -83,8 +83,16 @@ pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
     };
 
     // Decrypt and authenticate the admin payload.
+    // Log the underlying error for local diagnostics without logging the key or payload.
     match decrypt_payload(&encrypted, &key_bytes()) {
         Ok(j) => Ok(j),
-        Err(_) => Err((401, b"{\"error\":\"Unauthorized\"}".to_vec())),
+        Err(error) => {
+            eprintln!(
+                "[ADMIN AUTH] AES-GCM payload decryption failed (decoded bytes: {}): {}",
+                encrypted.len(),
+                error
+            );
+            Err((401, b"{\"error\":\"Unauthorized\"}".to_vec()))
+        }
     }
 }

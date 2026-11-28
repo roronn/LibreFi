@@ -1,7 +1,7 @@
-
 use crate::network::server::Request;
 use base64::Engine;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use super::{key_bytes, lan_admin_enabled, LAN_SUBNET};
 use crate::utils::crypto::decrypt_payload;
@@ -82,14 +82,18 @@ pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
         }
     };
 
+    // Fingerprint the key actually read by this server process for local diagnostics.
+    let admin_key = key_bytes();
+    let key_fingerprint = format!("{:x}", Sha256::digest(admin_key));
+
     // Decrypt and authenticate the admin payload.
-    // Log the underlying error for local diagnostics without logging the key or payload.
-    match decrypt_payload(&encrypted, &key_bytes()) {
+    match decrypt_payload(&encrypted, &admin_key) {
         Ok(j) => Ok(j),
         Err(error) => {
             eprintln!(
-                "[ADMIN AUTH] AES-GCM payload decryption failed (decoded bytes: {}): {}",
+                "[ADMIN AUTH] AES-GCM payload decryption failed (decoded bytes: {}, runtime key SHA-256: {}): {}",
                 encrypted.len(),
+                key_fingerprint,
                 error
             );
             Err((401, b"{\"error\":\"Unauthorized\"}".to_vec()))

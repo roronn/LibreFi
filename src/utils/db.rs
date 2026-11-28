@@ -297,6 +297,26 @@ pub fn generate_browser_token() -> Result<String, String> {
     generate_secure_id()
 }
 
+// Same six-character lowercase alphanumeric structure used by retail vouchers.
+// Rejection sampling avoids modulo bias while retaining OS-backed randomness.
+fn generate_voucher_code() -> Result<String, String> {
+    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
+    let mut code = String::with_capacity(6);
+
+    while code.len() < 6 {
+        let mut sample = [0u8; 1];
+        rand::rngs::OsRng
+            .try_fill_bytes(&mut sample)
+            .map_err(|e| format!("Secure voucher code generation failed: {e}"))?;
+
+        if sample[0] < 252 {
+            code.push(CHARS[(sample[0] % 36) as usize] as char);
+        }
+    }
+
+    Ok(code)
+}
+
 pub fn hash_recovery_token(token: &str) -> String {
     let digest = Sha256::digest(token.as_bytes());
     let mut output = String::with_capacity(64);
@@ -1523,8 +1543,8 @@ fn credit_session_for_payment_in_transaction(
         None => false,
     };
 
-    // The code is a bearer recovery credential, so it uses 80 bits of
-    // cryptographically secure randomness rather than ordinary voucher codes.
+    // Coin recovery vouchers use exactly the same six-character lowercase
+    // alphanumeric format as retail vouchers.
     if !has_current_coin_recovery {
         let customer_id = result_session
             .customer_id
@@ -1536,16 +1556,8 @@ fn credit_session_for_payment_in_transaction(
             .map_err(|e| e.to_string())?;
 
         let mut recovery_code = None;
-        for _ in 0..10 {
-            let random = generate_secure_id()?;
-            let code = format!(
-                "{}-{}-{}-{}-{}",
-                &random[0..4],
-                &random[4..8],
-                &random[8..12],
-                &random[12..16],
-                &random[16..20]
-            );
+        for _ in 0..100 {
+            let code = generate_voucher_code()?;
 
             if vouchers
                 .get(code.as_str())

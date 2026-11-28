@@ -14,7 +14,7 @@ import {
     DialogTitle,
 } from "../ui/dialog"
 import { useEffect, useState } from "react";
-import { encrypt, formatSeconds, getAdminKey } from "#lib/utils";
+import { formatSeconds } from "#lib/utils";
 import { Button } from "../ui/button";
 
 export default function CreateUpdateRate({ getRates, id, price, time, btn }: { getRates: () => Promise<void>, id?: number, price?: number, time?: number, btn: React.ReactElement }) {
@@ -34,7 +34,8 @@ export default function CreateUpdateRate({ getRates, id, price, time, btn }: { g
             const payload = id ? { id, price: fields.price, time: fields.time } : { price: fields.price, time: fields.time }
             const res = await fetch("/api/admin/rates", {
                 method: id ? "PUT" : "POST",
-                body: JSON.stringify({ payload: await encrypt(getAdminKey(), JSON.stringify(payload)) })
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
             })
             if (res.ok) {
                 toast.success("Success", {

@@ -141,6 +141,7 @@ mod vendo_crypto_tests {
     #[test]
     fn browser_generated_admin_payload_decrypts_with_runtime_key() {
         use base64::Engine as _;
+        use sha2::Digest as _;
 
         // One-off interoperability diagnostic. The key is read only from the
         // local environment and is never printed or embedded in the source.

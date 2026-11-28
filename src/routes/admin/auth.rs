@@ -82,6 +82,13 @@ pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
         }
     };
 
+    // Hash the decoded ciphertext so browser and server byte handling can be compared safely.
+    let payload_digest = Sha256::digest(&encrypted);
+    let payload_fingerprint: String = payload_digest
+        .iter()
+        .map(|byte| format!("{:02x}", byte))
+        .collect();
+
     // Fingerprint the key actually read by this server process for local diagnostics.
     let admin_key = key_bytes();
     let key_digest = Sha256::digest(admin_key);
@@ -95,8 +102,9 @@ pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
         Ok(j) => Ok(j),
         Err(error) => {
             eprintln!(
-                "[ADMIN AUTH] AES-GCM payload decryption failed (decoded bytes: {}, runtime key SHA-256: {}): {}",
+                "[ADMIN AUTH] AES-GCM payload decryption failed (decoded bytes: {}, payload SHA-256: {}, runtime key SHA-256: {}): {}",
                 encrypted.len(),
+                payload_fingerprint,
                 key_fingerprint,
                 error
             );

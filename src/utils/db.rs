@@ -1531,7 +1531,12 @@ fn credit_session_for_payment_in_transaction(
                 Some(value) => {
                     let voucher: Voucher =
                         serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                    voucher.used
+                    let valid_code_format = code.len() == 6
+                        && code
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
+                    valid_code_format
+                        && voucher.used
                         && voucher.price == 0.0
                         && voucher.time == 0
                         && voucher.customer_id == result_session.customer_id
@@ -2326,7 +2331,10 @@ mod session_logic_tests {
             .recovery_voucher_code
             .clone()
             .expect("First coin payment must create a recovery voucher");
-        assert_eq!(recovery_code.len(), 24);
+        assert_eq!(recovery_code.len(), 6);
+        assert!(recovery_code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()));
         {
             let read_txn = get_db().begin_read().unwrap();
             let vouchers = read_txn.open_table(VOUCHERS_TABLE).unwrap();

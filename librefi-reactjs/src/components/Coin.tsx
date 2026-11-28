@@ -88,6 +88,12 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                 const data = await response.json();
                 if (typeof data.recoverable === "boolean") {
                     setRecoveryStatus(data.recoverable);
+                    if (!data.recoverable) {
+                        // A voucher deleted from the database or superseded by
+                        // a newer credential must not remain in this browser.
+                        localStorage.removeItem("librefi_last_voucher");
+                        setLastVoucher("");
+                    }
                 }
             }
         } catch (error) {
@@ -253,7 +259,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
 
                     if (
                         typeof data.recovery_voucher === "string" &&
-                        /^[a-f0-9]{4}(?:-[a-f0-9]{4}){4}$/i.test(data.recovery_voucher)
+                        /^[a-z0-9]{6}$/.test(data.recovery_voucher)
                     ) {
                         localStorage.setItem("librefi_last_voucher", data.recovery_voucher);
                         setLastVoucher(data.recovery_voucher);

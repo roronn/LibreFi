@@ -1,4 +1,4 @@
-﻿import { encrypt, formatSeconds, getAdminKey } from "#lib/utils";
+﻿import { adminQuery, formatSeconds } from "#lib/utils";
 import { useEffect, useState } from "react";
 import {
     Table,
@@ -64,13 +64,8 @@ function AdminVouchRates() {
     const [_, setLocation] = useLocation();
 
     async function getVouchers() {
-        const encryptedPayload = await encrypt(
-            getAdminKey(),
-            JSON.stringify({ page: voucherPage })
-        );
-
         const res = await fetch(
-            "/api/admin/vouchers?payload=" + encodeURIComponent(encryptedPayload || "")
+            "/api/admin/vouchers?payload=" + encodeURIComponent(adminQuery({ page: voucherPage }))
         );
 
         if (res.ok) {
@@ -216,21 +211,12 @@ function AdminVouchRates() {
 
             pdf.save(`LibreFi-Vouchers-${date}-${selected.length}.pdf`);
 
-            const encryptedPayload = await encrypt(
-                getAdminKey(),
-                JSON.stringify({ codes: selected.map((voucher) => voucher.code) })
-            );
-
-            if (!encryptedPayload) {
-                throw new Error("PDF was created, but the download count could not be updated.");
-            }
-
             const response = await fetch("/api/admin/vouchers/pdf-download", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify({ payload: encryptedPayload }),
+                body: JSON.stringify({ codes: selected.map((voucher) => voucher.code) }),
             });
 
             const result = await response.json();

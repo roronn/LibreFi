@@ -70,7 +70,7 @@ function AdminUsers() {
                     </TableHeader>
                     <TableBody>
                         {users?.map((user) => (
-                            <TableRow key={user.mac}>
+                            <TableRow key={user.session_id}>
                                 <TableCell className="text-xs font-bold">{user.mac}</TableCell>
                                 <TableCell className="text-sm">{user.ip}</TableCell>
                                 <TableCell className="text-sm">{user.name.trim() === "" ? "_" : user.name}</TableCell>

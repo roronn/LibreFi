@@ -242,11 +242,15 @@ pub fn backfill_vendo_payment_dedup_index() -> Result<usize, String> {
             .map_err(|error| error.to_string())?;
 
         for (key, fingerprint) in entries {
-            match dedup
+            // Copy the value out of redb's read guard before inserting, so the
+            // immutable table borrow ends before the mutable operation.
+            let existing_fingerprint = dedup
                 .get(key.as_str())
                 .map_err(|error| error.to_string())?
-            {
-                Some(existing) if existing.value() != fingerprint.as_str() => {
+                .map(|existing| existing.value().to_string());
+
+            match existing_fingerprint {
+                Some(existing) if existing != fingerprint => {
                     return Err("Existing payment deduplication fingerprint does not match transaction history".to_string());
                 }
                 Some(_) => {}

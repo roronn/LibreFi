@@ -21,6 +21,7 @@ pub struct Asset;
 
 pub struct Request {
     pub body: Vec<u8>,
+    pub method: String,
     pub ip: String,
     pub query: String,
     pub headers: HashMap<String, String>,
@@ -215,6 +216,7 @@ fn handle_request(
 ) -> Response {
     let req = Request {
         body,
+        method: method.to_string(),
         ip: ip.to_string(),
         query: query.to_string(),
         headers: headers.clone(),

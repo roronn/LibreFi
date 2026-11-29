@@ -12,7 +12,7 @@ import {
     PlayIcon,
     Ticket
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { UserType } from ".././types/user";
 import { toast } from "#components/ui/toast";
 import {
@@ -105,8 +105,21 @@ function User() {
         }
     }, []);
 
+    // React StrictMode can replay mount effects during development.
+    // Keep customer identity recovery and /api/init single-flight so two
+    // simultaneous attempts cannot both reuse a revoked IndexedDB key.
+    const initInFlight = useRef<Promise<void> | null>(null);
+
     useEffect(() => {
-        init();
+        if (initInFlight.current) return;
+
+        const pending = init();
+        initInFlight.current = pending;
+        void pending.finally(() => {
+            if (initInFlight.current === pending) {
+                initInFlight.current = null;
+            }
+        });
     }, [init]);
 
     useEffect(() => {

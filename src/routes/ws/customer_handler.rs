@@ -293,9 +293,19 @@ async fn handle_customer_socket(mut socket: WebSocket) {
 
                         match reserve_vendo_for_customer_session(&vendo_id, &session_id) {
                             Ok(reservation) => {
+                                let vendo_name = match get_vendo(&reservation.vendo_id) {
+                                    Ok(Some(vendo)) => vendo.name,
+                                    Ok(None) => String::new(),
+                                    Err(error) => {
+                                        eprintln!("Failed to load selected vendo name: {}", error);
+                                        String::new()
+                                    }
+                                };
+
                                 if send_json(&mut socket, json!({
                                     "type": "VENDO_ASSIGNED",
                                     "vendo_id": reservation.vendo_id,
+                                    "vendo_name": vendo_name,
                                 })).await.is_err() {
                                     break;
                                 }

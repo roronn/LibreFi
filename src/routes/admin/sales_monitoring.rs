@@ -2,9 +2,10 @@ use super::auth::parse_admin_payload;
 use crate::network::server::Server;
 use crate::utils::db::{
     get_db, Vendo, VendoTransaction, Voucher, VENDOS_TABLE, VENDO_TRANSACTIONS_TABLE,
-    VOUCHERS_TABLE,
+    VENDO_SALES_ARCHIVE_TABLE, VOUCHERS_TABLE,
 };
 use redb::{ReadableDatabase, ReadableTable};
+use crate::utils::sales_retention::{archive_and_prune_expired_coin_transactions, DailySalesArchive};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -123,6 +124,12 @@ pub fn handle_sales_monitoring(server: &mut Server) {
         let today_days = (local_now / 86_400) as i64;
         let today = civil_from_days(today_days);
         let selected_start = period_start_day(period, today, today_days);
+
+        // Run bounded retention maintenance on dashboard refresh as well as startup.
+        // Failure is logged and leaves detailed records intact for this report.
+        if let Err(error) = archive_and_prune_expired_coin_transactions(now) {
+            eprintln!("Sales retention maintenance failed; preserving detailed records: {}", error);
+        }
         let week_start = today_days - (today_days + 3).rem_euclid(7);
         let month_start = days_from_civil(today.year, today.month, 1);
 
@@ -167,7 +174,26 @@ pub fn handle_sales_monitoring(server: &mut Server) {
         let mut voucher_month = 0.0;
         let mut coin_selected = 0.0;
         let mut voucher_selected = 0.0;
+        let mut archived_coin_total = 0.0;
+        let mut archived_coin_transactions = 0u64;
+        let mut coin_all_time = 0.0;
+        let mut voucher_all_time = 0.0;
         let mut history = Vec::<(u64, HistoryItem)>::new();
+
+
+        // Load compact historical coin aggregates. These cover only dates whose
+        // detailed coin rows were atomically archived and pruned.
+        if let Ok(table) = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE) {
+            if let Ok(iter) = table.iter() {
+                for entry in iter {
+                    let Ok((key, value)) = entry else { continue };
+                    let Ok(archive) = serde_json::from_str::<DailySalesArchive>(value.value()) else { continue };
+                    if archive.day != key.value() { continue; }
+                    archived_coin_total += archive.coin_total as f64;
+                    archived_coin_transactions = archived_coin_transactions.saturating_add(archive.coin_transactions);
+                }
+            }
+        }
 
         if let Ok(table) = read_txn.open_table(VENDO_TRANSACTIONS_TABLE) {
             if let Ok(iter) = table.iter() {
@@ -178,6 +204,7 @@ pub fn handle_sales_monitoring(server: &mut Server) {
                     let day = transaction.received_at.saturating_add(PH_OFFSET_SECONDS) / 86_400;
                     let day = day as i64;
                     let amount = transaction.amount as f64;
+                    coin_all_time += amount;
                     if day == today_days { coin_today += amount; }
                     if day >= week_start && day <= today_days { coin_week += amount; }
                     if day >= month_start && day <= today_days { coin_month += amount; }
@@ -214,6 +241,7 @@ pub fn handle_sales_monitoring(server: &mut Server) {
                     if !voucher.used || !voucher.price.is_finite() || voucher.price <= 0.0 { continue; }
                     let day = (redeemed_at.saturating_add(PH_OFFSET_SECONDS) / 86_400) as i64;
                     let amount = voucher.price;
+                    voucher_all_time += amount;
                     if day == today_days { voucher_today += amount; }
                     if day >= week_start && day <= today_days { voucher_week += amount; }
                     if day >= month_start && day <= today_days { voucher_month += amount; }
@@ -277,7 +305,12 @@ pub fn handle_sales_monitoring(server: &mut Server) {
                 "coin_week": coin_week,
                 "voucher_week": voucher_week,
                 "coin_month": coin_month,
-                "voucher_month": voucher_month
+                "voucher_month": voucher_month,
+                "archived_coin": archived_coin_total,
+                "archived_coin_transactions": archived_coin_transactions,
+                "all_time_coin": archived_coin_total + coin_all_time,
+                "all_time_voucher": voucher_all_time,
+                "all_time_total": archived_coin_total + coin_all_time + voucher_all_time
             },
             "daily_sales": daily_sales,
             "per_vendo": vendo_sales,

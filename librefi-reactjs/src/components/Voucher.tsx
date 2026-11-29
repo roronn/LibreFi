@@ -31,7 +31,7 @@ function Voucher({
         if (!open) return;
 
         const savedVoucher = localStorage.getItem("librefi_last_voucher") || "";
-        setLastVoucher(savedVoucher);
+        setLastVoucher("");
         setRecoveryStatus(null);
 
         if (!savedVoucher) return;
@@ -50,12 +50,24 @@ function Voucher({
             if (!res.ok) return;
 
             const json = await res.json();
+            const status = typeof json.status === "string" ? json.status : null;
 
-            if (typeof json.recoverable === "boolean") {
-                setRecoveryStatus(json.recoverable);
+            if (json.recoverable === true || status === "pending") {
+                setLastVoucher(savedVoucher);
+                setRecoveryStatus(json.recoverable === true);
+            } else if (["invalid", "expired", "superseded"].includes(status || "")) {
+                localStorage.removeItem("librefi_last_voucher");
+                setLastVoucher("");
+                setRecoveryStatus(false);
+            } else if (json.recoverable === false) {
+                // Older backend responses cannot distinguish pending from
+                // invalid, so preserve the voucher rather than lose recovery.
+                setLastVoucher(savedVoucher);
+                setRecoveryStatus(false);
             }
         } catch {
-            // Do not show an expired-session message when the status check fails.
+            // Keep the voucher in localStorage, but do not display it until
+            // the backend can confirm its current status.
         } finally {
             setIsCheckingRecovery(false);
         }
@@ -160,7 +172,7 @@ function Voucher({
 
                                 {recoveryStatus === false && (
                                     <p className="mt-2">
-                                        This voucher is not currently eligible for recovery. If you disconnected recently, wait until the seven-minute grace period has passed. If your session expired, purchase a new voucher or insert coins.
+                                        This voucher is saved. You can use it to recover your session after disconnecting and waiting seven minutes.
                                     </p>
                                 )}
                             </div>

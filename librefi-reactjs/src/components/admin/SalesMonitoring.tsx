@@ -3,8 +3,6 @@ import { CalendarDays, Coins, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import { adminQuery } from "#lib/utils";
 import { Button } from "../ui/button";
 
-type Period = "month" | "week";
-
 interface SalesTotals {
     selected_period: number;
     today: number;
@@ -14,6 +12,13 @@ interface SalesTotals {
     voucher_selected_period: number;
     coin_today: number;
     voucher_today: number;
+}
+
+interface MonthlyTotal {
+    month: string;
+    coin: number;
+    voucher: number;
+    total: number;
 }
 
 interface DailyTotal {
@@ -44,7 +49,8 @@ interface SalesTransaction {
 
 interface SalesReport {
     ok: boolean;
-    period: Period;
+    period: "month";
+    monthly_sales: MonthlyTotal[];
     currency: string;
     totals: SalesTotals;
     daily_sales: DailyTotal[];
@@ -57,7 +63,6 @@ interface SalesReport {
 const money = (value: number) => "₱" + (Number(value) || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function AdminSalesMonitoring() {
-    const [period, setPeriod] = useState<Period>("month");
     const [report, setReport] = useState<SalesReport | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
@@ -67,7 +72,7 @@ function AdminSalesMonitoring() {
         setError("");
         try {
             const payload = encodeURIComponent(adminQuery({ id: 1 }));
-            const response = await fetch(`/api/admin/sales-monitoring?period=${period}&payload=${payload}`);
+            const response = await fetch(`/api/admin/sales-monitoring?payload=${payload}`);
             if (!response.ok) {
                 if (response.status === 401 || response.status === 403) {
                     window.location.href = "/admin";
@@ -83,7 +88,7 @@ function AdminSalesMonitoring() {
         } finally {
             setLoading(false);
         }
-    }, [period]);
+    }, []);
 
     useEffect(() => {
         loadReport();
@@ -98,15 +103,9 @@ function AdminSalesMonitoring() {
                     <CalendarDays size={17} />
                     <span>Sales reporting period</span>
                 </div>
-                <div className="flex items-center gap-2">
-                    <div className="flex rounded-full border border-border p-1">
-                        <button onClick={() => setPeriod("month")} className={`rounded-full px-4 py-2 text-sm ${period === "month" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Monthly</button>
-                        <button onClick={() => setPeriod("week")} className={`rounded-full px-4 py-2 text-sm ${period === "week" ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>Weekly</button>
-                    </div>
-                    <Button size="icon" variant="outline" onClick={loadReport} disabled={loading} aria-label="Refresh sales report">
-                        <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
-                    </Button>
-                </div>
+                <Button size="icon" variant="outline" onClick={loadReport} disabled={loading} aria-label="Refresh sales report">
+                    <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+                </Button>
             </div>
 
             {error && <div className="rounded-xl border border-destructive/30 p-4 text-sm text-destructive">{error}</div>}
@@ -114,7 +113,7 @@ function AdminSalesMonitoring() {
             {report && <>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="rounded-2xl border border-border p-5">
-                        <p className="text-sm text-muted-foreground">Total sales · {period === "month" ? "This month" : "This week"}</p>
+                        <p className="text-sm text-muted-foreground">Total sales · This month</p>
                         <p className="mt-2 text-3xl font-bold">{money(report.totals.selected_period)}</p>
                         <p className="mt-2 text-xs text-muted-foreground">Coins + first-time voucher redemptions</p>
                     </div>
@@ -129,6 +128,42 @@ function AdminSalesMonitoring() {
                         <p className="mt-1 text-lg font-semibold">Vouchers: {money(report.totals.voucher_selected_period)}</p>
                     </div>
                 </div>
+
+                <section className="rounded-2xl border border-border p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <h2 className="font-semibold">Sales · Last 4 months</h2>
+                            <p className="mt-1 text-xs text-muted-foreground">Monthly totals, split into coin payments and voucher redemptions.</p>
+                        </div>
+                        <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-primary" />Coins</span>
+                            <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />Vouchers</span>
+                        </div>
+                    </div>
+                    <div className="mt-5 grid grid-cols-4 gap-2 sm:gap-4">
+                        {(() => {
+                            const maxTotal = Math.max(1, ...report.monthly_sales.map(item => item.total));
+                            return report.monthly_sales.map(item => (
+                                <div key={item.month} className="min-w-0 text-center">
+                                    <p className="truncate text-[11px] font-medium tabular-nums sm:text-xs">{money(item.total)}</p>
+                                    <div className="mt-2 flex h-36 items-end justify-center gap-1 border-b border-border px-1">
+                                        <div
+                                            className="w-5 rounded-t-sm bg-primary sm:w-7"
+                                            style={{ height: `${item.coin > 0 ? Math.max(2, item.coin / maxTotal * 100) : 0}%` }}
+                                            title={`Coins: ${money(item.coin)}`}
+                                        />
+                                        <div
+                                            className="w-5 rounded-t-sm bg-emerald-500 sm:w-7"
+                                            style={{ height: `${item.voucher > 0 ? Math.max(2, item.voucher / maxTotal * 100) : 0}%` }}
+                                            title={`Vouchers: ${money(item.voucher)}`}
+                                        />
+                                    </div>
+                                    <p className="mt-2 truncate text-[11px] text-muted-foreground sm:text-xs">{item.month}</p>
+                                </div>
+                            ));
+                        })()}
+                    </div>
+                </section>
 
                 <section className="rounded-2xl border border-border overflow-hidden">
                     <div className="p-4 border-b border-border flex items-center justify-between">

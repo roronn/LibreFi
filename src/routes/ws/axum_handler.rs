@@ -636,6 +636,90 @@ mod auth_smoke_tests {
                         .expect("Customer session should remain available");
                     assert_eq!(session.remaining_seconds, 160);
 
+                    // A lost acknowledgment may cause the vendo to retry the
+                    // exact event. The server must report it as a duplicate
+                    // without crediting the customer a second time.
+                    let duplicate_plaintext = serde_json::json!({
+                        "type": "PAYMENT",
+                        "event_id": event_id.clone(),
+                        "sequence": 1,
+                        "amount": 10,
+                        "pulse_count": 1,
+                        "device_timestamp": 1,
+                    }).to_string();
+                    let duplicate_encrypted =
+                        encrypt_payload(&duplicate_plaintext, &session_key).unwrap();
+                    let duplicate_envelope = serde_json::json!({
+                        "type": "ENCRYPTED",
+                        "payload": STANDARD.encode(duplicate_encrypted),
+                    });
+                    client.send(Message::Text(duplicate_envelope.to_string().into())).unwrap();
+
+                    let duplicate_response_text = match client.read().unwrap() {
+                        Message::Text(text) => text.to_string(),
+                        other => panic!("Vendo {index}: expected duplicate response, received {other:?}"),
+                    };
+                    let duplicate_response: serde_json::Value =
+                        serde_json::from_str(&duplicate_response_text).unwrap();
+                    assert_eq!(duplicate_response["type"], "ENCRYPTED");
+                    let duplicate_bytes = STANDARD
+                        .decode(duplicate_response["payload"].as_str().unwrap())
+                        .unwrap();
+                    let duplicate_result: serde_json::Value = serde_json::from_str(
+                        &decrypt_payload(&duplicate_bytes, &session_key).unwrap(),
+                    ).unwrap();
+                    assert_eq!(duplicate_result["type"], "PAYMENT_DUPLICATE");
+                    assert_eq!(duplicate_result["event_id"], event_id);
+
+                    assert_eq!(
+                        get_session(&session_id).unwrap().unwrap().remaining_seconds,
+                        160,
+                        "Retrying an identical event must not add time twice"
+                    );
+
+                    // A distinct event with the next sequence must still be
+                    // accepted, proving that duplicate retries do not consume
+                    // the next sequence number or release the reservation.
+                    let next_event_id = format!("{event_id}-second");
+                    let next_plaintext = serde_json::json!({
+                        "type": "PAYMENT",
+                        "event_id": next_event_id,
+                        "sequence": 2,
+                        "amount": 10,
+                        "pulse_count": 1,
+                        "device_timestamp": 2,
+                    }).to_string();
+                    let next_encrypted = encrypt_payload(&next_plaintext, &session_key).unwrap();
+                    let next_envelope = serde_json::json!({
+                        "type": "ENCRYPTED",
+                        "payload": STANDARD.encode(next_encrypted),
+                    });
+                    client.send(Message::Text(next_envelope.to_string().into())).unwrap();
+
+                    let next_response_text = match client.read().unwrap() {
+                        Message::Text(text) => text.to_string(),
+                        other => panic!("Vendo {index}: expected second payment response, received {other:?}"),
+                    };
+                    let next_response: serde_json::Value =
+                        serde_json::from_str(&next_response_text).unwrap();
+                    assert_eq!(next_response["type"], "ENCRYPTED");
+                    let next_bytes = STANDARD
+                        .decode(next_response["payload"].as_str().unwrap())
+                        .unwrap();
+                    let next_result: serde_json::Value = serde_json::from_str(
+                        &decrypt_payload(&next_bytes, &session_key).unwrap(),
+                    ).unwrap();
+                    assert_eq!(next_result["type"], "PAYMENT_ACCEPTED");
+                    assert_eq!(next_result["event_id"], next_event_id);
+                    assert_eq!(next_result["sequence"], 2);
+                    assert_eq!(next_result["credited_seconds"], 60);
+
+                    assert_eq!(
+                        get_session(&session_id).unwrap().unwrap().remaining_seconds,
+                        220,
+                        "The next unique payment should be credited exactly once"
+                    );
+
                     let _ = client.close(None);
                 }));
             }

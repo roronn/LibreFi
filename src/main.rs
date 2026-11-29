@@ -40,6 +40,12 @@ fn main() {
         utils::setup_captive_portal::restore_qos_settings();
     }
 
+    if let Err(error) = utils::sales_retention::archive_and_prune_expired_coin_transactions(
+        utils::db::current_timestamp(),
+    ) {
+        eprintln!("Sales retention maintenance failed; detailed records were preserved: {}", error);
+    }
+
     if let Err(error) = utils::db::mark_all_customer_sessions_disconnected() {
         eprintln!("Failed to restore customer disconnect state: {}", error);
     }

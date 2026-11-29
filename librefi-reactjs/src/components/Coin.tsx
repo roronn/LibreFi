@@ -170,6 +170,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                     clearTimeout(timeoutId);
                     toast.dismiss(loadingToast);
                     setVendoOptions(options);
+                    setAssignedVendoName("");
                     setIsSelectingVendo(false);
                     setIsChoosingVendo(true);
                     setIsOpen(true);
@@ -311,6 +312,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
             setIsOpen(false);
             setTotalCoins(0);
             setVendoOptions([]);
+            setAssignedVendoName("");
             setIsChoosingVendo(false);
             setIsSelectingVendo(false);
 

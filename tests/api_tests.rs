@@ -28,15 +28,15 @@ fn admin_get(url: &str) -> ureq::Result<ureq::Response> {
 }
 
 fn admin_post(url: &str, payload: Value) -> ureq::Result<ureq::Response> {
-    ureq::post(url).set("Cookie", admin_cookie()).send_json(payload)
+    ureq::post(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
 }
 
 fn admin_put(url: &str, payload: Value) -> ureq::Result<ureq::Response> {
-    ureq::put(url).set("Cookie", admin_cookie()).send_json(payload)
+    ureq::put(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
 }
 
 fn admin_delete(url: &str, payload: Value) -> ureq::Result<ureq::Response> {
-    ureq::delete(url).set("Cookie", admin_cookie()).send_json(payload)
+    ureq::delete(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
 }
 
 fn query_payload(payload: Value) -> String {

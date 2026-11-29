@@ -4,7 +4,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toast } from "../ui/toast";
-import { Copy, Loader2, Plus, RefreshCw, RotateCw, ShieldOff, Trash2 } from "lucide-react";
+import { Copy, Loader2, Pencil, Plus, RefreshCw, RotateCw, ShieldOff, Trash2 } from "lucide-react";
 
 type Vendo = {
     vendo_id: string;
@@ -147,6 +147,37 @@ export default function AdminVendos() {
         }
     }
 
+    async function renameVendo(vendo: Vendo) {
+        const nextName = window.prompt("Enter a new name for this vendo:", vendo.name);
+        if (nextName === null || nextName.trim() === vendo.name) return;
+
+        setBusyId(vendo.vendo_id);
+        try {
+            const response = await fetch("/api/admin/vendos/rename", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({ vendo_id: vendo.vendo_id, name: nextName }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) {
+                throw new Error(data.error || `Rename failed (HTTP ${response.status})`);
+            }
+
+            toast.success("Vendo renamed", {
+                position: "top-center",
+                description: `Name updated to "${data.vendo.name}".`,
+            });
+            await loadVendos();
+        } catch (error) {
+            toast.error("Could not rename vendo", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Network error.",
+            });
+        } finally {
+            setBusyId("");
+        }
+    }
+
     async function copyCredential() {
         if (!credentialNotice) return;
         try {
@@ -256,6 +287,14 @@ export default function AdminVendos() {
                                     </p>
                                 </div>
                                 <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busyId === vendo.vendo_id}
+                                        onClick={() => void renameVendo(vendo)}
+                                    >
+                                        <Pencil className="mr-1" size={14} /> Rename
+                                    </Button>
                                     <Button
                                         size="sm"
                                         variant="outline"

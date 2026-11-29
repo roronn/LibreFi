@@ -197,4 +197,22 @@ mod vendo_connection_tests {
         assert!(unregister_vendo_connection(&vendo_id, second));
         assert!(!is_vendo_online(&vendo_id));
     }
+
+    #[test]
+    fn admin_delete_invalidates_connection_only_after_success() {
+        static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(1);
+        let test_id = NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let vendo_id = format!("test-vendo-delete-{test_id}");
+
+        register_vendo_connection(&vendo_id);
+
+        let failed: Result<(), &str> =
+            delete_vendo_connection(&vendo_id, || Err("simulated database failure"));
+        assert_eq!(failed, Err("simulated database failure"));
+        assert!(is_vendo_online(&vendo_id));
+
+        let deleted = delete_vendo_connection(&vendo_id, || Ok::<(), &str>(()));
+        assert_eq!(deleted, Ok(()));
+        assert!(!is_vendo_online(&vendo_id));
+    }
 }

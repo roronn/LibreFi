@@ -128,6 +128,12 @@ async function getOrCreateKeyPair(): Promise<CustomerKeyPair | null> {
     }
 }
 
+class CustomerIdentityHttpError extends Error {
+    constructor(public readonly status: number) {
+        super(`Customer identity request failed (${status})`);
+    }
+}
+
 async function postJson<T>(path: string, body: unknown): Promise<T> {
     const response = await fetch(path, {
         method: "POST",
@@ -136,7 +142,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     });
 
     if (!response.ok) {
-        throw new Error(`Customer identity request failed (${response.status})`);
+        throw new CustomerIdentityHttpError(response.status);
     }
 
     return response.json() as Promise<T>;
@@ -163,13 +169,27 @@ export async function authenticateStoredCustomerKey(): Promise<string | null> {
     if (!pair) return null;
 
     const publicKey = toHex(pair.publicKey);
-    const issued = await postJson<{
-        challenge_id: string;
-        challenge: string;
-    }>("/api/customer/key/challenge", {
-        purpose: "authenticate",
-        public_key: publicKey
-    });
+    let issued: { challenge_id: string; challenge: string };
+
+    try {
+        issued = await postJson<{
+            challenge_id: string;
+            challenge: string;
+        }>("/api/customer/key/challenge", {
+            purpose: "authenticate",
+            public_key: publicKey
+        });
+    } catch (error) {
+        // A 401 here means the stored public key is missing, revoked, or
+        // otherwise inactive. It cannot recover a session anymore. Remove
+        // only this unusable local key so init can use the browser token and
+        // enroll a fresh key for the current session.
+        if (error instanceof CustomerIdentityHttpError && error.status === 401) {
+            await clearStoredCustomerKey();
+            return null;
+        }
+        throw error;
+    }
 
     const signature = await signChallenge(
         pair, "authenticate", issued.challenge_id, issued.challenge

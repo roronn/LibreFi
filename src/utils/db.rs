@@ -1020,6 +1020,39 @@ pub fn set_vendo_enabled(vendo_id: &str, enabled: bool) -> Result<Vendo, String>
 
     Ok(vendo)
 }
+pub fn rename_vendo(vendo_id: &str, name: &str) -> Result<Vendo, String> {
+    let name = name.trim();
+
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err("Vendo name must contain between 1 and 64 characters".to_string());
+    }
+
+    if name.chars().any(|character| character.is_control()) {
+        return Err("Vendo name contains invalid characters".to_string());
+    }
+
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let mut vendos = write_txn
+        .open_table(VENDOS_TABLE)
+        .map_err(|error| error.to_string())?;
+
+    let mut vendo: Vendo = match vendos.get(vendo_id).map_err(|error| error.to_string())? {
+        Some(value) => serde_json::from_str(value.value()).map_err(|error| error.to_string())?,
+        None => return Err("Vendo not found".to_string()),
+    };
+
+    vendo.name = name.to_string();
+    let vendo_json = serde_json::to_string(&vendo).map_err(|error| error.to_string())?;
+    vendos
+        .insert(vendo_id, vendo_json.as_str())
+        .map_err(|error| error.to_string())?;
+
+    drop(vendos);
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(vendo)
+}
+
 pub fn release_vendo_reservation(
     session_id: &str,
     mac: &str,

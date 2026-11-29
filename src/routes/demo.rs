@@ -2,11 +2,133 @@ use crate::network::server::{Request, Response, Server};
 use crate::utils::db::{
     convert_amount_to_time, credit_vendo_payment_for_session, current_timestamp,
     find_session_by_browser_token, generate_secure_id, get_vendo,
-    get_vendo_reservation_for_session, list_vendos, next_vendo_payment_sequence,
-    VendoPaymentEvent, VendoPaymentResult,
+    get_vendo_auth_verifier, get_vendo_reservation_for_session, list_vendos,
+    next_vendo_payment_sequence, VendoPaymentEvent, VendoPaymentResult,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use serde_json::json;
+use std::{
+    collections::HashSet,
+    sync::{LazyLock, Mutex},
+    thread,
+    time::Duration,
+};
+use tungstenite::{connect, Message};
+
+static DEMO_AGENT_IDS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Starts one local WebSocket device agent for every enabled dummy/test vendo.
+/// Each agent performs the same HELLO/CHALLENGE/AUTH handshake as a physical device.
+pub fn start_demo_vendo_agents(port: u16) {
+    let vendos = match list_vendos() {
+        Ok(vendos) => vendos,
+        Err(error) => {
+            eprintln!("[DEMO] Could not list vendos for auto-connect: {}", error);
+            return;
+        }
+    };
+
+    for vendo in vendos {
+        if !vendo.enabled || !is_demo_vendo(&vendo.name) {
+            continue;
+        }
+
+        let mut agents = DEMO_AGENT_IDS.lock().unwrap();
+        if !agents.insert(vendo.vendo_id.clone()) {
+            continue;
+        }
+
+        let vendo_id = vendo.vendo_id;
+        thread::spawn(move || loop {
+            match demo_vendo_agent_session(port, &vendo_id) {
+                Ok(()) => {
+                    eprintln!("[DEMO] Vendo {} disconnected; reconnecting", vendo_id);
+                }
+                Err(error) => {
+                    eprintln!("[DEMO] Vendo {} connection failed: {}; retrying", vendo_id, error);
+                }
+            }
+            thread::sleep(Duration::from_secs(2));
+        });
+    }
+}
+
+fn demo_vendo_agent_session(port: u16, vendo_id: &str) -> Result<(), String> {
+    let vendo = get_vendo(vendo_id)?
+        .ok_or_else(|| "Vendo registration no longer exists".to_string())?;
+    if !vendo.enabled || !is_demo_vendo(&vendo.name) {
+        return Err("Vendo is disabled or is not a demo vendo".to_string());
+    }
+
+    let verifier = get_vendo_auth_verifier(vendo_id)?
+        .ok_or_else(|| "Vendo credential is missing or revoked".to_string())?;
+
+    let (mut socket, _) = connect(format!("ws://127.0.0.1:{}/ws/vendo", port))
+        .map_err(|error| error.to_string())?;
+
+    socket
+        .send(Message::Text(json!({
+            "type": "HELLO",
+            "vendo_id": vendo_id,
+        }).to_string().into()))
+        .map_err(|error| error.to_string())?;
+
+    let challenge_text = match socket.read().map_err(|error| error.to_string())? {
+        Message::Text(text) => text.to_string(),
+        other => return Err(format!("Expected CHALLENGE, received {:?}", other)),
+    };
+    let challenge_message: serde_json::Value =
+        serde_json::from_str(&challenge_text).map_err(|error| error.to_string())?;
+    if challenge_message["type"] != "CHALLENGE" {
+        return Err("Server did not issue an authentication challenge".to_string());
+    }
+
+    let challenge_bytes = STANDARD
+        .decode(
+            challenge_message["challenge"]
+                .as_str()
+                .ok_or_else(|| "Challenge payload is missing".to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+    let challenge: [u8; 32] = challenge_bytes
+        .try_into()
+        .map_err(|_| "Challenge must contain 32 bytes".to_string())?;
+
+    let proof = crate::utils::crypto::vendo_auth_proof(&verifier, vendo_id, &challenge)?;
+    socket
+        .send(Message::Text(json!({
+            "type": "AUTH",
+            "proof": STANDARD.encode(proof),
+        }).to_string().into()))
+        .map_err(|error| error.to_string())?;
+
+    let auth_text = match socket.read().map_err(|error| error.to_string())? {
+        Message::Text(text) => text.to_string(),
+        other => return Err(format!("Expected AUTH_OK, received {:?}", other)),
+    };
+    let auth_message: serde_json::Value =
+        serde_json::from_str(&auth_text).map_err(|error| error.to_string())?;
+    if auth_message["type"] != "AUTH_OK" {
+        return Err("Vendo authentication was rejected".to_string());
+    }
+
+    println!("[DEMO] Vendo {} authenticated and connected", vendo_id);
+
+    loop {
+        match socket.read() {
+            Ok(Message::Ping(payload)) => {
+                socket.send(Message::Pong(payload)).map_err(|error| error.to_string())?;
+            }
+            Ok(Message::Close(_)) | Err(_) => {
+                return Err("WebSocket closed".to_string());
+            }
+            Ok(Message::Text(_)) | Ok(Message::Binary(_)) | Ok(Message::Pong(_)) => {}
+            Ok(_) => {}
+        }
+    }
+}
 
 fn demo_allowed(req: &Request, res: &mut Response) -> bool {
     let enabled = std::env::var("LIBREFI_DEMO_MODE")
@@ -47,11 +169,34 @@ struct DemoPaymentPayload {
 }
 
 pub fn demo(server: &mut Server) {
-    // Windows-only, localhost-only demo activation. Only explicitly named
-    // dummy/test vendos are marked online; real vendo connections are untouched.
-    server.post("/test/vendo/activate", |req, res| {
+    let port = server.port;
+
+    // Localhost-only demo activation starts real authenticated WebSocket agents.
+    server.post("/test/vendo/activate", move |req, res| {
         if !demo_allowed(req, res) {
             return;
+        }
+
+        start_demo_vendo_agents(port);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let pending = match list_vendos() {
+                Ok(vendos) => vendos.into_iter().any(|vendo| {
+                    vendo.enabled
+                        && is_demo_vendo(&vendo.name)
+                        && !crate::routes::ws::state::is_vendo_online(&vendo.vendo_id)
+                }),
+                Err(error) => {
+                    respond(res, 500, json!({"ok": false, "error": error}));
+                    return;
+                }
+            };
+
+            if !pending || std::time::Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
         }
 
         let vendos = match list_vendos() {
@@ -62,25 +207,23 @@ pub fn demo(server: &mut Server) {
             }
         };
 
-        let mut activated = Vec::new();
-        for vendo in vendos {
-            if !vendo.enabled || !is_demo_vendo(&vendo.name) {
-                continue;
-            }
-
-            if !crate::routes::ws::state::is_vendo_online(&vendo.vendo_id) {
-                crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
-            }
-            activated.push(json!({
+        let activated: Vec<_> = vendos
+            .into_iter()
+            .filter(|vendo| {
+                vendo.enabled
+                    && is_demo_vendo(&vendo.name)
+                    && crate::routes::ws::state::is_vendo_online(&vendo.vendo_id)
+            })
+            .map(|vendo| json!({
                 "vendo_id": vendo.vendo_id,
                 "name": vendo.name,
-            }));
-        }
+            }))
+            .collect();
 
         if activated.is_empty() {
-            respond(res, 404, json!({
+            respond(res, 503, json!({
                 "ok": false,
-                "error": "No enabled dummy/test vendo found. Name it dummy or TEST-VENDO-01."
+                "error": "Demo vendos could not authenticate. Check that their credentials are active."
             }));
             return;
         }

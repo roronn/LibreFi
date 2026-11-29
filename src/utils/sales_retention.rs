@@ -2,7 +2,7 @@ use crate::utils::db::{
     backfill_vendo_payment_dedup_index, get_db, VENDO_SALES_ARCHIVE_TABLE,
     VENDO_TRANSACTIONS_TABLE, VendoTransaction,
 };
-use redb::{ReadableDatabase, ReadableTable};
+use redb::ReadableTable;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
@@ -148,10 +148,13 @@ fn archive_and_prune_expired_coin_transactions_inner(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        archive_and_prune_expired_coin_transactions_inner, DailySalesArchive,
+        PH_OFFSET_SECONDS, SALES_DETAIL_RETENTION_SECONDS,
+    };
     use crate::utils::db::{
         current_timestamp, generate_secure_id, get_db, VENDO_PAYMENT_DEDUP_TABLE,
-        VENDO_TRANSACTIONS_TABLE, VendoTransaction,
+        VENDO_SALES_ARCHIVE_TABLE, VENDO_TRANSACTIONS_TABLE, VendoTransaction,
     };
 
     #[test]

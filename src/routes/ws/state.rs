@@ -212,7 +212,7 @@ mod vendo_connection_tests {
         assert_eq!(failed, Err("simulated database failure"));
         assert!(is_vendo_online(&vendo_id));
 
-        let deleted = delete_vendo_connection(&vendo_id, || Ok::<(), &str>(()));
+        let deleted = mutate_vendo_connection(&vendo_id, || Ok::<(), &str>(()));
         assert_eq!(deleted, Ok(()));
         assert!(!is_vendo_online(&vendo_id));
     }

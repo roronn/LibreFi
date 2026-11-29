@@ -1157,7 +1157,7 @@ mod auth_smoke_tests {
 
         let mut vendos = Vec::new();
         for index in 0..2 {
-            let (vendo, _) = register_vendo(&format!("Customer Flow {test_id} Vendo {index}"))
+            let (vendo, _) = register_vendo(&format!("Flow-{index}-{}", &test_id[..8]))
                 .unwrap();
             let verifier = crate::utils::db::get_vendo_auth_verifier(&vendo.vendo_id)
                 .unwrap()

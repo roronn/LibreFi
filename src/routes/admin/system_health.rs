@@ -165,7 +165,7 @@ struct WindowsMetrics {
 
 #[cfg(windows)]
 fn windows_metrics() -> Option<WindowsMetrics> {
-    let script = r#"$os=Get-CimInstance Win32_OperatingSystem; $cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; $d=Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='C:'\"; $route=Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1; [pscustomobject]@{cpu=$cpu;ram_total=[uint64]$os.TotalVisibleMemorySize*1024;ram_free=[uint64]$os.FreePhysicalMemory*1024;disk_total=[uint64]$d.Size;disk_free=[uint64]$d.FreeSpace;uptime=[uint64]((Get-Date)-$os.LastBootUpTime).TotalSeconds;iface=$route.InterfaceAlias} | ConvertTo-Json -Compress"#;
+    let script = r#"$os=Get-CimInstance Win32_OperatingSystem; $cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; $d=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"; $route=Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1; [pscustomobject]@{cpu=$cpu;ram_total=[uint64]$os.TotalVisibleMemorySize*1024;ram_free=[uint64]$os.FreePhysicalMemory*1024;disk_total=[uint64]$d.Size;disk_free=[uint64]$d.FreeSpace;uptime=[uint64]((Get-Date)-$os.LastBootUpTime).TotalSeconds;iface=$route.InterfaceAlias} | ConvertTo-Json -Compress"#;
     let output = std::process::Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", script]).output().ok()?;
     if !output.status.success() { return None; }

@@ -250,6 +250,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                         description: data.error,
                         position: "top-center"
                     });
+                    if (wsRef.current === ws) wsRef.current = null;
                     ws.close();
                     return;
                 }
@@ -306,10 +307,41 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
         ws.onerror = () => {
             clearTimeout(timeoutId);
             toast.dismiss(loadingToast);
+            if (wsRef.current === ws) wsRef.current = null;
             toast.error("Coinslot is not available!", {
                 description: "Failed to connect to the WebSocket server",
                 position: "top-center"
             });
+        };
+
+        ws.onclose = () => {
+            if (wsRef.current !== ws) return;
+
+            wsRef.current = null;
+            clearTimeout(timeoutId);
+
+            if (pingRef.current) {
+                clearInterval(pingRef.current);
+                pingRef.current = null;
+            }
+            if (timerRef.current) {
+                clearInterval(timerRef.current);
+                timerRef.current = null;
+            }
+
+            setIsOpen(false);
+            setTotalCoins(0);
+            setVendoOptions([]);
+            setIsChoosingVendo(false);
+            setIsSelectingVendo(false);
+            setAssignedVendoName("");
+            setIsSimulatingCoin(false);
+
+            toast.error("Vendo connection lost", {
+                description: "The connection to the selected vendo was closed. Please try again.",
+                position: "top-center"
+            });
+            onClose?.();
         };
     }
 

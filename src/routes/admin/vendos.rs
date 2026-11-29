@@ -1,7 +1,7 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    delete_vendo, get_vendo_auth_verifier, list_vendos, register_vendo, revoke_vendo_credential,
-    rotate_vendo_credential, set_vendo_enabled,
+    delete_vendo, get_vendo_auth_verifier, list_vendos, register_vendo, rename_vendo,
+    revoke_vendo_credential, rotate_vendo_credential, set_vendo_enabled,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +21,12 @@ struct VendoIdPayload {
 struct SetVendoEnabledPayload {
     vendo_id: String,
     enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct RenameVendoPayload {
+    vendo_id: String,
+    name: String,
 }
 
 #[derive(Serialize)]
@@ -157,6 +163,23 @@ pub fn handle_vendos(server: &mut Server) {
             }
             Err(error) => {
                 json_response(res, 400, serde_json::json!({"ok": false, "error": error}));
+            }
+        }
+    });
+
+    // Rename a registered vendo without changing its ID, credential, or connection.
+    server.post("/api/admin/vendos/rename", |req, res| {
+        let Some(payload) = parse_payload::<RenameVendoPayload>(req, res) else {
+            return;
+        };
+
+        match rename_vendo(&payload.vendo_id, &payload.name) {
+            Ok(vendo) => {
+                json_response(res, 200, serde_json::json!({"ok": true, "vendo": vendo}));
+            }
+            Err(error) => {
+                let status = if error == "Vendo not found" { 404 } else { 400 };
+                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
             }
         }
     });

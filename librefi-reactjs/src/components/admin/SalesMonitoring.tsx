@@ -80,9 +80,30 @@ function AdminSalesMonitoring() {
                 }
                 throw new Error("Unable to load sales report.");
             }
-            const data = await response.json() as SalesReport;
+            const data = await response.json() as Partial<SalesReport>;
             if (!data.ok) throw new Error("The sales report could not be generated.");
-            setReport(data);
+
+            // Keep the page usable if an older or partial API response omits a collection.
+            setReport({
+                ...data,
+                totals: {
+                    selected_period: 0,
+                    today: 0,
+                    week: 0,
+                    month: 0,
+                    coin_selected_period: 0,
+                    voucher_selected_period: 0,
+                    coin_today: 0,
+                    voucher_today: 0,
+                    ...(data.totals ?? {}),
+                },
+                monthly_sales: Array.isArray(data.monthly_sales) ? data.monthly_sales : [],
+                daily_sales: Array.isArray(data.daily_sales) ? data.daily_sales : [],
+                per_vendo: Array.isArray(data.per_vendo) ? data.per_vendo : [],
+                transactions: Array.isArray(data.transactions) ? data.transactions : [],
+                highest_earning_vendo: data.highest_earning_vendo ?? null,
+                transaction_limit: data.transaction_limit ?? 50,
+            } as SalesReport);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Unable to load sales report.");
         } finally {

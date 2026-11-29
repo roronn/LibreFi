@@ -2,6 +2,7 @@ pub mod auth;
 pub mod dashboard;
 pub mod qos;
 pub mod rates;
+pub mod sales_monitoring;
 pub mod users;
 pub mod vouchers;
 pub mod vendos;
@@ -11,6 +12,7 @@ use crate::network::server::Server;
 use dashboard::handle_dashboard;
 use qos::handle_qos;
 use rates::handle_rates;
+use sales_monitoring::handle_sales_monitoring;
 use users::handle_users;
 use vouchers::handle_vouchers;
 use wifi::handle_wifi;
@@ -25,5 +27,6 @@ pub fn admin(server: &mut Server) {
     handle_users(server);
     handle_wifi(server);
     handle_dashboard(server);
+    handle_sales_monitoring(server);
     handle_vendos(server);
 }

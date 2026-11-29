@@ -101,26 +101,36 @@ const Timer = ({ user }: { user: UserType | undefined }) => {
     const [sec, setSec] = useState(0);
 
     useEffect(() => {
-        (() => {
-            if (user) {
-                if (user.paused) {
-                    setSec(Math.max(0, user.remaining_seconds))
-                    return;
-                }
-                setSec(Math.max(0, user.remaining_seconds))
+        if (!user) {
+            setSec(0);
+            return;
+        }
+
+        // Anchor the countdown to a monotonic deadline instead of subtracting
+        // one second per interval callback. Browsers can throttle intervals
+        // in background tabs, which otherwise makes the displayed time drift.
+        const remainingAtSync = Math.max(0, user.remaining_seconds);
+        const deadline = performance.now() + remainingAtSync * 1000;
+
+        setSec(remainingAtSync);
+
+        if (user.paused || remainingAtSync === 0) return;
+
+        const timer = window.setInterval(() => {
+            const next = Math.max(
+                0,
+                Math.ceil((deadline - performance.now()) / 1000)
+            );
+
+            setSec((previous) => (previous === next ? previous : next));
+
+            if (next === 0) {
+                window.clearInterval(timer);
             }
-        })()
-    }, [user]);
-
-    useEffect(() => {
-        if (!user || user.paused) return;
-
-        const timer = setInterval(() => {
-            setSec((prev) => (prev > 0 ? prev - 1 : 0));
         }, 1000);
 
-        return () => clearInterval(timer);
-    }, [user]);
+        return () => window.clearInterval(timer);
+    }, [user?.remaining_seconds, user?.now, user?.paused]);
 
     return (
         <div className="@container w-full flex justify-center">

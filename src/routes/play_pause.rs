@@ -111,9 +111,16 @@ pub fn play_pause(server: &mut Server) {
         };
 
         let paused = !session.paused;
+        let remaining_before = session.remaining_seconds;
+        let wifi_connected_before = session.wifi_connected;
+        let disconnected_at_before = session.disconnected_at;
+        let last_accounted_at_before = session.last_accounted_at;
+
         session.set_paused(paused, now);
+
         let action = if paused { "pause" } else { "play" };
         let remaining_seconds = session.remaining_seconds;
+        let seconds_deducted = remaining_before.saturating_sub(remaining_seconds);
         let pause_attempts = session.pause_attempts;
         let session_json = match serde_json::to_string(&session) {
             Ok(value) => value,
@@ -226,8 +233,20 @@ pub fn play_pause(server: &mut Server) {
         let mac = get_mac_from_ip(&req.ip).filter(|value| is_valid_mac(value));
 
         crate::debug_println!(
-            "-> [{}] session={} mac={:?} paused={} remaining_seconds={} pause_attempts={}",
-            action, session_id, mac, session.paused, session.remaining_seconds, session.pause_attempts
+            "-> [{}] session={} mac={:?} paused={} remaining_before={} remaining_after={} seconds_deducted={} wifi_connected_before={} disconnected_at_before={:?} last_accounted_at_before={} request_now={} last_accounted_at_after={} pause_attempts={}",
+            action,
+            session_id,
+            mac,
+            session.paused,
+            remaining_before,
+            remaining_seconds,
+            seconds_deducted,
+            wifi_connected_before,
+            disconnected_at_before,
+            last_accounted_at_before,
+            now,
+            session.last_accounted_at,
+            session.pause_attempts
         );
 
         #[cfg(not(windows))]

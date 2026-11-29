@@ -50,7 +50,7 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
         }
     };
 
-    let message: SessionMessage = match serde_json::from_str(&message_text) {
+    let message: SessionMessage = match serde_json::from_str::<SessionMessage>(&message_text) {
         Ok(message) if message.msg_type == "ACK" => message,
         _ => {
             close_socket(&mut socket).await;

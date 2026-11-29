@@ -68,6 +68,20 @@ fn voucher_is_deletable(existing_json: &str) -> Result<bool, ()> {
         .map_err(|_| ())
 }
 
+const USED_VOUCHER_LIST_RETENTION_SECONDS: u64 = 90 * 24 * 60 * 60;
+
+fn voucher_is_visible_in_admin_list(voucher: &Voucher, now: u64) -> bool {
+    if !voucher.used {
+        return true;
+    }
+
+    match voucher.redeemed_at {
+        Some(redeemed_at) => now.saturating_sub(redeemed_at) < USED_VOUCHER_LIST_RETENTION_SECONDS,
+        // Keep legacy used vouchers visible if their redemption date is unknown.
+        None => true,
+    }
+}
+
 #[cfg(test)]
 mod deletion_safeguard_tests {
     use super::voucher_is_deletable;
@@ -87,6 +101,42 @@ mod deletion_safeguard_tests {
     #[test]
     fn malformed_voucher_fails_safe() {
         assert_eq!(voucher_is_deletable("{invalid"), Err(()));
+    }
+
+    #[test]
+    fn unused_voucher_remains_visible_regardless_of_age() {
+        let voucher: crate::utils::db::Voucher = serde_json::from_str(
+            r#"{"code":"abc123","price":10.0,"time":3600,"used":false}"#
+        ).unwrap();
+        assert!(super::voucher_is_visible_in_admin_list(&voucher, u64::MAX));
+    }
+
+    #[test]
+    fn recently_used_voucher_remains_visible() {
+        let now = 2_000_000_000;
+        let voucher: crate::utils::db::Voucher = serde_json::from_str(&format!(
+            r#"{{"code":"abc123","price":10.0,"time":3600,"used":true,"redeemed_at":{}}}"#,
+            now - USED_VOUCHER_LIST_RETENTION_SECONDS + 1
+        )).unwrap();
+        assert!(super::voucher_is_visible_in_admin_list(&voucher, now));
+    }
+
+    #[test]
+    fn used_voucher_is_hidden_at_90_day_cutoff() {
+        let now = 2_000_000_000;
+        let voucher: crate::utils::db::Voucher = serde_json::from_str(&format!(
+            r#"{{"code":"abc123","price":10.0,"time":3600,"used":true,"redeemed_at":{}}}"#,
+            now - USED_VOUCHER_LIST_RETENTION_SECONDS
+        )).unwrap();
+        assert!(!super::voucher_is_visible_in_admin_list(&voucher, now));
+    }
+
+    #[test]
+    fn used_voucher_with_unknown_redemption_date_remains_visible() {
+        let voucher: crate::utils::db::Voucher = serde_json::from_str(
+            r#"{"code":"abc123","price":10.0,"time":3600,"used":true}"#
+        ).unwrap();
+        assert!(super::voucher_is_visible_in_admin_list(&voucher, 2_000_000_000));
     }
 }
 
@@ -126,21 +176,8 @@ pub fn handle_vouchers(server: &mut Server) {
         // Hide used vouchers from the admin list after 90 days, without
         // deleting their database records. Voucher records remain available
         // for recovery, anti-reuse checks, and historical sales accounting.
-        const USED_VOUCHER_LIST_RETENTION_SECONDS: u64 = 90 * 24 * 60 * 60;
         let now = crate::utils::db::current_timestamp();
-        all_vouchers.retain(|voucher| {
-            if !voucher.used {
-                return true;
-            }
-
-            match voucher.redeemed_at {
-                Some(redeemed_at) => now.saturating_sub(redeemed_at)
-                    < USED_VOUCHER_LIST_RETENTION_SECONDS,
-                // Keep legacy used vouchers visible if their redemption date
-                // is unknown; do not guess and hide them prematurely.
-                None => true,
-            }
-        });
+        all_vouchers.retain(|voucher| voucher_is_visible_in_admin_list(voucher, now));
 
         all_vouchers.sort_by(|a, b| b.created_at.unwrap_or(0).cmp(&a.created_at.unwrap_or(0)));
 

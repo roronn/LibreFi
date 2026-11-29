@@ -23,6 +23,13 @@ fn is_allowed_admin_ip(ip: &str) -> bool {
     ip == "127.0.0.1" || ip == "::1" || ip.starts_with(LAN_SUBNET)
 }
 
+fn is_same_origin(req: &Request) -> bool {
+    let Some(origin) = req.headers.get("origin") else { return false; };
+    let Some(host) = req.headers.get("host") else { return false; };
+    let authority = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://"));
+    authority.map(|value| !value.contains('/') && value.eq_ignore_ascii_case(host)).unwrap_or(false)
+}
+
 fn json_response(res: &mut Response, status: u16, value: Value) {
     res.status = status;
     res.body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"Response error\"}".to_vec());
@@ -154,6 +161,10 @@ pub fn handle_auth(server: &mut Server) {
     });
 
     server.post("/api/admin/auth/setup", |req, res| {
+        if !is_same_origin(req) {
+            json_response(res, 403, serde_json::json!({"error":"Admin requests must come from the same origin"}));
+            return;
+        }
         if !is_allowed_admin_ip(&req.ip) {
             json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
             return;
@@ -188,6 +199,10 @@ pub fn handle_auth(server: &mut Server) {
     });
 
     server.post("/api/admin/auth/login", |req, res| {
+        if !is_same_origin(req) {
+            json_response(res, 403, serde_json::json!({"error":"Admin requests must come from the same origin"}));
+            return;
+        }
         if !is_allowed_admin_ip(&req.ip) {
             json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
             return;
@@ -211,6 +226,10 @@ pub fn handle_auth(server: &mut Server) {
     });
 
     server.post("/api/admin/auth/logout", |req, res| {
+        if !is_same_origin(req) {
+            json_response(res, 403, serde_json::json!({"error":"Admin requests must come from the same origin"}));
+            return;
+        }
         if !is_authenticated(req) {
             json_response(res, 401, serde_json::json!({"error":"Admin login required"}));
             return;
@@ -230,6 +249,10 @@ pub fn handle_auth(server: &mut Server) {
     });
 
     server.post("/api/admin/auth/change-password", |req, res| {
+        if !is_same_origin(req) {
+            json_response(res, 403, serde_json::json!({"error":"Admin requests must come from the same origin"}));
+            return;
+        }
         if !is_authenticated(req) {
             json_response(res, 401, serde_json::json!({"error":"Admin login required"}));
             return;

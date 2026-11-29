@@ -5,9 +5,11 @@ use crate::utils::db::{
 use redb::{ReadableDatabase, ReadableTable};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 
 pub const SALES_DETAIL_RETENTION_SECONDS: u64 = 120 * 24 * 60 * 60;
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
+static LAST_SUCCESSFUL_RETENTION_DAY: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ArchivedVendoSales {
@@ -34,6 +36,23 @@ pub struct SalesRetentionResult {
 /// backfilled and committed first; if backfill fails, no detail is pruned.
 /// Voucher records are intentionally never deleted by this maintenance task.
 pub fn archive_and_prune_expired_coin_transactions(
+    now: u64,
+) -> Result<SalesRetentionResult, String> {
+    let local_day = now.saturating_add(PH_OFFSET_SECONDS) / 86_400;
+    let last_run = LAST_SUCCESSFUL_RETENTION_DAY.get_or_init(|| Mutex::new(None));
+    let mut last_run = last_run
+        .lock()
+        .map_err(|_| "Sales retention schedule lock is unavailable".to_string())?;
+    if *last_run == Some(local_day) {
+        return Ok(SalesRetentionResult::default());
+    }
+
+    let result = archive_and_prune_expired_coin_transactions_inner(now)?;
+    *last_run = Some(local_day);
+    Ok(result)
+}
+
+fn archive_and_prune_expired_coin_transactions_inner(
     now: u64,
 ) -> Result<SalesRetentionResult, String> {
     // This must succeed before pruning: it permanently protects every legacy
@@ -181,7 +200,7 @@ mod tests {
             write_txn.commit().unwrap();
         }
 
-        let first = archive_and_prune_expired_coin_transactions(now).unwrap();
+        let first = archive_and_prune_expired_coin_transactions_inner(now).unwrap();
         assert_eq!(first.archived_transactions, 1);
         assert_eq!(first.archived_days, 1);
 
@@ -206,7 +225,7 @@ mod tests {
         }
 
         // Re-running maintenance must not add the same archived amount twice.
-        let second = archive_and_prune_expired_coin_transactions(now).unwrap();
+        let second = archive_and_prune_expired_coin_transactions_inner(now).unwrap();
         assert_eq!(second.archived_transactions, 0);
         let read_txn = get_db().begin_read().unwrap();
         let archive = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();

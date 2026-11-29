@@ -70,7 +70,7 @@ fn cpu_used_pct() -> Option<f64> {
     let snapshot = CPU_SNAPSHOT.get_or_init(|| Mutex::new(None));
     let mut previous = snapshot.lock().ok()?;
     let current = (total, idle);
-    let result = previous.and_then(|(old_total, old_idle)| {
+    let result = (*previous).and_then(|(old_total, old_idle)| {
         let total_delta = total.saturating_sub(old_total);
         let idle_delta = idle.saturating_sub(old_idle);
         (total_delta > 0).then(|| {
@@ -115,7 +115,8 @@ fn storage_capacity() -> Option<Capacity> {
     let total = row[1].parse::<u64>().ok()?.saturating_mul(1024);
     let used = row[2].parse::<u64>().ok()?.saturating_mul(1024);
     let available = row[3].parse::<u64>().ok()?.saturating_mul(1024);
-    Some(capacity(total, available.max(total.saturating_sub(used))))
+    let _reported_used = used;
+    Some(capacity(total, available))
 }
 
 #[cfg(not(windows))]

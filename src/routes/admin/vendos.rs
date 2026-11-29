@@ -122,9 +122,11 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match delete_vendo(&payload.vendo_id) {
+        match crate::routes::ws::state::delete_vendo_connection(
+            &payload.vendo_id,
+            || delete_vendo(&payload.vendo_id),
+        ) {
             Ok(()) => {
-                crate::routes::ws::state::invalidate_vendo_connection(&payload.vendo_id);
                 json_response(res, 200, serde_json::json!({"ok": true, "vendo_id": payload.vendo_id}));
             }
             Err(error) => {

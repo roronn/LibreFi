@@ -311,6 +311,10 @@ pub const VENDO_TRANSACTIONS_TABLE: TableDefinition<&str, &str> =
 pub const VENDO_PAYMENT_DEDUP_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_payment_dedup");
 
+// Daily coin-sales aggregates retained after detailed transaction pruning.
+pub const VENDO_SALES_ARCHIVE_TABLE: TableDefinition<u64, &str> =
+    TableDefinition::new("vendo_sales_archive");
+
 pub const VENDO_SEQUENCES_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_sequences");
 pub const VENDO_RESERVATIONS_TABLE: TableDefinition<&str, &str> =
@@ -343,6 +347,7 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn.open_table(VENDO_CREDENTIALS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
+        let _ = write_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_SEQUENCES_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
     }

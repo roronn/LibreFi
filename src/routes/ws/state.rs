@@ -167,6 +167,17 @@ mod vendo_connection_tests {
         assert!(!is_current_vendo_connection(&vendo_id, first));
         assert!(is_current_vendo_connection(&vendo_id, second));
 
+        // A stale socket must not enter the payment critical section, while
+        // the replacement connection is allowed to do so.
+        assert_eq!(
+            with_current_vendo_connection(&vendo_id, first, || 42),
+            None
+        );
+        assert_eq!(
+            with_current_vendo_connection(&vendo_id, second, || 42),
+            Some(42)
+        );
+
         assert!(!unregister_vendo_connection(&vendo_id, first));
         assert!(is_vendo_online(&vendo_id));
         assert!(is_current_vendo_connection(&vendo_id, second));

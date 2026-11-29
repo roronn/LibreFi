@@ -109,10 +109,16 @@ export default function AdminSystemHealth() {
         return () => window.clearInterval(timer);
     }, [refresh]);
 
+    const resourceWarning = !!report && (
+        (report.cpu_used_pct != null && report.cpu_used_pct > 90) ||
+        (report.ram != null && report.ram.used_pct > 90) ||
+        (report.storage != null && report.storage.used_pct > 85)
+    );
     const overallGood = !!report &&
         report.server_status === "online" &&
         report.database_status === "available" &&
-        report.network.internet_reachable;
+        report.network.internet_reachable &&
+        !resourceWarning;
 
     const capacityDetail = (value: Capacity | null) => value
         ? `${formatBytes(value.used_bytes)} used of ${formatBytes(value.total_bytes)} · ${formatBytes(value.available_bytes)} free`
@@ -147,7 +153,7 @@ export default function AdminSystemHealth() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                 <MetricCard title="CPU usage" icon={Cpu}
-                    metric={report?.cpu_used_pct == null ? "Sampling..." : `${report.cpu_used_pct.toFixed(1)}%`}
+                    metric={report && report.cpu_used_pct != null ? `${report.cpu_used_pct.toFixed(1)}%` : "Sampling..."}
                     detail="Recent processor utilization" />
                 <MetricCard title="RAM usage" icon={MemoryStick}
                     metric={report?.ram ? `${report.ram.used_pct.toFixed(1)}%` : "Unavailable"}
@@ -174,6 +180,9 @@ export default function AdminSystemHealth() {
                 <StatusLine label="LibreFi HTTP server" value={report?.server_status === "online" ? "Online" : "Checking"} good={report?.server_status === "online"} />
                 <StatusLine label="Database" value={report?.database_status ?? "Checking"} good={report?.database_status === "available"} />
                 <StatusLine label="WAN link / default route" value={report?.network.wan_link ?? "Checking"} good={report?.network.wan_link === "up" || report?.network.wan_link === "route_available"} />
+                <StatusLine label="CPU load" value={report?.cpu_used_pct == null ? "Sampling" : `${report.cpu_used_pct.toFixed(1)}%`} good={report?.cpu_used_pct == null || report.cpu_used_pct <= 90} />
+                <StatusLine label="RAM pressure" value={report?.ram ? `${report.ram.used_pct.toFixed(1)}%` : "Unavailable"} good={!report?.ram || report.ram.used_pct <= 90} />
+                <StatusLine label="Storage pressure" value={report?.storage ? `${report.storage.used_pct.toFixed(1)}%` : "Unavailable"} good={!report?.storage || report.storage.used_pct <= 85} />
                 <StatusLine label="Internet reachability" value={report ? (report.network.internet_reachable ? "Reachable" : "Not reachable") : "Checking"} good={!!report?.network.internet_reachable} />
             </section>
         </div>

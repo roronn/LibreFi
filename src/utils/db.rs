@@ -182,6 +182,20 @@ pub struct VendoPaymentEvent {
     pub device_timestamp: u64,
 }
 
+fn vendo_payment_fingerprint(event: &VendoPaymentEvent) -> Result<String, String> {
+    let payload = serde_json::to_string(&(
+        event.vendo_id.as_str(),
+        event.event_id.as_str(),
+        event.sequence,
+        event.amount,
+        event.pulse_count,
+        event.device_timestamp,
+    ))
+    .map_err(|error| error.to_string())?;
+
+    Ok(hash_recovery_token(&payload))
+}
+
 #[derive(Debug, Clone)]
 pub enum VendoPaymentResult {
     Credited {
@@ -220,6 +234,11 @@ pub const VENDO_CREDENTIALS_TABLE: TableDefinition<&str, &str> =
 pub const VENDO_TRANSACTIONS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_transactions");
 
+// Permanent compact index of accepted payment event fingerprints. This table
+// survives detailed transaction-history pruning and prevents payment replay.
+pub const VENDO_PAYMENT_DEDUP_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("vendo_payment_dedup");
+
 pub const VENDO_SEQUENCES_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_sequences");
 pub const VENDO_RESERVATIONS_TABLE: TableDefinition<&str, &str> =
@@ -251,6 +270,7 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn.open_table(VENDOS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_CREDENTIALS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
+        let _ = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_SEQUENCES_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
     }
@@ -1715,7 +1735,31 @@ fn credit_vendo_payment_internal(
         event.event_id
     );
 
-    // Check duplicate event IDs before checking sequence numbers.
+    let event_fingerprint = vendo_payment_fingerprint(&event)?;
+
+    // Check the permanent index first because detailed history may be pruned
+    // while replay protection must remain in force indefinitely.
+    {
+        let dedup = write_txn
+            .open_table(VENDO_PAYMENT_DEDUP_TABLE)
+            .map_err(|e| e.to_string())?;
+
+        if let Some(value) = dedup
+            .get(transaction_key.as_str())
+            .map_err(|e| e.to_string())?
+        {
+            if value.value() == event_fingerprint {
+                return Ok(VendoPaymentResult::Duplicate {
+                    original_event_id: event.event_id.clone(),
+                });
+            }
+
+            return Err("Payment event ID was reused with different payment details".to_string());
+        }
+    }
+
+    // Check legacy detailed records too until their fingerprints have been
+    // backfilled into the permanent index.
     {
         let transactions = write_txn
             .open_table(VENDO_TRANSACTIONS_TABLE)
@@ -1832,6 +1876,16 @@ fn credit_vendo_payment_internal(
 
         transactions
             .insert(transaction_key.as_str(), transaction_json.as_str())
+            .map_err(|e| e.to_string())?;
+    }
+
+    {
+        let mut dedup = write_txn
+            .open_table(VENDO_PAYMENT_DEDUP_TABLE)
+            .map_err(|e| e.to_string())?;
+
+        dedup
+            .insert(transaction_key.as_str(), event_fingerprint.as_str())
             .map_err(|e| e.to_string())?;
     }
 
@@ -2768,7 +2822,43 @@ mod session_logic_tests {
             160
         );
 
-        // Reusing the event ID with different details must be rejected.
+        // Simulate detailed-history pruning. The permanent index must still
+        // recognize this payment and prevent it from being credited twice.
+        let transaction_key = format!(
+            "{}:{}{}",
+            event_one.vendo_id.len(),
+            event_one.vendo_id,
+            event_one.event_id
+        );
+        {
+            let write_txn = get_db().begin_write().unwrap();
+            {
+                let mut transactions = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
+                assert!(transactions.remove(transaction_key.as_str()).unwrap().is_some());
+            }
+            write_txn.commit().unwrap();
+        }
+
+        assert!(matches!(
+            credit_vendo_payment(
+                "test-vendo-payment-session",
+                "test-vendo-payment-mac",
+                60,
+                event_one.clone(),
+            )
+            .unwrap(),
+            VendoPaymentResult::Duplicate { .. }
+        ));
+        assert_eq!(
+            get_session("test-vendo-payment-session")
+                .unwrap()
+                .unwrap()
+                .remaining_seconds,
+            160
+        );
+
+        // Reusing the event ID with different details must remain rejected
+        // even after the detailed transaction row has been pruned.
         let mut conflicting_event = event_one.clone();
         conflicting_event.amount = 11;
 

@@ -161,10 +161,25 @@ function AdminSalesMonitoring() {
                             <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />Vouchers</span>
                         </div>
                     </div>
-                    <div className="mt-5 grid grid-cols-4 gap-2 sm:gap-4">
+                    <div className="mt-5 grid min-h-44 grid-cols-4 gap-2 sm:gap-4">
                         {(() => {
-                            const maxTotal = Math.max(1, ...report.monthly_sales.map(item => item.total));
-                            return report.monthly_sales.map(item => (
+                            // Always render four month slots, even if an older backend response
+                            // omits monthly_sales or returns an empty collection.
+                            const chartMonths = report.monthly_sales.length
+                                ? report.monthly_sales
+                                : Array.from({ length: 4 }, (_, index) => {
+                                    const date = new Date();
+                                    date.setDate(1);
+                                    date.setMonth(date.getMonth() - (3 - index));
+                                    return {
+                                        month: date.toLocaleDateString("en-PH", { month: "short", year: "numeric" }),
+                                        coin: 0,
+                                        voucher: 0,
+                                        total: 0,
+                                    };
+                                });
+                            const maxTotal = Math.max(1, ...chartMonths.map(item => item.total));
+                            return chartMonths.map(item => (
                                 <div key={item.month} className="min-w-0 text-center">
                                     <p className="truncate text-[11px] font-medium tabular-nums sm:text-xs">{money(item.total)}</p>
                                     <div className="mt-2 flex h-36 items-end justify-center gap-1 border-b border-border px-1">

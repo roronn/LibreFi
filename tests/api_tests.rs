@@ -23,19 +23,19 @@ fn admin_cookie() -> &'static str {
     })
 }
 
-fn admin_get(url: &str) -> ureq::Result<ureq::Response> {
+fn admin_get(url: &str) -> std::result::Result<ureq::Response, ureq::Error> {
     ureq::get(url).set("Cookie", admin_cookie()).call()
 }
 
-fn admin_post(url: &str, payload: Value) -> ureq::Result<ureq::Response> {
+fn admin_post(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
     ureq::post(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
 }
 
-fn admin_put(url: &str, payload: Value) -> ureq::Result<ureq::Response> {
+fn admin_put(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
     ureq::put(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
 }
 
-fn admin_delete(url: &str, payload: Value) -> ureq::Result<ureq::Response> {
+fn admin_delete(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
     ureq::delete(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
 }
 

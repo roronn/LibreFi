@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-    Activity, Cpu, MemoryStick, HardDrive, Clock, Database,
+    Activity, Cpu, MemoryStick, HardDrive, Clock,
     Server, Wifi, RefreshCw, CheckCircle2, AlertTriangle
 } from "lucide-react";
 import { adminQuery } from "#lib/utils";

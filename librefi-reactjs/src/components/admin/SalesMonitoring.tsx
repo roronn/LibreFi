@@ -173,21 +173,21 @@ function AdminSalesMonitoring() {
 
                 <section className="rounded-2xl border border-border overflow-hidden">
                     <div className="p-4 border-b border-border"><h2 className="font-semibold">Daily sales</h2><p className="text-xs text-muted-foreground mt-1">Showing 5 rows at a time · scroll for earlier dates.</p></div>
-                    <div className="max-h-[280px] overflow-auto">
+                    <div className="h-[288px] overflow-auto">
                         <table className="w-full text-sm">
-                            <thead className="sticky top-0 z-10 bg-background text-muted-foreground"><tr><th className="p-3 text-left font-medium">Date</th><th className="p-3 text-right font-medium">Coins</th><th className="p-3 text-right font-medium">Vouchers</th><th className="p-3 text-right font-medium">Total</th></tr></thead>
-                            <tbody>{report.daily_sales.map(day => <tr key={day.date} className="border-t border-border"><td className="p-3">{day.date}</td><td className="p-3 text-right tabular-nums">{money(day.coin)}</td><td className="p-3 text-right tabular-nums">{money(day.voucher)}</td><td className="p-3 text-right font-medium tabular-nums">{money(day.total)}</td></tr>)}</tbody>
+                            <thead className="sticky top-0 z-10 bg-background text-muted-foreground"><tr><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Date</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Coins</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Vouchers</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Total</th></tr></thead>
+                            <tbody>{report.daily_sales.map(day => <tr key={day.date} className="h-12 border-t border-border"><td className="whitespace-nowrap p-3">{day.date}</td><td className="whitespace-nowrap p-3 text-right tabular-nums">{money(day.coin)}</td><td className="whitespace-nowrap p-3 text-right tabular-nums">{money(day.voucher)}</td><td className="whitespace-nowrap p-3 text-right font-medium tabular-nums">{money(day.total)}</td></tr>)}</tbody>
                         </table>
                     </div>
                 </section>
 
                 <section className="rounded-2xl border border-border overflow-hidden">
                     <div className="p-4 border-b border-border flex items-center gap-2"><Coins size={17} /><div><h2 className="font-semibold">Recent transactions</h2><p className="text-xs text-muted-foreground mt-1">Latest {report.transaction_limit} records at most.</p></div></div>
-                    <div className="max-h-[280px] overflow-auto">
-                        <table className="w-full text-sm">
-                            <thead className="sticky top-0 z-10 bg-background text-muted-foreground"><tr><th className="p-3 text-left font-medium">Date & time</th><th className="p-3 text-left font-medium">Source / vendo</th><th className="p-3 text-left font-medium">Transaction ID</th><th className="p-3 text-right font-medium">Amount</th><th className="p-3 text-right font-medium">Status</th></tr></thead>
-                            <tbody>{report.transactions.length ? report.transactions.map(item => <tr key={item.transaction_id} className="border-t border-border">
-                                <td className="p-3 whitespace-nowrap">{item.date_time}</td><td className="p-3"><p className="capitalize">{item.source}</p><p className="text-xs text-muted-foreground">{item.vendo_name}</p></td><td className="p-3 font-mono text-xs break-all">{item.transaction_id}</td><td className="p-3 text-right tabular-nums">{money(item.amount)}</td><td className="p-3 text-right capitalize">{item.status}</td>
+                    <div className="h-[288px] overflow-auto">
+                        <table className="w-full min-w-[760px] table-fixed text-sm">
+                            <thead className="sticky top-0 z-10 bg-background text-muted-foreground"><tr><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Date & time</th><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Source / vendo</th><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Transaction ID</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Amount</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Status</th></tr></thead>
+                            <tbody>{report.transactions.length ? report.transactions.map(item => <tr key={item.transaction_id} className="h-12 border-t border-border">
+                                <td className="whitespace-nowrap p-3">{item.date_time}</td><td className="truncate p-3"><p className="capitalize">{item.source}</p><p className="truncate text-xs text-muted-foreground">{item.vendo_name}</p></td><td className="truncate p-3 font-mono text-xs" title={item.transaction_id}>{item.transaction_id}</td><td className="whitespace-nowrap p-3 text-right tabular-nums">{money(item.amount)}</td><td className="whitespace-nowrap p-3 text-right capitalize">{item.status}</td>
                             </tr>) : <tr><td colSpan={5} className="p-6 text-center text-muted-foreground">No transactions recorded for this period.</td></tr>}</tbody>
                         </table>
                     </div>

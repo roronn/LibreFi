@@ -3,6 +3,7 @@ pub mod dashboard;
 pub mod qos;
 pub mod rates;
 pub mod sales_monitoring;
+pub mod system_health;
 pub mod users;
 pub mod vouchers;
 pub mod vendos;
@@ -13,6 +14,7 @@ use dashboard::handle_dashboard;
 use qos::handle_qos;
 use rates::handle_rates;
 use sales_monitoring::handle_sales_monitoring;
+use system_health::handle_system_health;
 use users::handle_users;
 use vouchers::handle_vouchers;
 use wifi::handle_wifi;
@@ -29,5 +31,6 @@ pub fn admin(server: &mut Server) {
     handle_wifi(server);
     handle_dashboard(server);
     handle_sales_monitoring(server);
+    handle_system_health(server);
     handle_vendos(server);
 }

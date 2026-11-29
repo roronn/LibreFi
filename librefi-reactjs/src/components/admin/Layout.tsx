@@ -4,6 +4,7 @@ import {
     MonitorSmartphone,
     Cpu,
     PhilippinePeso,
+    Coins,
     Cog,
     User,
     SunMoonIcon,
@@ -23,6 +24,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
 
     const navItems = [
         { path: "/dashboard", icon: HomeIcon, label: "Home" },
+        { path: "/sales", icon: Coins, label: "Sales" },
         { path: "/users", icon: MonitorSmartphone, label: "Users" },
         { path: "/vendos", icon: Cpu, label: "Vendos" },
         { path: "/vouch_rates", icon: PhilippinePeso, label: "Vouch & Rates" },
@@ -31,6 +33,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
 
     const headText: Record<string, string[]> = {
         "/dashboard": ["Dashboard", "View analytics and monitor system status."],
+        "/sales": ["Sales Monitoring", "Review coin payments, voucher redemptions, and vendo performance."],
         "/users": ["Users", "Manage and monitor user accounts and information."],
         "/vendos": ["Vendos", "Register, monitor, enable, and manage individual coin vendos."],
         "/vouch_rates": ["Vouchers & Rates", "Create and manage access vouchers, rates, and pricing options."],

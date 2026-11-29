@@ -95,6 +95,25 @@ pub fn handle_vouchers(server: &mut Server) {
             }
         }
 
+        // Hide used vouchers from the admin list after 90 days, without
+        // deleting their database records. Voucher records remain available
+        // for recovery, anti-reuse checks, and historical sales accounting.
+        const USED_VOUCHER_LIST_RETENTION_SECONDS: u64 = 90 * 24 * 60 * 60;
+        let now = crate::utils::db::current_timestamp();
+        all_vouchers.retain(|voucher| {
+            if !voucher.used {
+                return true;
+            }
+
+            match voucher.redeemed_at {
+                Some(redeemed_at) => now.saturating_sub(redeemed_at)
+                    < USED_VOUCHER_LIST_RETENTION_SECONDS,
+                // Keep legacy used vouchers visible if their redemption date
+                // is unknown; do not guess and hide them prematurely.
+                None => true,
+            }
+        });
+
         all_vouchers.sort_by(|a, b| b.created_at.unwrap_or(0).cmp(&a.created_at.unwrap_or(0)));
 
         let total_vouchers = all_vouchers.len();

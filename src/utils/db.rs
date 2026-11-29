@@ -246,7 +246,7 @@ pub fn backfill_vendo_payment_dedup_index() -> Result<usize, String> {
                 .get(key.as_str())
                 .map_err(|error| error.to_string())?
             {
-                Some(existing) if existing.value() != fingerprint => {
+                Some(existing) if existing.value() != fingerprint.as_str() => {
                     return Err("Existing payment deduplication fingerprint does not match transaction history".to_string());
                 }
                 Some(_) => {}
@@ -1816,7 +1816,7 @@ fn credit_vendo_payment_internal(
             .get(transaction_key.as_str())
             .map_err(|e| e.to_string())?
         {
-            if value.value() == event_fingerprint {
+            if value.value() == event_fingerprint.as_str() {
                 return Ok(VendoPaymentResult::Duplicate {
                     original_event_id: event.event_id.clone(),
                 });

@@ -84,7 +84,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
 
             <div className="absolute bottom-6 w-full pointer-events-none">
                 <div className="w-full flex justify-center">
-                    <nav className="pointer-events-auto flex items-center gap-1 p-1 rounded-full bg-card/80 backdrop-blur-2xl border-2 border-foreground/5">
+                    <nav className="pointer-events-auto flex max-w-[calc(100vw-1rem)] items-center gap-1 overflow-x-auto p-1 rounded-full bg-card/80 backdrop-blur-2xl border-2 border-foreground/5">
                         {navItems.map((item) => {
                             const isActive = location === item.path;
                             const Icon = item.icon;

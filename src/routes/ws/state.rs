@@ -84,6 +84,26 @@ pub fn is_current_vendo_connection(vendo_id: &str, generation: u64) -> bool {
         .is_some_and(|connection| connection.generation == generation)
 }
 
+/// Runs a payment operation only while this authenticated connection remains
+/// the current generation. Reconnect registration waits until the operation
+/// finishes, so an old socket cannot race a replacement during payment credit.
+pub fn with_current_vendo_connection<T>(
+    vendo_id: &str,
+    generation: u64,
+    operation: impl FnOnce() -> T,
+) -> Option<T> {
+    let connections = VENDO_CONNECTIONS.lock().unwrap();
+
+    if !connections
+        .get(vendo_id)
+        .is_some_and(|connection| connection.generation == generation)
+    {
+        return None;
+    }
+
+    Some(operation())
+}
+
 /// Removes a device only when the supplied generation is still current.
 pub fn unregister_vendo_connection(vendo_id: &str, generation: u64) -> bool {
     let mut connections = VENDO_CONNECTIONS.lock().unwrap();

@@ -2,6 +2,7 @@ use crate::network::server::{Request, Response, Server};
 use super::auth::parse_admin_payload;
 use redb::ReadableDatabase;
 use serde::Serialize;
+#[cfg(not(windows))]
 use std::fs;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::{Mutex, OnceLock};

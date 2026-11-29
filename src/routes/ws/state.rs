@@ -61,10 +61,19 @@ static VENDO_CONNECTIONS: LazyLock<Mutex<HashMap<String, VendoConnection>>> =
 static NEXT_VENDO_CONNECTION_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 /// Registers a new authenticated device connection and returns its generation.
-pub fn register_vendo_connection(vendo_id: &str) -> u64 {
+/// Authorizes a connection while holding the same lock used by credential
+/// rotation/revocation, then registers it before releasing that lock.
+/// This prevents a handshake using a stale verifier from registering after
+/// an administrator has rotated or revoked the credential.
+pub fn register_vendo_connection_with<T, E>(
+    vendo_id: &str,
+    authorize: impl FnOnce() -> Result<T, E>,
+) -> Result<(u64, T), E> {
+    let mut connections = VENDO_CONNECTIONS.lock().unwrap();
+    let authorized = authorize()?;
     let generation = NEXT_VENDO_CONNECTION_GENERATION.fetch_add(1, Ordering::Relaxed);
 
-    VENDO_CONNECTIONS.lock().unwrap().insert(
+    connections.insert(
         vendo_id.to_string(),
         VendoConnection {
             generation,
@@ -72,7 +81,15 @@ pub fn register_vendo_connection(vendo_id: &str) -> u64 {
         },
     );
 
-    generation
+    Ok((generation, authorized))
+}
+
+/// Registers a connection directly. Production authentication should use
+/// register_vendo_connection_with so credential mutations are serialized.
+pub fn register_vendo_connection(vendo_id: &str) -> u64 {
+    register_vendo_connection_with(vendo_id, || Ok::<(), ()>(()))
+        .expect("unconditional vendo registration cannot fail")
+        .0
 }
 
 /// Returns true only if this generation is still the current connection.
@@ -164,6 +181,32 @@ pub fn list_online_vendo_ids() -> Vec<String> {
 #[cfg(test)]
 mod vendo_connection_tests {
     use super::*;
+
+    #[test]
+    fn connection_registration_requires_successful_authorization() {
+        static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(1);
+        let test_id = NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed);
+        let vendo_id = format!("test-vendo-auth-gate-{test_id}");
+
+        let rejected: Result<(u64, ()), &str> =
+            register_vendo_connection_with(&vendo_id, || Err("credential revoked"));
+        assert_eq!(rejected, Err("credential revoked"));
+        assert!(!is_vendo_online(&vendo_id));
+
+        let accepted = register_vendo_connection_with(&vendo_id, || Ok::<_, &str>(42));
+        assert_eq!(accepted.unwrap().1, 42);
+        assert!(is_vendo_online(&vendo_id));
+
+        let generation = is_current_vendo_connection(&vendo_id, 2);
+        let _ = generation;
+        let current_generation = VENDO_CONNECTIONS
+            .lock()
+            .unwrap()
+            .get(&vendo_id)
+            .unwrap()
+            .generation;
+        assert!(unregister_vendo_connection(&vendo_id, current_generation));
+    }
 
     #[test]
     fn reconnect_replaces_old_generation_safely() {

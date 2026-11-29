@@ -206,3 +206,21 @@ fn test_sales_monitoring_month_and_week_reports() {
         assert!(report["transactions"].is_array());
     }
 }
+
+
+#[test]
+fn test_system_health_report_requires_admin_and_returns_metrics() {
+    let unauthenticated = ureq::get(&format!("{BASE_URL}/api/admin/system-health")).call();
+    assert!(matches!(unauthenticated, Err(ureq::Error::Status(401, _))));
+
+    let payload = query_payload(json!({"id": 1}));
+    let url = format!("{BASE_URL}/api/admin/system-health?payload={}", query_string(&payload));
+    let response = admin_get(&url).expect("Failed to load system health report");
+    assert_eq!(response.status(), 200);
+    let report: Value = response.into_json().expect("Invalid system health response");
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["server_status"], "online");
+    assert!(report["app_uptime_seconds"].is_number());
+    assert!(report["database_status"].is_string());
+    assert!(report["network"]["internet_reachable"].is_boolean());
+}

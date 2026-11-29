@@ -101,26 +101,26 @@ const Timer = ({ user }: { user: UserType | undefined }) => {
     const [sec, setSec] = useState(0);
 
     useEffect(() => {
-        (() => {
-            if (user) {
-                if (user.paused) {
-                    setSec(Math.max(0, user.remaining_seconds))
-                    return;
-                }
-                setSec(Math.max(0, user.remaining_seconds))
-            }
-        })()
-    }, [user]);
+        if (!user) {
+            setSec(0);
+            return;
+        }
 
-    useEffect(() => {
-        if (!user || user.paused) return;
+        const startingSeconds = Math.max(0, user.remaining_seconds);
+        setSec(startingSeconds);
 
-        const timer = setInterval(() => {
-            setSec((prev) => (prev > 0 ? prev - 1 : 0));
-        }, 1000);
+        if (user.paused || startingSeconds === 0) return;
 
-        return () => clearInterval(timer);
-    }, [user]);
+        // Calculate from elapsed monotonic time instead of counting interval
+        // callbacks, which browsers may delay when the page is busy/backgrounded.
+        const startedAt = performance.now();
+        const timer = window.setInterval(() => {
+            const elapsedSeconds = Math.floor((performance.now() - startedAt) / 1000);
+            setSec(Math.max(0, startingSeconds - elapsedSeconds));
+        }, 250);
+
+        return () => window.clearInterval(timer);
+    }, [user?.remaining_seconds, user?.paused, user?.now]);
 
     return (
         <div className="@container w-full flex justify-center">

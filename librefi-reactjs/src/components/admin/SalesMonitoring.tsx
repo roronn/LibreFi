@@ -151,27 +151,6 @@ function AdminSalesMonitoring() {
                 </section>
 
                 <section className="rounded-2xl border border-border overflow-hidden">
-                    <div className="p-4 border-b border-border"><h2 className="font-semibold">{period === "month" ? "Monthly" : "Weekly"} sales histogram</h2><p className="text-xs text-muted-foreground mt-1">Daily revenue · coins and first-time voucher redemptions combined.</p></div>
-                    <div className="p-4">
-                        {report.daily_sales.length ? (() => {
-                            const maxSales = Math.max(1, ...report.daily_sales.map(day => day.total));
-                            return <div className="overflow-x-auto">
-                                <div className="flex h-44 min-w-full items-end gap-1 border-b border-border pb-2" style={{ minWidth: period === "month" ? "620px" : "100%" }}>
-                                    {report.daily_sales.map(day => {
-                                        const height = day.total > 0 ? Math.max(3, (day.total / maxSales) * 100) : 0;
-                                        const label = period === "month" ? day.date.slice(-2) : new Date(day.date + "T00:00:00").toLocaleDateString("en-PH", { weekday: "short" });
-                                        return <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={day.date + ": " + money(day.total)}>
-                                            <div className="w-full rounded-t-sm bg-primary/80" style={{ height: height + "%", minHeight: day.total > 0 ? "3px" : "0" }} />
-                                            <span className="text-[10px] text-muted-foreground">{label}</span>
-                                        </div>;
-                                    })}
-                                </div>
-                            </div>;
-                        })() : <p className="py-8 text-center text-sm text-muted-foreground">No daily sales data.</p>}
-                    </div>
-                </section>
-
-                <section className="rounded-2xl border border-border overflow-hidden">
                     <div className="p-4 border-b border-border"><h2 className="font-semibold">Daily sales</h2><p className="text-xs text-muted-foreground mt-1">Showing 5 rows at a time · scroll for earlier dates.</p></div>
                     <div className="h-[288px] overflow-auto">
                         <table className="w-full text-sm">

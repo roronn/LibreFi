@@ -398,10 +398,18 @@ pub fn handle_vouchers(server: &mut Server) {
         let write_txn = db.begin_write().unwrap();
         let mut deleted = false;
         let mut used_voucher = false;
+        let mut invalid_voucher_record = false;
         {
             let mut table = write_txn.open_table(VOUCHERS_TABLE).unwrap();
-            if let Some(existing) = table.get(payload.code.as_str()).unwrap() {
-                match serde_json::from_str::<Voucher>(existing.value()) {
+            // Copy the JSON out of redb's read guard before attempting a
+            // mutable table operation such as remove().
+            let existing_json = table
+                .get(payload.code.as_str())
+                .unwrap()
+                .map(|existing| existing.value().to_string());
+
+            if let Some(existing_json) = existing_json {
+                match serde_json::from_str::<Voucher>(&existing_json) {
                     Ok(voucher) if voucher.used => {
                         used_voucher = true;
                     }
@@ -409,16 +417,17 @@ pub fn handle_vouchers(server: &mut Server) {
                         deleted = table.remove(payload.code.as_str()).unwrap().is_some();
                     }
                     Err(_) => {
-                        drop(existing);
-                        drop(table);
-                        drop(write_txn);
-                        res.status = 500;
-                        res.body = br#"{"ok":false,"error":"Voucher record could not be verified; it was not deleted."}"#.to_vec();
-                        res.content_type = String::from("application/json");
-                        return;
+                        invalid_voucher_record = true;
                     }
                 }
             }
+        }
+        if invalid_voucher_record {
+            drop(write_txn);
+            res.status = 500;
+            res.body = br#"{"ok":false,"error":"Voucher record could not be verified; it was not deleted."}"#.to_vec();
+            res.content_type = String::from("application/json");
+            return;
         }
         if used_voucher {
             drop(write_txn);

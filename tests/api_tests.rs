@@ -273,5 +273,40 @@ fn test_admin_vendo_management_lifecycle() {
         .and_then(|items| items.iter().find(|item| item["vendo_id"] == vendo_id))
         .expect("Vendo disappeared after credential revocation");
     assert_eq!(final_entry["credential_active"], false);
+
+    // Delete the vendo and confirm it is no longer listed.
+    let delete_payload = encrypt_payload(
+        &admin_key(),
+        json!({"vendo_id": vendo_id}),
+    );
+    let delete_response = ureq::delete(&base_url)
+        .send_json(json!({"payload": delete_payload}))
+        .expect("Failed to delete vendo");
+    assert_eq!(delete_response.status(), 200);
+    let deleted: serde_json::Value = delete_response
+        .into_json()
+        .expect("Invalid vendo deletion response");
+    assert_eq!(deleted["ok"], true);
+
+    let verify_payload = encrypt_payload(&admin_key(), json!({"id": 1}));
+    let verify_url = format!(
+        "{}?payload={}",
+        base_url,
+        query_string(&verify_payload)
+    );
+    let verify_response = ureq::get(&verify_url)
+        .call()
+        .expect("Failed to list vendos after deletion");
+    let verify_list: serde_json::Value = verify_response
+        .into_json()
+        .expect("Invalid vendo list response");
+    assert!(
+        !verify_list["vendos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["vendo_id"] == vendo_id),
+        "Deleted vendo must not appear in the admin list"
+    );
 }
 

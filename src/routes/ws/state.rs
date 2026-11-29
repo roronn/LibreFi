@@ -129,6 +129,18 @@ pub fn is_vendo_online(vendo_id: &str) -> bool {
 pub fn invalidate_vendo_connection(vendo_id: &str) -> bool {
     VENDO_CONNECTIONS.lock().unwrap().remove(vendo_id).is_some()
 }
+
+/// Runs an administrative deletion while excluding payment commits and reconnects.
+/// The live connection is invalidated only after the persistent deletion succeeds.
+pub fn delete_vendo_connection<T, E>(
+    vendo_id: &str,
+    operation: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let mut connections = VENDO_CONNECTIONS.lock().unwrap();
+    let result = operation()?;
+    connections.remove(vendo_id);
+    Ok(result)
+}
 // Runs an operation while the vendo's authenticated connection remains locked.
 pub fn with_vendo_online<T>(
     vendo_id: &str,

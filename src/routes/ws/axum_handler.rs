@@ -14,7 +14,7 @@ use tokio::time::{Duration, timeout};
 use crate::{
     routes::ws::state::{
         is_current_vendo_connection, notify_customer_session, register_vendo_connection,
-        unregister_vendo_connection,
+        unregister_vendo_connection, with_current_vendo_connection,
     },
     utils::{
         crypto::{
@@ -355,11 +355,25 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                     device_timestamp: payment.device_timestamp,
                 };
 
-                match credit_vendo_payment_for_session(
-                    &reservation.session_id,
-                    seconds as u64,
-                    event,
+                // Keep the generation lock through the atomic DB credit.
+                // A reconnect cannot replace this socket between its current-
+                // generation check and committing the payment.
+                let payment_result = match with_current_vendo_connection(
+                    &vendo_id,
+                    generation,
+                    || {
+                        credit_vendo_payment_for_session(
+                            &reservation.session_id,
+                            seconds as u64,
+                            event,
+                        )
+                    },
                 ) {
+                    Some(result) => result,
+                    None => break,
+                };
+
+                match payment_result {
                     Ok(VendoPaymentResult::Credited {
                         session_id: _credited_session_id,
                         session: credited_session,

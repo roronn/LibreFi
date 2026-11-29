@@ -32,6 +32,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
     const [recoveryStatus, setRecoveryStatus] = useState<boolean | null>(null);
     const [isCheckingRecovery, setIsCheckingRecovery] = useState(false);
     const [vendoOptions, setVendoOptions] = useState<Array<{ vendo_id: string; name: string }>>([]);
+    const [assignedVendoName, setAssignedVendoName] = useState("");
     const [isChoosingVendo, setIsChoosingVendo] = useState(false);
     const [isSelectingVendo, setIsSelectingVendo] = useState(false);
     const wsRef = useRef<WebSocket | null>(null);
@@ -57,6 +58,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
         }
         setTotalCoins(0);
         setVendoOptions([]);
+        setAssignedVendoName("");
         setIsChoosingVendo(false);
         setIsSelectingVendo(false);
         onClose?.();
@@ -180,8 +182,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                     setIsChoosingVendo(false);
                     setIsSelectingVendo(false);
                     setVendoOptions([]);
-                    if (typeof data.vendo_name === "string") {
-                    }
+                    setAssignedVendoName(typeof data.vendo_name === "string" ? data.vendo_name : "");
                     setIsOpen(true);
 
                     // Reassignments after payment keep the current timer and heartbeat.
@@ -336,6 +337,11 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                             : "Click done after inserting coins."}
                     </DialogDescription>
                 </DialogHeader>
+                {!isChoosingVendo && assignedVendoName && (
+                    <p className="text-center text-sm text-muted-foreground">
+                        Connected to: <span className="font-medium text-foreground">{assignedVendoName}</span>
+                    </p>
+                )}
                 {isChoosingVendo ? (
                     <div className="flex flex-col gap-2">
                         {vendoOptions.map(vendo => (

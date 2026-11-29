@@ -13,8 +13,9 @@ use tokio::time::{Duration, timeout};
 
 use crate::{
     routes::ws::state::{
-        is_current_vendo_connection, notify_customer_session, register_vendo_connection,
-        unregister_vendo_connection, with_current_vendo_connection,
+        is_current_vendo_connection, notify_customer_session,
+        register_vendo_connection_with, unregister_vendo_connection,
+        with_current_vendo_connection,
     },
     utils::{
         crypto::{
@@ -229,20 +230,28 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
         return;
     }
 
-    // Step 5: Derive the unique AES-256-GCM session key.
-    // It is retained for the authenticated connection's future
-    // encrypted-message implementation.
-    let session_key = match derive_vendo_session_key(&verifier, &vendo_id, &challenge) {
-        Ok(key) => key,
+    // Step 5: Re-read the verifier and register atomically with respect to
+    // admin credential rotation/revocation. The initial verifier may have
+    // become stale while the device was responding to the challenge.
+    let (generation, session_key) = match register_vendo_connection_with(&vendo_id, || {
+        let current_verifier = get_vendo_auth_verifier(&vendo_id)?
+            .ok_or_else(|| "Vendo credential is no longer active".to_string())?;
+
+        if !verify_vendo_auth_proof(&current_verifier, &vendo_id, &challenge, &proof) {
+            return Err("Vendo credential changed during authentication".to_string());
+        }
+
+        derive_vendo_session_key(&current_verifier, &vendo_id, &challenge)
+    }) {
+        Ok(result) => result,
         Err(error) => {
-            eprintln!("Vendo session key derivation failed: {}", error);
+            eprintln!("Vendo authentication finalization failed: {}", error);
             reject_connection(&mut socket).await;
             return;
         }
     };
 
-    // Step 6: Register only after successful authentication.
-    let generation = register_vendo_connection(&vendo_id);
+    // Step 6: The connection is now registered using the current credential.
 
     let success_message = serde_json::json!({
         "type": "AUTH_OK",

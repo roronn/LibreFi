@@ -196,6 +196,74 @@ fn vendo_payment_fingerprint(event: &VendoPaymentEvent) -> Result<String, String
     Ok(hash_recovery_token(&payload))
 }
 
+/// Backfills permanent replay-protection fingerprints for existing detailed
+/// payment records. Run this successfully before pruning any old transactions.
+pub fn backfill_vendo_payment_dedup_index() -> Result<usize, String> {
+    let write_txn = get_db().begin_write().map_err(|error| error.to_string())?;
+    let mut entries = Vec::<(String, String)>::new();
+
+    {
+        let transactions = write_txn
+            .open_table(VENDO_TRANSACTIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+
+        let iter = transactions.iter().map_err(|error| error.to_string())?;
+        for entry in iter {
+            let (key, value) = entry.map_err(|error| error.to_string())?;
+            let transaction: VendoTransaction =
+                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+
+            let expected_key = format!(
+                "{}:{}{}",
+                transaction.vendo_id.len(),
+                transaction.vendo_id,
+                transaction.event_id
+            );
+            if key.value() != expected_key {
+                return Err("Vendo transaction key does not match its payment event".to_string());
+            }
+
+            let event = VendoPaymentEvent {
+                vendo_id: transaction.vendo_id,
+                event_id: transaction.event_id,
+                sequence: transaction.sequence,
+                amount: transaction.amount,
+                pulse_count: transaction.pulse_count,
+                device_timestamp: transaction.device_timestamp,
+            };
+            entries.push((expected_key, vendo_payment_fingerprint(&event)?));
+        }
+    }
+
+    let mut inserted = 0usize;
+    {
+        let mut dedup = write_txn
+            .open_table(VENDO_PAYMENT_DEDUP_TABLE)
+            .map_err(|error| error.to_string())?;
+
+        for (key, fingerprint) in entries {
+            match dedup
+                .get(key.as_str())
+                .map_err(|error| error.to_string())?
+            {
+                Some(existing) if existing.value() != fingerprint => {
+                    return Err("Existing payment deduplication fingerprint does not match transaction history".to_string());
+                }
+                Some(_) => {}
+                None => {
+                    dedup
+                        .insert(key.as_str(), fingerprint.as_str())
+                        .map_err(|error| error.to_string())?;
+                    inserted += 1;
+                }
+            }
+        }
+    }
+
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(inserted)
+}
+
 #[derive(Debug, Clone)]
 pub enum VendoPaymentResult {
     Credited {
@@ -2822,14 +2890,26 @@ mod session_logic_tests {
             160
         );
 
-        // Simulate detailed-history pruning. The permanent index must still
-        // recognize this payment and prevent it from being credited twice.
+        // Simulate a pre-index database: remove the fingerprint, then verify
+        // the migration backfills it from the still-retained detailed record.
         let transaction_key = format!(
             "{}:{}{}",
             event_one.vendo_id.len(),
             event_one.vendo_id,
             event_one.event_id
         );
+        {
+            let write_txn = get_db().begin_write().unwrap();
+            {
+                let mut dedup = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
+                assert!(dedup.remove(transaction_key.as_str()).unwrap().is_some());
+            }
+            write_txn.commit().unwrap();
+        }
+        assert_eq!(backfill_vendo_payment_dedup_index().unwrap(), 1);
+
+        // Simulate detailed-history pruning. The permanent index must still
+        // recognize this payment and prevent it from being credited twice.
         {
             let write_txn = get_db().begin_write().unwrap();
             {

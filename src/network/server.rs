@@ -23,6 +23,7 @@ pub struct Request {
     pub body: Vec<u8>,
     pub ip: String,
     pub query: String,
+    pub headers: HashMap<String, String>,
 }
 
 pub struct Response {
@@ -216,6 +217,7 @@ fn handle_request(
         body,
         ip: ip.to_string(),
         query: query.to_string(),
+        headers: headers.clone(),
     };
 
     let mut res = Response {

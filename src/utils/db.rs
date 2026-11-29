@@ -2882,6 +2882,9 @@ mod session_logic_tests {
         let mut second_payment_session =
             Session::new("Second Vendo Test User".into(), "10.0.0.21".into(), now);
         second_payment_session.remaining_seconds = 0;
+        // Keep this zero-balance session from accruing wall-clock time while
+        // the test exercises sequential payment credits.
+        second_payment_session.paused = true;
 
         create_session(
             "test-second-vendo-session",

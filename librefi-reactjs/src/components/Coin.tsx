@@ -87,13 +87,20 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
 
             if (response.ok) {
                 const data = await response.json();
-                if (data.recoverable === true) {
+                const status = typeof data.status === "string" ? data.status : null;
+
+                if (data.recoverable === true || status === "pending") {
+                    // Keep a valid voucher during the disconnect grace period.
                     setLastVoucher(savedVoucher);
-                    setRecoveryStatus(true);
-                } else if (data.recoverable === false) {
-                    // Deleted, expired, or superseded codes must not reappear.
+                    setRecoveryStatus(data.recoverable === true);
+                } else if (["invalid", "expired", "superseded"].includes(status || "")) {
                     localStorage.removeItem("librefi_last_voucher");
                     setLastVoucher("");
+                    setRecoveryStatus(false);
+                } else if (data.recoverable === false) {
+                    // Older backend responses cannot distinguish pending from
+                    // invalid, so preserve the voucher rather than lose recovery.
+                    setLastVoucher(savedVoucher);
                     setRecoveryStatus(false);
                 }
             }
@@ -371,7 +378,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                                     </p>
                                 ) : recoveryStatus === false ? (
                                     <p className="mt-2">
-                                        Your previous voucher could not be recovered. Your session has expired. Please purchase a new voucher or insert coins.
+                                        This voucher is saved. You can use it to recover your session after disconnecting and waiting seven minutes.
                                     </p>
                                 ) : null}
                             </div>

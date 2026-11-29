@@ -379,6 +379,145 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn customer_websocket_disconnect_and_reconnect_persist_wifi_state() {
+        use crate::utils::db::{
+            create_session, current_timestamp, generate_browser_token, generate_secure_id,
+            get_session, init_test_db_once, Session,
+        };
+        use axum::routing::get;
+        use std::sync::mpsc;
+        use std::thread;
+        use tokio::net::TcpListener;
+        use tokio::time::{sleep, Duration};
+        use tungstenite::Message;
+
+        fn start_client(
+            url: String,
+            token: String,
+        ) -> (
+            mpsc::Receiver<Result<(), String>>,
+            mpsc::Sender<()>,
+            thread::JoinHandle<()>,
+        ) {
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let (close_tx, close_rx) = mpsc::channel();
+
+            let handle = thread::spawn(move || {
+                let (mut socket, _) = match tungstenite::connect(url.as_str()) {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error.to_string()));
+                        return;
+                    }
+                };
+
+                let ack = serde_json::json!({
+                    "type": "ACK",
+                    "value": token,
+                });
+                if let Err(error) = socket.send(Message::Text(ack.to_string().into())) {
+                    let _ = ready_tx.send(Err(error.to_string()));
+                    return;
+                }
+
+                match socket.read() {
+                    Ok(Message::Text(text)) if text.contains("CUSTOMER_AUTH_OK") => {
+                        let _ = ready_tx.send(Ok(()));
+                        let _ = close_rx.recv_timeout(Duration::from_secs(10));
+                        let _ = socket.close(None);
+                    }
+                    Ok(other) => {
+                        let _ = ready_tx.send(Err(format!(
+                            "Unexpected customer WebSocket response: {other:?}"
+                        )));
+                    }
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error.to_string()));
+                    }
+                }
+            });
+
+            (ready_rx, close_tx, handle)
+        }
+
+        async fn wait_for_connectivity(
+            session_id: &str,
+            connected: bool,
+        ) -> Session {
+            for _ in 0..100 {
+                if let Some(session) = get_session(session_id).unwrap() {
+                    if session.wifi_connected == connected {
+                        return session;
+                    }
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+            panic!("Customer WebSocket connectivity did not become {connected}");
+        }
+
+        init_test_db_once();
+
+        let session_id = generate_secure_id().unwrap();
+        let browser_token = generate_browser_token().unwrap();
+        let session = Session::new(
+            "WebSocket Connectivity Test".to_string(),
+            "127.0.0.1".to_string(),
+            current_timestamp(),
+        );
+        create_session(
+            &session_id,
+            &session,
+            &format!("test-mac-{session_id}"),
+            &browser_token,
+        )
+        .unwrap();
+
+        let app = axum::Router::new().route("/ws", get(super::customer_ws_handler));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let url = format!("ws://{address}/ws");
+
+        // Initial browser connection must mark the persisted session online.
+        let (ready_rx, close_tx, first_client) =
+            start_client(url.clone(), browser_token.clone());
+        tokio::task::spawn_blocking(move || {
+            ready_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let connected = wait_for_connectivity(&session_id, true).await;
+        assert!(connected.disconnected_at.is_none());
+
+        // Closing the last browser tab must persist the disconnect timestamp.
+        close_tx.send(()).unwrap();
+        first_client.join().unwrap();
+        let disconnected = wait_for_connectivity(&session_id, false).await;
+        assert!(disconnected.disconnected_at.is_some());
+
+        // Reusing the same browser token must restore connectivity and clear
+        // the old grace-period timestamp.
+        let (ready_rx, close_tx, second_client) =
+            start_client(url, browser_token);
+        tokio::task::spawn_blocking(move || {
+            ready_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let reconnected = wait_for_connectivity(&session_id, true).await;
+        assert!(reconnected.disconnected_at.is_none());
+
+        close_tx.send(()).unwrap();
+        second_client.join().unwrap();
+        let _ = wait_for_connectivity(&session_id, false).await;
+        server_task.abort();
+    }
+
     #[test]
     fn customer_reconnect_restores_its_existing_vendo_reservation() {
         use crate::utils::db::{

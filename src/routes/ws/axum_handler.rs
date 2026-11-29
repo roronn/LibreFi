@@ -1259,7 +1259,19 @@ mod auth_smoke_tests {
             let options: serde_json::Value = serde_json::from_str(&options_text).unwrap();
             assert_eq!(options["type"], "VENDO_OPTIONS");
             assert_eq!(options["prompt"], "Want to choose another vendo?");
-            assert_eq!(options["available"].as_array().unwrap().len(), 2);
+            // Other WebSocket tests share the process-wide test database and may
+            // have additional vendos online concurrently. Assert that both vendos
+            // created by this test are offered, without assuming a global count.
+            let available = options["available"]
+                .as_array()
+                .expect("VENDO_OPTIONS must include an available array");
+            for (vendo, _) in &vendos {
+                assert!(
+                    available.iter().any(|option| option["vendo_id"] == vendo.vendo_id),
+                    "Expected test vendo {} to be available",
+                    vendo.vendo_id
+                );
+            }
 
             // Select the first vendo through the actual customer WebSocket.
             let selected_vendo_id = vendo_clients[0].1.clone();

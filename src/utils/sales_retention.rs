@@ -148,7 +148,7 @@ fn archive_and_prune_expired_coin_transactions_inner(
 
 #[cfg(test)]
 mod tests {
-    use redb::ReadableTable;
+    use redb::{ReadableDatabase, ReadableTable};
     use super::{
         archive_and_prune_expired_coin_transactions_inner, DailySalesArchive,
         PH_OFFSET_SECONDS, SALES_DETAIL_RETENTION_SECONDS,

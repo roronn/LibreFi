@@ -295,6 +295,9 @@ pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
     if !is_authenticated(req) {
         return Err((401, b"{\"error\":\"Admin login required\"}".to_vec()));
     }
+    if req.method != "get" && !is_same_origin(req) {
+        return Err((403, b"{\"error\":\"Admin requests must come from the same origin\"}".to_vec()));
+    }
 
     let json = if req.body.is_empty() {
         let encoded = req.query.split('&').find_map(|param| param.strip_prefix("payload="))

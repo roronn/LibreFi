@@ -1,70 +1,272 @@
-use crate::network::server::Request;
+use crate::network::server::{Request, Response, Server};
+use crate::utils::db::{ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, generate_secure_id, get_db};
+use argon2::{
+    Argon2,
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+};
 use base64::Engine;
+use rand::rngs::OsRng;
+use serde::Deserialize;
 use serde_json::Value;
-
+use sha2::{Digest, Sha256};
+use redb::{ReadableDatabase, ReadableTable};
 use super::LAN_SUBNET;
 
-/// Admin APIs are intentionally available only from localhost or the private
-/// LibreFi LAN. This is network access control, not password authentication.
+const SESSION_SECONDS: u64 = 12 * 60 * 60;
+const SESSION_COOKIE: &str = "librefi_admin_session";
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
 fn is_allowed_admin_ip(ip: &str) -> bool {
     ip == "127.0.0.1" || ip == "::1" || ip.starts_with(LAN_SUBNET)
 }
 
+fn json_response(res: &mut Response, status: u16, value: Value) {
+    res.status = status;
+    res.body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"Response error\"}".to_vec());
+    res.content_type = "application/json".to_string();
+}
+
+fn password_hash(password: &str) -> Result<String, String> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default().hash_password(password.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|_| "Unable to secure password".to_string())
+}
+
+fn verify_password(password: &str, encoded: &str) -> bool {
+    PasswordHash::new(encoded).ok()
+        .map(|hash| Argon2::default().verify_password(password.as_bytes(), &hash).is_ok())
+        .unwrap_or(false)
+}
+
+fn stored_password_hash() -> Option<String> {
+    let db = get_db();
+    let txn = db.begin_read().ok()?;
+    let table = txn.open_table(ADMIN_AUTH_TABLE).ok()?;
+    table.get("password_hash").ok().flatten().map(|v| v.value().to_string())
+}
+
+fn token_hash(token: &str) -> String {
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+fn request_token(req: &Request) -> Option<String> {
+    req.headers.get("cookie")?.split(';').find_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        (name == SESSION_COOKIE && !value.is_empty()).then(|| value.to_string())
+    })
+}
+
+pub fn is_authenticated(req: &Request) -> bool {
+    if !is_allowed_admin_ip(&req.ip) { return false; }
+    let Some(token) = request_token(req) else { return false; };
+    let key = token_hash(&token);
+    let db = get_db();
+    let Ok(txn) = db.begin_read() else { return false; };
+    let Ok(table) = txn.open_table(ADMIN_SESSIONS_TABLE) else { return false; };
+    table.get(key.as_str()).ok().flatten()
+        .and_then(|record| record.value().parse::<u64>().ok())
+        .map(|expires| expires > now())
+        .unwrap_or(false)
+}
+
+fn issue_session(res: &mut Response) -> Result<(), String> {
+    let token = generate_secure_id()?;
+    let key = token_hash(&token);
+    let expires = now().saturating_add(SESSION_SECONDS);
+    let db = get_db();
+    let txn = db.begin_write().map_err(|_| "Unable to create admin session")?;
+    {
+        let mut table = txn.open_table(ADMIN_SESSIONS_TABLE).map_err(|_| "Unable to create admin session")?;
+        table.insert(key.as_str(), expires.to_string().as_str()).map_err(|_| "Unable to create admin session")?;
+    }
+    txn.commit().map_err(|_| "Unable to save admin session")?;
+    res.headers.insert("Set-Cookie".to_string(), format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"));
+    Ok(())
+}
+
+fn clear_cookie(res: &mut Response) {
+    res.headers.insert("Set-Cookie".to_string(), format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"));
+}
+
+fn revoke_all_sessions() -> Result<(), String> {
+    let db = get_db();
+    let txn = db.begin_write().map_err(|_| "Unable to revoke admin sessions")?;
+    {
+        let mut table = txn.open_table(ADMIN_SESSIONS_TABLE).map_err(|_| "Unable to revoke admin sessions")?;
+        let keys: Vec<String> = table.iter().map_err(|_| "Unable to read admin sessions")?
+            .filter_map(|entry| entry.ok().map(|(key, _)| key.value().to_string())).collect();
+        for key in keys { table.remove(key.as_str()).map_err(|_| "Unable to revoke admin sessions")?; }
+    }
+    txn.commit().map_err(|_| "Unable to revoke admin sessions")?;
+    Ok(())
+}
+
+fn set_password_hash(encoded: &str) -> Result<(), String> {
+    let db = get_db();
+    let txn = db.begin_write().map_err(|_| "Unable to save admin password")?;
+    {
+        let mut table = txn.open_table(ADMIN_AUTH_TABLE).map_err(|_| "Unable to save admin password")?;
+        table.insert("password_hash", encoded).map_err(|_| "Unable to save admin password")?;
+    }
+    txn.commit().map_err(|_| "Unable to save admin password")?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct PasswordPayload { password: String }
+#[derive(Deserialize)]
+struct ChangePasswordPayload { current_password: String, new_password: String }
+
+fn read_json<T: for<'de> Deserialize<'de>>(req: &Request) -> Result<T, &'static str> {
+    serde_json::from_slice(&req.body).map_err(|_| "Invalid request body")
+}
+
+fn valid_password(password: &str) -> bool {
+    password.chars().count() >= 12 && password.chars().count() <= 128
+}
+
+pub fn handle_auth(server: &mut Server) {
+    server.get("/api/admin/auth/status", |req, res| {
+        if !is_allowed_admin_ip(&req.ip) {
+            json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
+            return;
+        }
+        json_response(res, 200, serde_json::json!({
+            "setup_required": stored_password_hash().is_none(),
+            "authenticated": is_authenticated(req)
+        }));
+    });
+
+    server.post("/api/admin/auth/setup", |req, res| {
+        if !is_allowed_admin_ip(&req.ip) {
+            json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
+            return;
+        }
+        if stored_password_hash().is_some() {
+            json_response(res, 409, serde_json::json!({"error":"Admin password is already configured"}));
+            return;
+        }
+        let payload: PasswordPayload = match read_json(req) {
+            Ok(value) => value,
+            Err(error) => { json_response(res, 400, serde_json::json!({"error":error})); return; }
+        };
+        if !valid_password(&payload.password) {
+            json_response(res, 400, serde_json::json!({"error":"Password must be 12 to 128 characters"}));
+            return;
+        }
+        let encoded = match password_hash(&payload.password) {
+            Ok(value) => value,
+            Err(error) => { json_response(res, 500, serde_json::json!({"error":error})); return; }
+        };
+        if let Err(error) = set_password_hash(&encoded) {
+            json_response(res, 500, serde_json::json!({"error":error}));
+            return;
+        }
+        match issue_session(res) {
+            Ok(()) => json_response(res, 201, serde_json::json!({"ok":true})),
+            Err(error) => json_response(res, 500, serde_json::json!({"error":error})),
+        }
+    });
+
+    server.post("/api/admin/auth/login", |req, res| {
+        if !is_allowed_admin_ip(&req.ip) {
+            json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
+            return;
+        }
+        let payload: PasswordPayload = match read_json(req) {
+            Ok(value) => value,
+            Err(error) => { json_response(res, 400, serde_json::json!({"error":error})); return; }
+        };
+        let Some(encoded) = stored_password_hash() else {
+            json_response(res, 409, serde_json::json!({"error":"Admin setup is required"}));
+            return;
+        };
+        if !verify_password(&payload.password, &encoded) {
+            json_response(res, 401, serde_json::json!({"error":"Incorrect admin password"}));
+            return;
+        }
+        match issue_session(res) {
+            Ok(()) => json_response(res, 200, serde_json::json!({"ok":true})),
+            Err(error) => json_response(res, 500, serde_json::json!({"error":error})),
+        }
+    });
+
+    server.post("/api/admin/auth/logout", |req, res| {
+        if !is_authenticated(req) {
+            json_response(res, 401, serde_json::json!({"error":"Admin login required"}));
+            return;
+        }
+        if let Some(token) = request_token(req) {
+            let key = token_hash(&token);
+            let db = get_db();
+            if let Ok(txn) = db.begin_write() {
+                if let Ok(mut table) = txn.open_table(ADMIN_SESSIONS_TABLE) {
+                    let _ = table.remove(key.as_str());
+                }
+                let _ = txn.commit();
+            }
+        }
+        clear_cookie(res);
+        json_response(res, 200, serde_json::json!({"ok":true}));
+    });
+
+    server.post("/api/admin/auth/change-password", |req, res| {
+        if !is_authenticated(req) {
+            json_response(res, 401, serde_json::json!({"error":"Admin login required"}));
+            return;
+        }
+        let payload: ChangePasswordPayload = match read_json(req) {
+            Ok(value) => value,
+            Err(error) => { json_response(res, 400, serde_json::json!({"error":error})); return; }
+        };
+        let Some(encoded) = stored_password_hash() else {
+            json_response(res, 409, serde_json::json!({"error":"Admin setup is required"}));
+            return;
+        };
+        if !verify_password(&payload.current_password, &encoded) {
+            json_response(res, 401, serde_json::json!({"error":"Current password is incorrect"}));
+            return;
+        }
+        if !valid_password(&payload.new_password) {
+            json_response(res, 400, serde_json::json!({"error":"New password must be 12 to 128 characters"}));
+            return;
+        }
+        let new_hash = match password_hash(&payload.new_password) {
+            Ok(value) => value,
+            Err(error) => { json_response(res, 500, serde_json::json!({"error":error})); return; }
+        };
+        if let Err(error) = set_password_hash(&new_hash).and_then(|_| revoke_all_sessions()) {
+            json_response(res, 500, serde_json::json!({"error":error}));
+            return;
+        }
+        match issue_session(res) {
+            Ok(()) => json_response(res, 200, serde_json::json!({"ok":true})),
+            Err(error) => json_response(res, 500, serde_json::json!({"error":error})),
+        }
+    });
+}
+
 pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
     if !is_allowed_admin_ip(&req.ip) {
-        return Err((
-            403,
-            b"{\"error\":\"Admin access is restricted to the local device and LibreFi LAN\"}".to_vec(),
-        ));
+        return Err((403, b"{\"error\":\"Admin access is restricted to the local device and LibreFi LAN\"}".to_vec()));
+    }
+    if !is_authenticated(req) {
+        return Err((401, b"{\"error\":\"Admin login required\"}".to_vec()));
     }
 
     let json = if req.body.is_empty() {
-        let encoded = req
-            .query
-            .split('&')
-            .find_map(|param| param.strip_prefix("payload="))
-            .ok_or_else(|| {
-                (
-                    400,
-                    b"{\"error\":\"Missing admin payload\"}".to_vec(),
-                )
-            })?;
-
-        let encoded = encoded
-            .replace("%2B", "+")
-            .replace("%2F", "/")
-            .replace("%3D", "=");
-
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map_err(|_| {
-                (
-                    400,
-                    b"{\"error\":\"Invalid admin query payload\"}".to_vec(),
-                )
-            })?;
-
-        String::from_utf8(decoded).map_err(|_| {
-            (
-                400,
-                b"{\"error\":\"Admin payload is not valid UTF-8\"}".to_vec(),
-            )
-        })?
+        let encoded = req.query.split('&').find_map(|param| param.strip_prefix("payload="))
+            .ok_or_else(|| (400, b"{\"error\":\"Missing admin payload\"}".to_vec()))?;
+        let encoded = encoded.replace("%2B", "+").replace("%2F", "/").replace("%3D", "=");
+        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_| (400, b"{\"error\":\"Invalid admin query payload\"}".to_vec()))?;
+        String::from_utf8(decoded).map_err(|_| (400, b"{\"error\":\"Admin payload is not valid UTF-8\"}".to_vec()))?
     } else {
-        String::from_utf8(req.body.clone()).map_err(|_| {
-            (
-                400,
-                b"{\"error\":\"Admin request body is not valid UTF-8\"}".to_vec(),
-            )
-        })?
+        String::from_utf8(req.body.clone()).map_err(|_| (400, b"{\"error\":\"Admin request body is not valid UTF-8\"}".to_vec()))?
     };
-
-    serde_json::from_str::<Value>(&json).map_err(|_| {
-        (
-            400,
-            b"{\"error\":\"Invalid JSON admin payload\"}".to_vec(),
-        )
-    })?;
-
+    serde_json::from_str::<Value>(&json).map_err(|_| (400, b"{\"error\":\"Invalid JSON admin payload\"}".to_vec()))?;
     Ok(json)
 }

@@ -203,7 +203,7 @@ fn build_report() -> HealthReport {
     let (cpu, ram, storage, system_uptime, wan_interface, wan_link) = {
         let metrics = windows_metrics();
         let interface = metrics.as_ref().and_then(|m| m.wan_interface.clone());
-        let link = if interface.is_some() { "route_available" } else { "unknown" }.to_string();
+        let link = (if interface.is_some() { "route_available" } else { "unknown" }).to_string();
         (metrics.as_ref().and_then(|m| m.cpu_used_pct),
          metrics.as_ref().and_then(|m| m.ram.as_ref()).map(|m| Capacity {
              total_bytes: m.total_bytes, used_bytes: m.used_bytes,

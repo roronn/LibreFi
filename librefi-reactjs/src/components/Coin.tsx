@@ -34,7 +34,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
     const [vendoOptions, setVendoOptions] = useState<Array<{ vendo_id: string; name: string }>>([]);
     const [isChoosingVendo, setIsChoosingVendo] = useState(false);
     const [isSelectingVendo, setIsSelectingVendo] = useState(false);
-    const [assignedVendoName, setAssignedVendoName] = useState("");
     const wsRef = useRef<WebSocket | null>(null);
     const pingRef = useRef<number | null>(null);
     const timerRef = useRef<number | null>(null);
@@ -60,7 +59,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
         setVendoOptions([]);
         setIsChoosingVendo(false);
         setIsSelectingVendo(false);
-        setAssignedVendoName("");
         onClose?.();
     }
 
@@ -183,7 +181,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                     setIsSelectingVendo(false);
                     setVendoOptions([]);
                     if (typeof data.vendo_name === "string") {
-                        setAssignedVendoName(data.vendo_name);
                     }
                     setIsOpen(true);
 
@@ -315,8 +312,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
             setVendoOptions([]);
             setIsChoosingVendo(false);
             setIsSelectingVendo(false);
-            setAssignedVendoName("");
-            setIsSimulatingCoin(false);
 
             toast.error("Vendo connection lost", {
                 description: "The connection to the selected vendo was closed. Please try again.",
@@ -354,7 +349,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                                     const ws = wsRef.current;
                                     if (!ws || ws.readyState !== WebSocket.OPEN) return;
                                     setIsSelectingVendo(true);
-                                    setAssignedVendoName(vendo.name);
                                     ws.send(JSON.stringify({
                                         type: "SELECT_VENDO",
                                         vendo_id: vendo.vendo_id

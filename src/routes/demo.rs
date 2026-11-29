@@ -22,6 +22,13 @@ static DEMO_AGENT_IDS: LazyLock<Mutex<HashSet<String>>> =
 /// Starts one local WebSocket device agent for every enabled dummy/test vendo.
 /// Each agent performs the same HELLO/CHALLENGE/AUTH handshake as a physical device.
 pub fn start_demo_vendo_agents(port: u16) {
+    let enabled = std::env::var("LIBREFI_DEMO_MODE")
+        .map(|value| value.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    if !enabled {
+        return;
+    }
+
     let vendos = match list_vendos() {
         Ok(vendos) => vendos,
         Err(error) => {

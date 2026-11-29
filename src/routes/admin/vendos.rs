@@ -122,7 +122,7 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match crate::routes::ws::state::delete_vendo_connection(
+        match crate::routes::ws::state::mutate_vendo_connection(
             &payload.vendo_id,
             || delete_vendo(&payload.vendo_id),
         ) {
@@ -184,9 +184,11 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match rotate_vendo_credential(&payload.vendo_id) {
+        match crate::routes::ws::state::mutate_vendo_connection(
+            &payload.vendo_id,
+            || rotate_vendo_credential(&payload.vendo_id),
+        ) {
             Ok(credential) => {
-                crate::routes::ws::state::invalidate_vendo_connection(&payload.vendo_id);
                 json_response(
                     res,
                     200,
@@ -211,9 +213,11 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match revoke_vendo_credential(&payload.vendo_id) {
+        match crate::routes::ws::state::mutate_vendo_connection(
+            &payload.vendo_id,
+            || revoke_vendo_credential(&payload.vendo_id),
+        ) {
             Ok(()) => {
-                crate::routes::ws::state::invalidate_vendo_connection(&payload.vendo_id);
                 json_response(
                     res,
                     200,

@@ -37,7 +37,7 @@ fn json_response(res: &mut Response, status: u16, value: Value) {
 
 fn password_hash(password: &str) -> Result<String, String> {
     let random = generate_secure_id()?;
-    let salt = SaltString::from_b64(&base64::engine::general_purpose::STANDARD.encode(&random.as_bytes()[..32]))
+    let salt = SaltString::encode_b64(&random.as_bytes()[..32])
         .map_err(|_| "Unable to generate password salt".to_string())?;
     Argon2::default().hash_password(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())

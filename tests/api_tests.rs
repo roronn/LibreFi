@@ -104,7 +104,22 @@ fn test_vouchers() {
     let _ = admin_get(&url);
 
     let post_url = format!("{BASE_URL}/api/admin/vouchers");
-    let _ = admin_post(&post_url, json!({"count": 1, "time": 3600}));
+    let created = admin_post(&post_url, json!({
+        "price": 10.0,
+        "time": 3600,
+        "quantity": 1
+    })).expect("Failed to create voucher for deletion test");
+    assert_eq!(created.status(), 200);
+    let created_json: Value = created.into_json().expect("Invalid voucher creation response");
+    let code = created_json["vouchers"][0]["code"]
+        .as_str().expect("Created voucher has no code").to_string();
+
+    let deleted = admin_delete(&post_url, json!({"code": code}))
+        .expect("Failed to delete unused voucher");
+    assert_eq!(deleted.status(), 200);
+    let deleted_json: Value = deleted.into_json().expect("Invalid voucher deletion response");
+    assert_eq!(deleted_json["ok"], true);
+    assert_eq!(deleted_json["deleted"], true);
 }
 
 #[test]

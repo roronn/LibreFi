@@ -1128,4 +1128,212 @@ mod auth_smoke_tests {
 
         server_task.abort();
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn customer_selects_vendo_and_receives_coin_payment_notification() {
+        use crate::routes::ws::customer_handler::customer_ws_handler;
+        use crate::utils::crypto::{
+            derive_vendo_session_key, encrypt_payload, vendo_auth_proof,
+        };
+        use crate::utils::db::{
+            create_session, current_timestamp, generate_browser_token, generate_secure_id,
+            get_db, get_session, init_test_db_once, register_vendo, Session, RATES_TABLE,
+        };
+
+        init_test_db_once();
+
+        let test_id = generate_secure_id().unwrap();
+        let rate_key = u32::from_str_radix(&test_id[..8], 16).unwrap();
+        let rate_value = serde_json::json!({ "price": 10.0, "time": 60 }).to_string();
+        {
+            let db = get_db();
+            let write_txn = db.begin_write().unwrap();
+            {
+                let mut rates = write_txn.open_table(RATES_TABLE).unwrap();
+                rates.insert(rate_key, rate_value.as_str()).unwrap();
+            }
+            write_txn.commit().unwrap();
+        }
+
+        let mut vendos = Vec::new();
+        for index in 0..2 {
+            let (vendo, _) = register_vendo(&format!("Customer Flow {test_id} Vendo {index}"))
+                .unwrap();
+            let verifier = crate::utils::db::get_vendo_auth_verifier(&vendo.vendo_id)
+                .unwrap()
+                .expect("Registered vendo must have an authentication verifier");
+            vendos.push((vendo, verifier));
+        }
+
+        let session_id = format!("customer-flow-session-{test_id}");
+        let browser_token = generate_browser_token().unwrap();
+        let mut session = Session::new(
+            "Customer Vendo Flow Test".to_string(),
+            "127.0.0.1".to_string(),
+            current_timestamp(),
+        );
+        session.remaining_seconds = 100;
+        session.paused = true;
+        create_session(
+            &session_id,
+            &session,
+            &format!("02:40:00:00:00:{}", &test_id[..2]),
+            &browser_token,
+        )
+        .unwrap();
+
+        let app = Router::new()
+            .route("/ws/vendo", get(super::axum_ws_handler))
+            .route("/ws/customer", get(customer_ws_handler));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            .unwrap();
+        });
+        let url = format!("ws://{address}");
+
+        let worker_result = tokio::task::spawn_blocking(move || {
+            // Bring both vendos online so the customer receives a choice.
+            let mut vendo_clients = Vec::new();
+            for (vendo, verifier) in &vendos {
+                let (mut client, _) = connect(format!("{url}/ws/vendo")).unwrap();
+                client.send(Message::Text(serde_json::json!({
+                    "type": "HELLO",
+                    "vendo_id": vendo.vendo_id,
+                }).to_string().into())).unwrap();
+
+                let challenge_text = match client.read().unwrap() {
+                    Message::Text(text) => text.to_string(),
+                    other => panic!("Expected vendo challenge, received {other:?}"),
+                };
+                let challenge_json: serde_json::Value =
+                    serde_json::from_str(&challenge_text).unwrap();
+                assert_eq!(challenge_json["type"], "CHALLENGE");
+                let challenge_bytes = STANDARD
+                    .decode(challenge_json["challenge"].as_str().unwrap())
+                    .unwrap();
+                let challenge: [u8; 32] = challenge_bytes.try_into().unwrap();
+                let proof = vendo_auth_proof(verifier, &vendo.vendo_id, &challenge).unwrap();
+
+                client.send(Message::Text(serde_json::json!({
+                    "type": "AUTH",
+                    "proof": STANDARD.encode(proof),
+                }).to_string().into())).unwrap();
+
+                let auth_text = match client.read().unwrap() {
+                    Message::Text(text) => text.to_string(),
+                    other => panic!("Expected vendo AUTH_OK, received {other:?}"),
+                };
+                let auth_json: serde_json::Value =
+                    serde_json::from_str(&auth_text).unwrap();
+                assert_eq!(auth_json["type"], "AUTH_OK");
+
+                let session_key =
+                    derive_vendo_session_key(verifier, &vendo.vendo_id, &challenge).unwrap();
+                vendo_clients.push((client, vendo.vendo_id.clone(), session_key));
+            }
+
+            // Authenticate the browser and verify it is offered both online vendos.
+            let (mut customer, _) = connect(format!("{url}/ws/customer")).unwrap();
+            customer.send(Message::Text(serde_json::json!({
+                "type": "ACK",
+                "value": browser_token,
+            }).to_string().into())).unwrap();
+
+            let auth_text = match customer.read().unwrap() {
+                Message::Text(text) => text.to_string(),
+                other => panic!("Expected customer authentication response, received {other:?}"),
+            };
+            let auth_json: serde_json::Value = serde_json::from_str(&auth_text).unwrap();
+            assert_eq!(auth_json["type"], "CUSTOMER_AUTH_OK");
+
+            let options_text = match customer.read().unwrap() {
+                Message::Text(text) => text.to_string(),
+                other => panic!("Expected vendo options, received {other:?}"),
+            };
+            let options: serde_json::Value = serde_json::from_str(&options_text).unwrap();
+            assert_eq!(options["type"], "VENDO_OPTIONS");
+            assert_eq!(options["prompt"], "Want to choose another vendo?");
+            assert_eq!(options["available"].as_array().unwrap().len(), 2);
+
+            // Select the first vendo through the actual customer WebSocket.
+            let selected_vendo_id = vendo_clients[0].1.clone();
+            customer.send(Message::Text(serde_json::json!({
+                "type": "SELECT_VENDO",
+                "vendo_id": selected_vendo_id,
+            }).to_string().into())).unwrap();
+
+            let assigned_text = match customer.read().unwrap() {
+                Message::Text(text) => text.to_string(),
+                other => panic!("Expected vendo assignment, received {other:?}"),
+            };
+            let assigned: serde_json::Value = serde_json::from_str(&assigned_text).unwrap();
+            assert_eq!(assigned["type"], "VENDO_ASSIGNED");
+            assert_eq!(assigned["vendo_id"], selected_vendo_id);
+
+            // Process a real encrypted payment on the selected vendo socket.
+            let (vendo_client, _, session_key) = &mut vendo_clients[0];
+            let event_id = format!("customer-flow-payment-{test_id}");
+            let payment = serde_json::json!({
+                "type": "PAYMENT",
+                "event_id": event_id,
+                "sequence": 1,
+                "amount": 10,
+                "pulse_count": 1,
+                "device_timestamp": 1,
+            }).to_string();
+            let encrypted = encrypt_payload(&payment, session_key).unwrap();
+            vendo_client.send(Message::Text(serde_json::json!({
+                "type": "ENCRYPTED",
+                "payload": STANDARD.encode(encrypted),
+            }).to_string().into())).unwrap();
+
+            let payment_response_text = match vendo_client.read().unwrap() {
+                Message::Text(text) => text.to_string(),
+                other => panic!("Expected encrypted payment response, received {other:?}"),
+            };
+            let payment_response: serde_json::Value =
+                serde_json::from_str(&payment_response_text).unwrap();
+            assert_eq!(payment_response["type"], "ENCRYPTED");
+            let response_bytes = STANDARD
+                .decode(payment_response["payload"].as_str().unwrap())
+                .unwrap();
+            let response_plaintext =
+                crate::utils::crypto::decrypt_payload(&response_bytes, session_key).unwrap();
+            let result: serde_json::Value = serde_json::from_str(&response_plaintext).unwrap();
+            assert_eq!(result["type"], "PAYMENT_ACCEPTED");
+            assert_eq!(result["event_id"], event_id);
+            assert_eq!(result["credited_seconds"], 60);
+
+            // The selected browser must receive its coin notification.
+            let notification_text = match customer.read().unwrap() {
+                Message::Text(text) => text.to_string(),
+                other => panic!("Expected customer coin notification, received {other:?}"),
+            };
+            let notification: serde_json::Value =
+                serde_json::from_str(&notification_text).unwrap();
+            assert_eq!(notification["type"], "coin");
+            assert_eq!(notification["value"], 10);
+            assert_eq!(notification["time"], 60);
+
+            let _ = customer.close(None);
+            for (mut client, _, _) in vendo_clients {
+                let _ = client.close(None);
+            }
+        }).await;
+
+        server_task.abort();
+        worker_result.expect("Customer-to-vendo payment flow must complete");
+
+        let credited = get_session(&session_id)
+            .unwrap()
+            .expect("Customer session must remain available");
+        assert_eq!(credited.remaining_seconds, 160);
+    }
+
 }

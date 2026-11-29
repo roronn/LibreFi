@@ -58,7 +58,7 @@ fn stored_password_hash() -> Option<String> {
 }
 
 fn token_hash(token: &str) -> String {
-    format!("{:x}", Sha256::digest(token.as_bytes()))
+    Sha256::digest(token.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn request_token(req: &Request) -> Option<String> {

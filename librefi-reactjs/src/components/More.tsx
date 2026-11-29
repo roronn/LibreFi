@@ -1,7 +1,5 @@
 import {
-    ArrowRight,
     FingerprintIcon,
-    RefreshCcw,
     Router,
     Shuffle,
     SunMoonIcon,
@@ -108,12 +106,6 @@ function More({ user, children }: { user: UserType | undefined, children: ReactE
                         <span className="grow">Toggle Theme</span>
                         <Shuffle size="17" className="mt-px" />
                     </button>
-
-                    <div className="p-3 flex gap-4 border-b border-foreground/5 cursor-pointer hover:bg-primary/5 transition-colors duration-75">
-                        <RefreshCcw size="17" />
-                        <span className="grow">Fix Connection</span>
-                        <ArrowRight size="17" className="mt-px" />
-                    </div>
                 </div>
             </PopoverContent>
         </Popover>

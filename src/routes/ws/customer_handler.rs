@@ -261,8 +261,9 @@ async fn handle_customer_socket(mut socket: WebSocket) {
                             break;
                         }
                     }
-                    // A successful payment releases its reservation. Let the same
-                    // authenticated browser request another reservation.
+                    // Successful payments keep the reservation so the customer
+                    // can continue inserting coins into the same vendo. A repeated
+                    // request restores that assignment instead of reserving another.
                     Ok(message) if message.msg_type == "REQUEST_VENDO" => {
                         match restore_existing_vendo_reservation(&mut socket, &session_id).await {
                             Ok(true) => {}

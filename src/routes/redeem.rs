@@ -112,7 +112,7 @@ pub fn redeem(server: &mut Server) {
             return;
         }
 
-        let status = (|| -> Result<bool, String> {
+        let status = (|| -> Result<&'static str, String> {
             let db = get_db();
             let read_txn = db.begin_read().map_err(|e| e.to_string())?;
 
@@ -126,16 +126,16 @@ pub fn redeem(server: &mut Server) {
                         serde_json::from_str::<Voucher>(value.value())
                             .map_err(|e| e.to_string())?
                     }
-                    None => return Ok(false),
+                    None => return Ok("invalid"),
                 }
             };
 
             if !voucher.used {
-                return Ok(false);
+                return Ok("invalid");
             }
 
             let Some(session_id) = voucher.session_id else {
-                return Ok(false);
+                return Ok("invalid");
             };
 
             let session_json = {
@@ -150,29 +150,43 @@ pub fn redeem(server: &mut Server) {
             };
 
             let Some(session_json) = session_json else {
-                return Ok(false);
+                return Ok("invalid");
             };
 
             let mut session: Session =
                 serde_json::from_str(&session_json).map_err(|e| e.to_string())?;
 
-            session.settle(current_timestamp());
+            // Only the current recovery credential remains valid.
+            if session.recovery_voucher_code.as_deref() != Some(code) {
+                return Ok("superseded");
+            }
 
-            // Only the current recovery credential is reported as recoverable.
-            // Superseded voucher codes remain in the audit history but cannot
-            // recover or appear as the customer's latest voucher.
-            Ok(
-                session.recovery_voucher_code.as_deref() == Some(code)
-                    && session.expired_at.is_none()
-                    && session.remaining_seconds > 0
-            )
+            session.settle(current_timestamp());
+            if session.expired_at.is_some() || session.remaining_seconds == 0 {
+                return Ok("expired");
+            }
+
+            // A valid voucher must be retained while the customer is connected
+            // or within the seven-minute disconnect grace period. It becomes
+            // usable for transfer only after that period has elapsed.
+            let Some(disconnected_at) = session.disconnected_at else {
+                return Ok("pending");
+            };
+            if session.wifi_connected
+                || current_timestamp().saturating_sub(disconnected_at) < crate::utils::db::WIFI_GRACE_SECONDS
+            {
+                return Ok("pending");
+            }
+
+            Ok("recoverable")
         })();
 
         match status {
-            Ok(recoverable) => {
+            Ok(recovery_status) => {
                 res.status = 200;
                 res.body = serde_json::json!({
-                    "recoverable": recoverable
+                    "recoverable": recovery_status == "recoverable",
+                    "status": recovery_status
                 })
                 .to_string()
                 .into_bytes();

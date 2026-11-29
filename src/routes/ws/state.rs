@@ -193,19 +193,12 @@ mod vendo_connection_tests {
         assert_eq!(rejected, Err("credential revoked"));
         assert!(!is_vendo_online(&vendo_id));
 
-        let accepted = register_vendo_connection_with(&vendo_id, || Ok::<_, &str>(42));
-        assert_eq!(accepted.unwrap().1, 42);
+        let (generation, value) =
+            register_vendo_connection_with(&vendo_id, || Ok::<_, &str>(42)).unwrap();
+        assert_eq!(value, 42);
         assert!(is_vendo_online(&vendo_id));
-
-        let generation = is_current_vendo_connection(&vendo_id, 2);
-        let _ = generation;
-        let current_generation = VENDO_CONNECTIONS
-            .lock()
-            .unwrap()
-            .get(&vendo_id)
-            .unwrap()
-            .generation;
-        assert!(unregister_vendo_connection(&vendo_id, current_generation));
+        assert!(is_current_vendo_connection(&vendo_id, generation));
+        assert!(unregister_vendo_connection(&vendo_id, generation));
     }
 
     #[test]

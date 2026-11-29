@@ -35,8 +35,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
     const [isChoosingVendo, setIsChoosingVendo] = useState(false);
     const [isSelectingVendo, setIsSelectingVendo] = useState(false);
     const [assignedVendoName, setAssignedVendoName] = useState("");
-    const [isSimulatingCoin, setIsSimulatingCoin] = useState(false);
-    const isDemoMode = new URLSearchParams(window.location.search).get("demo") === "1";
     const wsRef = useRef<WebSocket | null>(null);
     const pingRef = useRef<number | null>(null);
     const timerRef = useRef<number | null>(null);
@@ -63,7 +61,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
         setIsChoosingVendo(false);
         setIsSelectingVendo(false);
         setAssignedVendoName("");
-        setIsSimulatingCoin(false);
         onClose?.();
     }
 
@@ -112,22 +109,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
     }
 
     async function handleCoin() {
-        if (isDemoMode) {
-            try {
-                const response = await fetch("/test/vendo/activate", { method: "POST" });
-                const result = await response.json();
-                if (!response.ok) {
-                    throw new Error(typeof result.error === "string" ? result.error : "Could not activate the dummy vendo");
-                }
-            } catch (error) {
-                toast.error("Demo vendo unavailable", {
-                    description: error instanceof Error ? error.message : "Could not start the local demo",
-                    position: "top-center"
-                });
-                return;
-            }
-        }
-
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws`;
         const ws = new WebSocket(wsUrl);
@@ -413,56 +394,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                                         This voucher is saved. You can use it to recover your session after disconnecting and waiting seven minutes.
                                     </p>
                                 ) : null}
-                            </div>
-                        )}
-
-                        {isDemoMode && /dummy|test/i.test(assignedVendoName) && (
-                            <div className="flex flex-col gap-2 rounded-md border border-dashed p-3">
-                                <p className="text-center text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                                    Local demo · {assignedVendoName}
-                                </p>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    className="w-full"
-                                    disabled={isSimulatingCoin}
-                                    onClick={async () => {
-                                        const browserToken = localStorage.getItem("librefi_browser_token");
-                                        if (!browserToken) {
-                                            toast.error("Customer session not ready", {
-                                                description: "Refresh the page and open Insert Coin again.",
-                                                position: "top-center"
-                                            });
-                                            return;
-                                        }
-
-                                        setIsSimulatingCoin(true);
-                                        try {
-                                            const response = await fetch("/test/vendo/payment", {
-                                                method: "POST",
-                                                headers: { "Content-Type": "application/json" },
-                                                body: JSON.stringify({ browser_token: browserToken, amount: 10 })
-                                            });
-                                            const result = await response.json();
-                                            if (!response.ok) {
-                                                throw new Error(typeof result.error === "string" ? result.error : "Demo payment failed");
-                                            }
-                                            toast.success("Demo coin accepted", {
-                                                description: `₱${result.amount} credited to this customer session.`,
-                                                position: "top-center"
-                                            });
-                                        } catch (error) {
-                                            toast.error("Demo payment failed", {
-                                                description: error instanceof Error ? error.message : "Could not simulate the coin",
-                                                position: "top-center"
-                                            });
-                                        } finally {
-                                            setIsSimulatingCoin(false);
-                                        }
-                                    }}
-                                >
-                                    {isSimulatingCoin ? "Processing demo coin..." : "Simulate ₱10 Coin"}
-                                </Button>
                             </div>
                         )}
 

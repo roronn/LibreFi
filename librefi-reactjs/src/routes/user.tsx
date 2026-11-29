@@ -1,4 +1,4 @@
-﻿import Coin from "#components/Coin";
+import Coin from "#components/Coin";
 import More, { Price } from "#components/More";
 import Timer from "#components/Timer";
 import { Button } from "#components/ui/button";
@@ -250,7 +250,7 @@ function User() {
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
                 <h1 className="text-2xl font-extrabold tracking-tight">
-                    <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>p</span><span className="ml-1">PisoWifi</span>
+                    <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>pPisoWifi</span>
                 </h1>
 
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground/70">
@@ -381,7 +381,7 @@ function User() {
                     </div>
                 </nav>
                 <footer className="text-center mt-8 text-xs text-foreground/50">
-                    Ã‚Â©2026 LibreFi by @nel003
+                    {'\u00A9'}2026 LibreFi by @nel003
                 </footer>
             </main>
         </div>

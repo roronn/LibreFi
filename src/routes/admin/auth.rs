@@ -308,3 +308,44 @@ pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
     serde_json::from_str::<Value>(&json).map_err(|_| (400, b"{\"error\":\"Invalid JSON admin payload\"}".to_vec()))?;
     Ok(json)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn argon2_password_hash_verifies_only_the_correct_password() {
+        let encoded = password_hash("a-long-test-password-123").unwrap();
+        assert_ne!(encoded, "a-long-test-password-123");
+        assert!(verify_password("a-long-test-password-123", &encoded));
+        assert!(!verify_password("a-different-password", &encoded));
+    }
+
+    #[test]
+    fn same_origin_check_rejects_cross_site_requests() {
+        let mut headers = HashMap::new();
+        headers.insert("origin".to_string(), "http://10.0.0.1".to_string());
+        headers.insert("host".to_string(), "10.0.0.1".to_string());
+        let request = Request { body: Vec::new(), ip: "10.0.0.2".to_string(), query: String::new(), headers: headers.clone() };
+        assert!(is_same_origin(&request));
+
+        headers.insert("origin".to_string(), "http://attacker.example".to_string());
+        let request = Request { body: Vec::new(), ip: "10.0.0.2".to_string(), query: String::new(), headers };
+        assert!(!is_same_origin(&request));
+    }
+
+    #[test]
+    fn admin_api_rejects_requests_without_a_session_cookie() {
+        crate::utils::db::init_test_db_once();
+        let request = Request {
+            body: b"{}".to_vec(),
+            ip: "127.0.0.1".to_string(),
+            query: String::new(),
+            headers: HashMap::new(),
+        };
+        let result = parse_admin_payload(&request);
+        assert!(matches!(result, Err((401, _))));
+    }
+}

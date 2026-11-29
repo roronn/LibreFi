@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
 const HISTORY_LIMIT: usize = 50;
 
-#[derive(Serialize, Default)]
+#[derive(Serialize, Default, Clone)]
 struct DailyTotal {
     date: String,
     coin: f64,
@@ -112,7 +112,7 @@ pub fn handle_sales_monitoring(server: &mut Server) {
             return;
         }
 
-        let period = req.query.get("period").map(String::as_str).unwrap_or("month");
+        let period = req.query.split('&').find_map(|part| part.strip_prefix("period=")).unwrap_or("month");
         if period != "month" && period != "week" {
             json_error(res, 400, "Period must be month or week");
             return;

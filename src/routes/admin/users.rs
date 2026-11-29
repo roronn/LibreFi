@@ -1,6 +1,6 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    current_timestamp, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, get_db,
+    current_timestamp, get_db, Voucher, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE,
 };
 use redb::{ReadableDatabase, ReadableTable};
 use serde::Serialize;
@@ -22,6 +22,7 @@ struct UserWithMac {
     pause_attempts: u8,
     pause_day: u32,
     remaining_seconds: u64,
+    voucher_codes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -105,6 +106,35 @@ pub fn handle_users(server: &mut Server) {
                     }
                 }
 
+                // Show every redeemed retail voucher associated with a session.
+                // Coin-generated recovery vouchers have zero price/time and are
+                // intentionally excluded from this customer-purchase column.
+                let mut vouchers_by_session: std::collections::HashMap<
+                    String,
+                    Vec<(u64, String)>,
+                > = std::collections::HashMap::new();
+                if let Ok(vouchers) = read_txn.open_table(VOUCHERS_TABLE) {
+                    if let Ok(iter) = vouchers.iter() {
+                        for item in iter {
+                            let Ok((code, value)) = item else { continue };
+                            let Ok(voucher) = serde_json::from_str::<Voucher>(value.value()) else {
+                                continue;
+                            };
+
+                            if !voucher.used || voucher.price <= 0.0 || voucher.time == 0 {
+                                continue;
+                            }
+
+                            let Some(session_id) = voucher.session_id else { continue };
+                            let redeemed_at = voucher.redeemed_at.or(voucher.created_at).unwrap_or(0);
+                            vouchers_by_session
+                                .entry(session_id)
+                                .or_default()
+                                .push((redeemed_at, code.value().to_string()));
+                        }
+                    }
+                }
+
                 if let Ok(iter) = sessions.iter() {
                     for item in iter {
                         let Ok((session_id, value)) = item else { continue };
@@ -127,16 +157,23 @@ pub fn handle_users(server: &mut Server) {
                             .get(&session_id)
                             .cloned()
                             .unwrap_or_else(|| "-".to_string());
+                        let mut voucher_codes =
+                            vouchers_by_session.remove(&session_id).unwrap_or_default();
+                        voucher_codes.sort_by_key(|(redeemed_at, _)| *redeemed_at);
 
                         all_users.push(UserWithMac {
                             mac,
-                            session_id,
+                            session_id: session_id.clone(),
                             name: session.name,
                             ip: session.ip,
                             paused: session.paused,
                             pause_attempts: session.pause_attempts,
                             pause_day: session.pause_day,
                             remaining_seconds,
+                            voucher_codes: voucher_codes
+                                .into_iter()
+                                .map(|(_, code)| code)
+                                .collect(),
                         });
                     }
                 }

@@ -130,9 +130,10 @@ pub fn invalidate_vendo_connection(vendo_id: &str) -> bool {
     VENDO_CONNECTIONS.lock().unwrap().remove(vendo_id).is_some()
 }
 
-/// Runs an administrative deletion while excluding payment commits and reconnects.
-/// The live connection is invalidated only after the persistent deletion succeeds.
-pub fn delete_vendo_connection<T, E>(
+/// Runs an administrative credential or registration mutation while excluding
+/// payment commits and reconnects. The live connection is invalidated only
+/// after the persistent mutation succeeds.
+pub fn mutate_vendo_connection<T, E>(
     vendo_id: &str,
     operation: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
@@ -207,7 +208,7 @@ mod vendo_connection_tests {
         register_vendo_connection(&vendo_id);
 
         let failed: Result<(), &str> =
-            delete_vendo_connection(&vendo_id, || Err("simulated database failure"));
+            mutate_vendo_connection(&vendo_id, || Err("simulated database failure"));
         assert_eq!(failed, Err("simulated database failure"));
         assert!(is_vendo_online(&vendo_id));
 

@@ -92,27 +92,39 @@ fn clear_cookie(res: &mut Response) {
     res.headers.insert("Set-Cookie".to_string(), format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"));
 }
 
-fn revoke_all_sessions() -> Result<(), String> {
+fn create_password_once(encoded: &str) -> Result<bool, String> {
     let db = get_db();
-    let txn = db.begin_write().map_err(|_| "Unable to revoke admin sessions")?;
+    let txn = db.begin_write().map_err(|_| "Unable to save admin password")?;
+    let created;
+    {
+        let mut table = txn.open_table(ADMIN_AUTH_TABLE).map_err(|_| "Unable to save admin password")?;
+        if table.get("password_hash").map_err(|_| "Unable to read admin password")?.is_some() {
+            created = false;
+        } else {
+            table.insert("password_hash", encoded).map_err(|_| "Unable to save admin password")?;
+            created = true;
+        }
+    }
+    txn.commit().map_err(|_| "Unable to save admin password")?;
+    Ok(created)
+}
+
+fn update_password_and_revoke_sessions(encoded: &str) -> Result<(), String> {
+    let db = get_db();
+    let txn = db.begin_write().map_err(|_| "Unable to update admin password")?;
+    {
+        let mut table = txn.open_table(ADMIN_AUTH_TABLE).map_err(|_| "Unable to update admin password")?;
+        table.insert("password_hash", encoded).map_err(|_| "Unable to update admin password")?;
+    }
     {
         let mut table = txn.open_table(ADMIN_SESSIONS_TABLE).map_err(|_| "Unable to revoke admin sessions")?;
         let keys: Vec<String> = table.iter().map_err(|_| "Unable to read admin sessions")?
             .filter_map(|entry| entry.ok().map(|(key, _)| key.value().to_string())).collect();
-        for key in keys { table.remove(key.as_str()).map_err(|_| "Unable to revoke admin sessions")?; }
+        for key in keys {
+            table.remove(key.as_str()).map_err(|_| "Unable to revoke admin sessions")?;
+        }
     }
-    txn.commit().map_err(|_| "Unable to revoke admin sessions")?;
-    Ok(())
-}
-
-fn set_password_hash(encoded: &str) -> Result<(), String> {
-    let db = get_db();
-    let txn = db.begin_write().map_err(|_| "Unable to save admin password")?;
-    {
-        let mut table = txn.open_table(ADMIN_AUTH_TABLE).map_err(|_| "Unable to save admin password")?;
-        table.insert("password_hash", encoded).map_err(|_| "Unable to save admin password")?;
-    }
-    txn.commit().map_err(|_| "Unable to save admin password")?;
+    txn.commit().map_err(|_| "Unable to update admin password")?;
     Ok(())
 }
 
@@ -146,10 +158,6 @@ pub fn handle_auth(server: &mut Server) {
             json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
             return;
         }
-        if stored_password_hash().is_some() {
-            json_response(res, 409, serde_json::json!({"error":"Admin password is already configured"}));
-            return;
-        }
         let payload: PasswordPayload = match read_json(req) {
             Ok(value) => value,
             Err(error) => { json_response(res, 400, serde_json::json!({"error":error})); return; }
@@ -162,9 +170,16 @@ pub fn handle_auth(server: &mut Server) {
             Ok(value) => value,
             Err(error) => { json_response(res, 500, serde_json::json!({"error":error})); return; }
         };
-        if let Err(error) = set_password_hash(&encoded) {
-            json_response(res, 500, serde_json::json!({"error":error}));
-            return;
+        match create_password_once(&encoded) {
+            Ok(true) => {}
+            Ok(false) => {
+                json_response(res, 409, serde_json::json!({"error":"Admin password is already configured"}));
+                return;
+            }
+            Err(error) => {
+                json_response(res, 500, serde_json::json!({"error":error}));
+                return;
+            }
         }
         match issue_session(res) {
             Ok(()) => json_response(res, 201, serde_json::json!({"ok":true})),
@@ -239,7 +254,7 @@ pub fn handle_auth(server: &mut Server) {
             Ok(value) => value,
             Err(error) => { json_response(res, 500, serde_json::json!({"error":error})); return; }
         };
-        if let Err(error) = set_password_hash(&new_hash).and_then(|_| revoke_all_sessions()) {
+        if let Err(error) = update_password_and_revoke_sessions(&new_hash) {
             json_response(res, 500, serde_json::json!({"error":error}));
             return;
         }

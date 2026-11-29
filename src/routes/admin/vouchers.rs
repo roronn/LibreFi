@@ -116,7 +116,7 @@ mod deletion_safeguard_tests {
         let now = 2_000_000_000;
         let voucher: crate::utils::db::Voucher = serde_json::from_str(&format!(
             r#"{{"code":"abc123","price":10.0,"time":3600,"used":true,"redeemed_at":{}}}"#,
-            now - USED_VOUCHER_LIST_RETENTION_SECONDS + 1
+            now - super::USED_VOUCHER_LIST_RETENTION_SECONDS + 1
         )).unwrap();
         assert!(super::voucher_is_visible_in_admin_list(&voucher, now));
     }
@@ -126,7 +126,7 @@ mod deletion_safeguard_tests {
         let now = 2_000_000_000;
         let voucher: crate::utils::db::Voucher = serde_json::from_str(&format!(
             r#"{{"code":"abc123","price":10.0,"time":3600,"used":true,"redeemed_at":{}}}"#,
-            now - USED_VOUCHER_LIST_RETENTION_SECONDS
+            now - super::USED_VOUCHER_LIST_RETENTION_SECONDS
         )).unwrap();
         assert!(!super::voucher_is_visible_in_admin_list(&voucher, now));
     }

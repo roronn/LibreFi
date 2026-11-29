@@ -18,7 +18,7 @@ function Progress({ timeLeft, totalCoins }: { timeLeft: number; totalCoins: numb
         <div className="relative flex justify-center w-full">
             <CircularProgress progressClassName={`opacity-60 ${progress <= 25 ? "stroke-yellow-400" : "stroke-primary"}`} size={250} strokeWidth={15} value={progress} />
             <div className="w-full h-full grid place-items-center absolute top-0 left-0">
-                <h1 className="font-medium text-5xl text-foreground/70">â‚±{totalCoins}</h1>
+                <h1 className="font-medium text-5xl text-foreground/70">{'\u20B1'}{totalCoins}</h1>
             </div>
         </div>
     </>)

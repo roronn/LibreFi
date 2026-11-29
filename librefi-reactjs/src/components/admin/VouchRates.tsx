@@ -172,7 +172,7 @@ function AdminVouchRates() {
                 pdf.setFont("helvetica", "bold");
                 pdf.setFontSize(11);
                 pdf.setTextColor(100, 100, 100);
-                pdf.text("//NetSnꝍp PisoWifi VOUCHER", x + 5, y + 7);
+                pdf.text("//NetSnoop PisoWifi VOUCHER", x + 5, y + 7);
 
                 pdf.setFont("helvetica", "bold");
                 pdf.setFontSize(26);

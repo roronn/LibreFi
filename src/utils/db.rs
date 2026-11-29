@@ -2295,6 +2295,39 @@ mod session_logic_tests {
     use super::*;
 
     #[test]
+    fn test_wifi_disconnect_grace_charges_only_seven_minutes() {
+        let start = 10_000;
+        let mut session = Session::new("Grace Test".into(), "127.0.0.1".into(), start);
+        session.remaining_seconds = 1_000;
+
+        // Losing the customer WebSocket starts the disconnect grace window.
+        session.set_wifi_connected(false, start);
+        assert!(!session.wifi_connected);
+        assert_eq!(session.disconnected_at, Some(start));
+
+        // Time continues to count down during the first 419 seconds.
+        session.settle(start + WIFI_GRACE_SECONDS - 1);
+        assert_eq!(session.remaining_seconds, 1_000 - (WIFI_GRACE_SECONDS - 1));
+
+        // Once seven minutes have elapsed, the countdown stops.
+        session.settle(start + WIFI_GRACE_SECONDS + 300);
+        assert_eq!(session.remaining_seconds, 1_000 - WIFI_GRACE_SECONDS);
+
+        // Additional disconnected time must not consume more session credit.
+        session.settle(start + WIFI_GRACE_SECONDS + 900);
+        assert_eq!(session.remaining_seconds, 1_000 - WIFI_GRACE_SECONDS);
+
+        // Reconnecting clears the disconnect marker and resumes the countdown.
+        let reconnected_at = start + WIFI_GRACE_SECONDS + 900;
+        session.set_wifi_connected(true, reconnected_at);
+        assert!(session.wifi_connected);
+        assert_eq!(session.disconnected_at, None);
+
+        session.settle(reconnected_at + 60);
+        assert_eq!(session.remaining_seconds, 1_000 - WIFI_GRACE_SECONDS - 60);
+    }
+
+    #[test]
     fn test_coin_and_voucher_session_lifecycle() {
         init_test_db_once();
 

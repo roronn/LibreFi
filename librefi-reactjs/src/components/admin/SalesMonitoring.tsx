@@ -184,13 +184,13 @@ function AdminSalesMonitoring() {
                                     <p className="truncate text-[11px] font-medium tabular-nums sm:text-xs">{money(item.total)}</p>
                                     <div className="mt-2 flex h-36 items-end justify-center gap-1 border-b border-border px-1">
                                         <div
-                                            className="w-5 rounded-t-sm bg-primary sm:w-7"
-                                            style={{ height: `${item.coin > 0 ? Math.max(2, item.coin / maxTotal * 100) : 0}%` }}
+                                            className="w-5 shrink-0 rounded-t-sm bg-primary sm:w-7"
+                                            style={{ height: `${item.coin > 0 ? Math.max(2, item.coin / maxTotal * 100) : 0}%`, minHeight: "4px" }}
                                             title={`Coins: ${money(item.coin)}`}
                                         />
                                         <div
-                                            className="w-5 rounded-t-sm bg-emerald-500 sm:w-7"
-                                            style={{ height: `${item.voucher > 0 ? Math.max(2, item.voucher / maxTotal * 100) : 0}%` }}
+                                            className="w-5 shrink-0 rounded-t-sm bg-emerald-500 sm:w-7"
+                                            style={{ height: `${item.voucher > 0 ? Math.max(2, item.voucher / maxTotal * 100) : 0}%`, minHeight: "4px" }}
                                             title={`Vouchers: ${money(item.voucher)}`}
                                         />
                                     </div>

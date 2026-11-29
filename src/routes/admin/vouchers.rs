@@ -62,6 +62,34 @@ fn generate_random_code() -> String {
         .collect()
 }
 
+fn voucher_is_deletable(existing_json: &str) -> Result<bool, ()> {
+    serde_json::from_str::<Voucher>(existing_json)
+        .map(|voucher| !voucher.used)
+        .map_err(|_| ())
+}
+
+#[cfg(test)]
+mod deletion_safeguard_tests {
+    use super::voucher_is_deletable;
+
+    #[test]
+    fn unused_voucher_can_be_deleted() {
+        let record = r#"{"code":"abc123","price":10.0,"time":3600,"used":false}"#;
+        assert_eq!(voucher_is_deletable(record), Ok(true));
+    }
+
+    #[test]
+    fn used_voucher_cannot_be_deleted() {
+        let record = r#"{"code":"abc123","price":10.0,"time":3600,"used":true}"#;
+        assert_eq!(voucher_is_deletable(record), Ok(false));
+    }
+
+    #[test]
+    fn malformed_voucher_fails_safe() {
+        assert_eq!(voucher_is_deletable("{invalid"), Err(()));
+    }
+}
+
 pub fn handle_vouchers(server: &mut Server) {
     server.get("/api/admin/vouchers", |req, res| {
         let json = match parse_admin_payload(req) {
@@ -409,14 +437,14 @@ pub fn handle_vouchers(server: &mut Server) {
                 .map(|existing| existing.value().to_string());
 
             if let Some(existing_json) = existing_json {
-                match serde_json::from_str::<Voucher>(&existing_json) {
-                    Ok(voucher) if voucher.used => {
+                match voucher_is_deletable(&existing_json) {
+                    Ok(false) => {
                         used_voucher = true;
                     }
-                    Ok(_) => {
+                    Ok(true) => {
                         deleted = table.remove(payload.code.as_str()).unwrap().is_some();
                     }
-                    Err(_) => {
+                    Err(()) => {
                         invalid_voucher_record = true;
                     }
                 }

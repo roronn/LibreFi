@@ -129,8 +129,11 @@ async function getOrCreateKeyPair(): Promise<CustomerKeyPair | null> {
 }
 
 class CustomerIdentityHttpError extends Error {
-    constructor(public readonly status: number) {
+    readonly status: number;
+
+    constructor(status: number) {
         super(`Customer identity request failed (${status})`);
+        this.status = status;
     }
 }
 

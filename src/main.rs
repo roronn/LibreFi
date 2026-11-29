@@ -50,8 +50,6 @@ fn main() {
 
     index(&mut server);
 
-    #[cfg(windows)]
-    routes::demo::demo(&mut server);
 
     #[cfg(windows)]
     server.post("/test/add-time", |_, res| {

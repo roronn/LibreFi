@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from "react";
-import AdminDashboard from "#components/admin/Dashboard";
 import AdminLayout from "#components/admin/Layout";
 import AdminSalesMonitoring from "#components/admin/SalesMonitoring";
 import AdminSettings from "#components/admin/Settings";
@@ -100,9 +99,9 @@ export function Admin() {
             <button onClick={logout} className="fixed right-4 top-4 z-[60] rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium shadow-sm">Log out</button>
             <AdminLayout>
                 <Switch>
-                    <Route path="/"><AdminDashboard /></Route>
-                    <Route path="/dashboard"><AdminDashboard /></Route>
+                    <Route path="/"><AdminSystemHealth /></Route>
                     <Route path="/sales"><AdminSalesMonitoring /></Route>
+                    <Route path="/dashboard"><AdminSystemHealth /></Route>
                     <Route path="/system-health"><AdminSystemHealth /></Route>
                     <Route path="/users"><AdminUsers /></Route>
                     <Route path="/vendos"><AdminVendos /></Route>

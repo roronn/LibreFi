@@ -1,37 +1,46 @@
-use aes_gcm::{
-    Aes256Gcm, Key, Nonce,
-    aead::{Aead, KeyInit},
-};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use rand::RngCore;
-use serde_json::json;
+use serde_json::{Value, json};
+use std::sync::OnceLock;
 
 const BASE_URL: &str = "http://127.0.0.1:8080";
-fn admin_key() -> String { std::env::var("LIBREFI_KEY").expect("LIBREFI_KEY must be set when running API tests") }
 
-fn encrypt_payload(key_str: &str, payload: serde_json::Value) -> String {
-    let mut key_bytes = [0u8; 32];
-    let src = key_str.as_bytes();
-    let len = src.len().min(32);
-    key_bytes[..len].copy_from_slice(&src[..len]);
+fn admin_cookie() -> &'static str {
+    static COOKIE: OnceLock<String> = OnceLock::new();
+    COOKIE.get_or_init(|| {
+        let password = std::env::var("LIBREFI_ADMIN_TEST_PASSWORD")
+            .expect("Set LIBREFI_ADMIN_TEST_PASSWORD when running API integration tests");
+        let status: Value = ureq::get(&format!("{BASE_URL}/api/admin/auth/status"))
+            .call().expect("Admin auth status endpoint unavailable")
+            .into_json().expect("Invalid admin auth status");
+        let action = if status["setup_required"] == true { "setup" } else { "login" };
+        let response = ureq::post(&format!("{BASE_URL}/api/admin/auth/{action}"))
+            .set("Origin", BASE_URL)
+            .send_json(json!({"password": password}))
+            .expect("Admin setup/login failed; check LIBREFI_ADMIN_TEST_PASSWORD");
+        response.header("Set-Cookie")
+            .expect("Admin auth response did not set a session cookie")
+            .split(';').next().expect("Invalid session cookie").to_string()
+    })
+}
 
-    let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
-    let cipher = Aes256Gcm::new(key);
+fn admin_get(url: &str) -> std::result::Result<ureq::Response, ureq::Error> {
+    ureq::get(url).set("Cookie", admin_cookie()).call()
+}
 
-    let mut nonce_bytes = [0u8; 12];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
+fn admin_post(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
+    ureq::post(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
+}
 
-    let payload_str = payload.to_string();
-    let ciphertext = cipher
-        .encrypt(nonce, payload_str.as_bytes())
-        .expect("encryption failure!");
+fn admin_put(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
+    ureq::put(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
+}
 
-    let mut combined = Vec::new();
-    combined.extend_from_slice(&nonce_bytes);
-    combined.extend_from_slice(&ciphertext);
+fn admin_delete(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
+    ureq::delete(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
+}
 
-    BASE64.encode(combined)
+fn query_payload(payload: Value) -> String {
+    BASE64.encode(payload.to_string())
 }
 
 fn query_string(payload: &str) -> String {
@@ -40,253 +49,145 @@ fn query_string(payload: &str) -> String {
 
 #[test]
 fn test_get_dashboard() {
-    let payload = encrypt_payload(&admin_key(), json!({"id": 1}));
-    let url = format!(
-        "{}/api/admin/dashboard?payload={}",
-        BASE_URL,
-        query_string(&payload)
-    );
-    let response = ureq::get(&url).call();
-    assert!(response.is_ok(), "Failed to reach dashboard endpoint: {:?}", response.err());
-    assert_eq!(response.unwrap().status(), 200);
+    let payload = query_payload(json!({"id": 1}));
+    let url = format!("{BASE_URL}/api/admin/dashboard?payload={}", query_string(&payload));
+    let response = admin_get(&url).expect("Failed to reach dashboard endpoint");
+    assert_eq!(response.status(), 200);
 }
 
 #[test]
 fn test_rates_crud() {
-    // 1. POST Rate
-    let post_payload = encrypt_payload(
-        &admin_key(),
-        json!({
-            "price": 10.0,
-            "time": 3600
-        }),
-    );
-    let url = format!("{}/api/admin/rates", BASE_URL);
-    let post_res = ureq::post(&url).send_json(json!({"payload": post_payload}));
-    assert!(post_res.is_ok(), "Failed to POST rate: {:?}", post_res.err());
+    let url = format!("{BASE_URL}/api/admin/rates");
+    let post_res = admin_post(&url, json!({"price": 10.0, "time": 3600}))
+        .expect("Failed to POST rate");
+    assert_eq!(post_res.status(), 200);
 
-    // 2. GET Rates
-    let get_payload = encrypt_payload(&admin_key(), json!({"id": 1}));
-    let get_url = format!(
-        "{}/api/admin/rates?payload={}",
-        BASE_URL,
-        query_string(&get_payload)
-    );
-    let get_res = ureq::get(&get_url).call();
-    assert!(get_res.is_ok(), "Failed to GET rates");
+    let get_payload = query_payload(json!({"id": 1}));
+    let get_url = format!("{url}?payload={}", query_string(&get_payload));
+    assert_eq!(admin_get(&get_url).expect("Failed to GET rates").status(), 200);
 
-    // We don't have the exact ID returned, so we'll just test the endpoints exist
-
-    // 3. PUT Rate (update a dummy rate just to check endpoint response)
-    let put_payload = encrypt_payload(
-        &admin_key(),
-        json!({
-            "id": "dummy_id",
-            "price": 20.0,
-            "time": 7200
-        }),
-    );
-    let _put_res = ureq::put(&url).send_json(json!({"payload": put_payload})); // Might return 404 or 400, but endpoint is hit
-
-    // 4. DELETE Rate
-    let del_payload = encrypt_payload(&admin_key(), json!({"id": "dummy_id"}));
-    let _del_res = ureq::delete(&url).send_json(json!({"payload": del_payload}));
+    let _ = admin_put(&url, json!({"id": 999999, "price": 20.0, "time": 7200}));
+    let _ = admin_delete(&url, json!({"id": 999999}));
 }
 
 #[test]
 fn test_get_users() {
-    let payload = encrypt_payload(&admin_key(), json!({"id": 1}));
-    let url = format!(
-        "{}/api/admin/users?payload={}",
-        BASE_URL,
-        query_string(&payload)
-    );
-    let response = ureq::get(&url).call();
-    assert!(response.is_ok(), "Failed to GET users: {:?}", response.err());
-    assert_eq!(response.unwrap().status(), 200);
+    let payload = query_payload(json!({"id": 1}));
+    let url = format!("{BASE_URL}/api/admin/users?payload={}", query_string(&payload));
+    let response = admin_get(&url).expect("Failed to GET users");
+    assert_eq!(response.status(), 200);
 }
 
 #[test]
 fn test_post_qos() {
-    let payload = encrypt_payload(
-        &admin_key(),
-        json!({
-            "download": 10.0,
-            "upload": 5.0,
-            "global_download": 100.0,
-            "global_upload": 50.0
-        }),
-    );
-    let url = format!("{}/api/admin/qos", BASE_URL);
-    let _response = ureq::post(&url).send_json(json!({"payload": payload}));
+    let url = format!("{BASE_URL}/api/admin/qos");
+    let _ = admin_post(&url, json!({
+        "download": 10.0, "upload": 5.0,
+        "global_download": 100.0, "global_upload": 50.0
+    }));
 }
 
 #[test]
 fn test_post_wifi() {
-    let payload = encrypt_payload(
-        &admin_key(),
-        json!({
-            "ssid_2g": "TestWiFi_2G",
-            "key_2g": "testpassword",
-            "disabled_2g": false,
-            "ssid_5g": "TestWiFi_5G",
-            "key_5g": "testpassword",
-            "disabled_5g": false
-        }),
-    );
-    let url = format!("{}/api/admin/wifi", BASE_URL);
-    let _response = ureq::post(&url).send_json(json!({"payload": payload}));
+    let url = format!("{BASE_URL}/api/admin/wifi");
+    let _ = admin_post(&url, json!({
+        "ssid_2g": "TestWiFi_2G", "key_2g": "testpassword",
+        "disabled_2g": false, "ssid_5g": "TestWiFi_5G",
+        "key_5g": "testpassword", "disabled_5g": false
+    }));
 }
 
 #[test]
 fn test_vouchers() {
-    // 1. GET Vouchers
-    let payload = encrypt_payload(&admin_key(), json!({"id": 1}));
-    let url = format!(
-        "{}/api/admin/vouchers?payload={}",
-        BASE_URL,
-        query_string(&payload)
-    );
-    let _response = ureq::get(&url).call();
+    let payload = query_payload(json!({"id": 1}));
+    let url = format!("{BASE_URL}/api/admin/vouchers?payload={}", query_string(&payload));
+    let _ = admin_get(&url);
 
-    // 2. POST Vouchers (Generate)
-    let post_payload = encrypt_payload(
-        &admin_key(),
-        json!({
-            "count": 1,
-            "time": 3600
-        }),
-    );
-    let post_url = format!("{}/api/admin/vouchers", BASE_URL);
-    let _post_res = ureq::post(&post_url).send_json(json!({"payload": post_payload}));
+    let post_url = format!("{BASE_URL}/api/admin/vouchers");
+    let _ = admin_post(&post_url, json!({"count": 1, "time": 3600}));
 }
 
 #[test]
-fn test_post_coinslot_key() {
-    let payload = encrypt_payload(&admin_key(), json!({"id": 1}));
-    let url = format!("{}/api/admin/coinslot/key", BASE_URL);
-    let _response = ureq::post(&url).send_json(json!({"payload": payload}));
+fn test_admin_api_requires_login() {
+    let url = format!("{BASE_URL}/api/admin/dashboard");
+    let result = ureq::get(&url).call();
+    match result {
+        Err(ureq::Error::Status(401, _)) => {}
+        other => panic!("Expected 401 without admin session, got {other:?}"),
+    }
 }
 
 #[test]
 fn test_admin_vendo_management_lifecycle() {
-    let base_url = format!("{}/api/admin/vendos", BASE_URL);
-
-    // Register a new vendo and capture its one-time credential.
-    let create_response = ureq::post(&base_url)
-        .send_json(json!({"name": format!("API Test Vendo {}", rand::random::<u32>())}))
+    let base_url = format!("{BASE_URL}/api/admin/vendos");
+    let create_response = admin_post(&base_url, json!({"name": format!("API Test Vendo {}", rand::random::<u32>())}))
         .expect("Failed to register vendo");
     assert_eq!(create_response.status(), 201);
 
-    let created: serde_json::Value = create_response
-        .into_json()
-        .expect("Invalid registration response");
+    let created: Value = create_response.into_json().expect("Invalid registration response");
     assert_eq!(created["ok"], true);
-    let vendo_id = created["vendo"]["vendo_id"]
-        .as_str()
-        .expect("Registration response missing vendo_id")
-        .to_string();
-    let original_credential = created["credential"]
-        .as_str()
-        .expect("Registration response missing one-time credential")
-        .to_string();
+    let vendo_id = created["vendo"]["vendo_id"].as_str().expect("Missing vendo_id").to_string();
+    let original_credential = created["credential"].as_str().expect("Missing one-time credential").to_string();
     assert!(!original_credential.is_empty());
 
-    // The list endpoint must report the vendo without exposing its credential.
-    let list_payload = BASE64.encode(json!({"action": "get"}).to_string());
-    let list_url = format!(
-        "{}?payload={}",
-        base_url,
-        query_string(&list_payload)
-    );
-    let list_response = ureq::get(&list_url)
-        .call()
-        .expect("Failed to list vendos");
-    let listed: serde_json::Value = list_response
-        .into_json()
-        .expect("Invalid vendo list response");
-    let entry = listed["vendos"]
-        .as_array()
-        .and_then(|items| items.iter().find(|item| item["vendo_id"] == vendo_id))
-        .expect("New vendo was not returned by list endpoint");
+    let list_payload = query_payload(json!({"action": "get"}));
+    let list_url = format!("{base_url}?payload={}", query_string(&list_payload));
+    let listed: Value = admin_get(&list_url).expect("Failed to list vendos").into_json().expect("Invalid vendo list");
+    let entry = listed["vendos"].as_array().and_then(|items| items.iter().find(|item| item["vendo_id"] == vendo_id))
+        .expect("New vendo was not returned");
     assert_eq!(entry["credential_active"], true);
     assert!(entry.get("credential").is_none());
 
-    // Disable and re-enable the vendo.
     for enabled in [false, true] {
-        let response = ureq::put(&base_url)
-            .send_json(json!({"vendo_id": vendo_id, "enabled": enabled}))
+        let response = admin_put(&base_url, json!({"vendo_id": vendo_id, "enabled": enabled}))
             .expect("Failed to update vendo enabled state");
         assert_eq!(response.status(), 200);
     }
 
-    // Rotation returns a different one-time credential.
-    let rotate_response = ureq::post(&format!("{}/rotate", base_url))
-        .send_json(json!({"vendo_id": vendo_id}))
-        .expect("Failed to rotate vendo credential");
-    assert_eq!(rotate_response.status(), 200);
-    let rotated: serde_json::Value = rotate_response
-        .into_json()
-        .expect("Invalid credential rotation response");
-    let rotated_credential = rotated["credential"]
-        .as_str()
-        .expect("Rotation response missing credential");
+    let rotated: Value = admin_post(&format!("{base_url}/rotate"), json!({"vendo_id": vendo_id}))
+        .expect("Failed to rotate vendo credential").into_json().expect("Invalid rotation response");
+    let rotated_credential = rotated["credential"].as_str().expect("Missing rotated credential");
     assert_ne!(rotated_credential, original_credential);
 
-    // Revoke the rotated credential.
-    let revoke_response = ureq::post(&format!("{}/revoke", base_url))
-        .send_json(json!({"vendo_id": vendo_id}))
+    let revoke = admin_post(&format!("{base_url}/revoke"), json!({"vendo_id": vendo_id}))
         .expect("Failed to revoke vendo credential");
-    assert_eq!(revoke_response.status(), 200);
+    assert_eq!(revoke.status(), 200);
 
-    // A final list confirms that the credential is no longer active.
-    let final_payload = BASE64.encode(json!({"action": "get"}).to_string());
-    let final_url = format!(
-        "{}?payload={}",
-        base_url,
-        query_string(&final_payload)
-    );
-    let final_response = ureq::get(&final_url)
-        .call()
-        .expect("Failed to list vendos after revocation");
-    let final_list: serde_json::Value = final_response
-        .into_json()
-        .expect("Invalid final vendo list response");
-    let final_entry = final_list["vendos"]
-        .as_array()
+    let final_payload = query_payload(json!({"action": "get"}));
+    let final_url = format!("{base_url}?payload={}", query_string(&final_payload));
+    let final_list: Value = admin_get(&final_url).expect("Failed to list vendos after revocation")
+        .into_json().expect("Invalid final vendo list");
+    let final_entry = final_list["vendos"].as_array()
         .and_then(|items| items.iter().find(|item| item["vendo_id"] == vendo_id))
-        .expect("Vendo disappeared after credential revocation");
+        .expect("Vendo disappeared after revocation");
     assert_eq!(final_entry["credential_active"], false);
 
-    // Delete the vendo and confirm it is no longer listed.
-    let delete_response = ureq::delete(&base_url)
-        .send_json(json!({"vendo_id": vendo_id}))
-        .expect("Failed to delete vendo");
-    assert_eq!(delete_response.status(), 200);
-    let deleted: serde_json::Value = delete_response
-        .into_json()
-        .expect("Invalid vendo deletion response");
+    let deleted: Value = admin_delete(&base_url, json!({"vendo_id": vendo_id}))
+        .expect("Failed to delete vendo").into_json().expect("Invalid deletion response");
     assert_eq!(deleted["ok"], true);
 
-    let verify_payload = BASE64.encode(json!({"action": "get"}).to_string());
-    let verify_url = format!(
-        "{}?payload={}",
-        base_url,
-        query_string(&verify_payload)
-    );
-    let verify_response = ureq::get(&verify_url)
-        .call()
-        .expect("Failed to list vendos after deletion");
-    let verify_list: serde_json::Value = verify_response
-        .into_json()
-        .expect("Invalid vendo list response");
-    assert!(
-        !verify_list["vendos"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["vendo_id"] == vendo_id),
-        "Deleted vendo must not appear in the admin list"
-    );
+    let verify_payload = query_payload(json!({"action": "get"}));
+    let verify_url = format!("{base_url}?payload={}", query_string(&verify_payload));
+    let verify_list: Value = admin_get(&verify_url).expect("Failed to list vendos after deletion")
+        .into_json().expect("Invalid final vendo list");
+    assert!(!verify_list["vendos"].as_array().unwrap().iter().any(|item| item["vendo_id"] == vendo_id));
 }
 
+#[test]
+fn test_sales_monitoring_month_and_week_reports() {
+    for period in ["month", "week"] {
+        let payload = query_payload(json!({"id": 1}));
+        let url = format!(
+            "{BASE_URL}/api/admin/sales-monitoring?period={period}&payload={}",
+            query_string(&payload)
+        );
+        let response = admin_get(&url).expect("Failed to load sales monitoring report");
+        assert_eq!(response.status(), 200);
+        let report: Value = response.into_json().expect("Invalid sales monitoring response");
+        assert_eq!(report["ok"], true);
+        assert_eq!(report["period"], period);
+        assert!(report["daily_sales"].is_array());
+        assert!(report["per_vendo"].is_array());
+        assert!(report["transactions"].is_array());
+    }
+}

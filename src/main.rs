@@ -40,7 +40,7 @@ fn main() {
         utils::setup_captive_portal::restore_qos_settings();
     }
 
-    utils::system_health::initialize();
+    routes::admin::system_health::initialize();
 
     if let Err(error) = utils::sales_retention::archive_and_prune_expired_coin_transactions(
         utils::db::current_timestamp(),

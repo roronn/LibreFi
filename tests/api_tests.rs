@@ -173,12 +173,8 @@ fn test_admin_vendo_management_lifecycle() {
     let base_url = format!("{}/api/admin/vendos", BASE_URL);
 
     // Register a new vendo and capture its one-time credential.
-    let create_payload = encrypt_payload(
-        &admin_key(),
-        json!({"name": format!("API Test Vendo {}", rand::random::<u32>())}),
-    );
     let create_response = ureq::post(&base_url)
-        .send_json(json!({"payload": create_payload}))
+        .send_json(json!({"name": format!("API Test Vendo {}", rand::random::<u32>())}))
         .expect("Failed to register vendo");
     assert_eq!(create_response.status(), 201);
 
@@ -197,7 +193,7 @@ fn test_admin_vendo_management_lifecycle() {
     assert!(!original_credential.is_empty());
 
     // The list endpoint must report the vendo without exposing its credential.
-    let list_payload = encrypt_payload(&admin_key(), json!({"id": 1}));
+    let list_payload = BASE64.encode(json!({"action": "get"}).to_string());
     let list_url = format!(
         "{}?payload={}",
         base_url,
@@ -218,23 +214,15 @@ fn test_admin_vendo_management_lifecycle() {
 
     // Disable and re-enable the vendo.
     for enabled in [false, true] {
-        let payload = encrypt_payload(
-            &admin_key(),
-            json!({"vendo_id": vendo_id, "enabled": enabled}),
-        );
         let response = ureq::put(&base_url)
-            .send_json(json!({"payload": payload}))
+            .send_json(json!({"vendo_id": vendo_id, "enabled": enabled}))
             .expect("Failed to update vendo enabled state");
         assert_eq!(response.status(), 200);
     }
 
     // Rotation returns a different one-time credential.
-    let rotate_payload = encrypt_payload(
-        &admin_key(),
-        json!({"vendo_id": vendo_id}),
-    );
     let rotate_response = ureq::post(&format!("{}/rotate", base_url))
-        .send_json(json!({"payload": rotate_payload}))
+        .send_json(json!({"vendo_id": vendo_id}))
         .expect("Failed to rotate vendo credential");
     assert_eq!(rotate_response.status(), 200);
     let rotated: serde_json::Value = rotate_response
@@ -246,17 +234,13 @@ fn test_admin_vendo_management_lifecycle() {
     assert_ne!(rotated_credential, original_credential);
 
     // Revoke the rotated credential.
-    let revoke_payload = encrypt_payload(
-        &admin_key(),
-        json!({"vendo_id": vendo_id}),
-    );
     let revoke_response = ureq::post(&format!("{}/revoke", base_url))
-        .send_json(json!({"payload": revoke_payload}))
+        .send_json(json!({"vendo_id": vendo_id}))
         .expect("Failed to revoke vendo credential");
     assert_eq!(revoke_response.status(), 200);
 
     // A final list confirms that the credential is no longer active.
-    let final_payload = encrypt_payload(&admin_key(), json!({"id": 1}));
+    let final_payload = BASE64.encode(json!({"action": "get"}).to_string());
     let final_url = format!(
         "{}?payload={}",
         base_url,
@@ -275,12 +259,8 @@ fn test_admin_vendo_management_lifecycle() {
     assert_eq!(final_entry["credential_active"], false);
 
     // Delete the vendo and confirm it is no longer listed.
-    let delete_payload = encrypt_payload(
-        &admin_key(),
-        json!({"vendo_id": vendo_id}),
-    );
     let delete_response = ureq::delete(&base_url)
-        .send_json(json!({"payload": delete_payload}))
+        .send_json(json!({"vendo_id": vendo_id}))
         .expect("Failed to delete vendo");
     assert_eq!(delete_response.status(), 200);
     let deleted: serde_json::Value = delete_response
@@ -288,7 +268,7 @@ fn test_admin_vendo_management_lifecycle() {
         .expect("Invalid vendo deletion response");
     assert_eq!(deleted["ok"], true);
 
-    let verify_payload = encrypt_payload(&admin_key(), json!({"id": 1}));
+    let verify_payload = BASE64.encode(json!({"action": "get"}).to_string());
     let verify_url = format!(
         "{}?payload={}",
         base_url,

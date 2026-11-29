@@ -328,11 +328,11 @@ mod tests {
         let mut headers = HashMap::new();
         headers.insert("origin".to_string(), "http://10.0.0.1".to_string());
         headers.insert("host".to_string(), "10.0.0.1".to_string());
-        let request = Request { body: Vec::new(), ip: "10.0.0.2".to_string(), query: String::new(), headers: headers.clone() };
+        let request = Request { body: Vec::new(), method: "post".to_string(), ip: "10.0.0.2".to_string(), query: String::new(), headers: headers.clone() };
         assert!(is_same_origin(&request));
 
         headers.insert("origin".to_string(), "http://attacker.example".to_string());
-        let request = Request { body: Vec::new(), ip: "10.0.0.2".to_string(), query: String::new(), headers };
+        let request = Request { body: Vec::new(), method: "post".to_string(), ip: "10.0.0.2".to_string(), query: String::new(), headers };
         assert!(!is_same_origin(&request));
     }
 
@@ -341,6 +341,7 @@ mod tests {
         crate::utils::db::init_test_db_once();
         let request = Request {
             body: b"{}".to_vec(),
+            method: "get".to_string(),
             ip: "127.0.0.1".to_string(),
             query: String::new(),
             headers: HashMap::new(),

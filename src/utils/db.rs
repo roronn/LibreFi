@@ -199,6 +199,8 @@ pub const USERS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("users
 pub const RATES_TABLE: TableDefinition<u32, &str> = TableDefinition::new("rates");
 pub const VOUCHERS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("vouchers");
 pub const CONFIG_TABLE: TableDefinition<&str, &str> = TableDefinition::new("config");
+pub const ADMIN_AUTH_TABLE: TableDefinition<&str, &str> = TableDefinition::new("admin_auth");
+pub const ADMIN_SESSIONS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("admin_sessions");
 pub const SALES_TABLE: TableDefinition<u32, u32> = TableDefinition::new("sales");
 
 pub const SESSIONS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("sessions");
@@ -236,6 +238,8 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn.open_table(RATES_TABLE).unwrap();
         let _ = write_txn.open_table(VOUCHERS_TABLE).unwrap();
         let _ = write_txn.open_table(CONFIG_TABLE).unwrap();
+        let _ = write_txn.open_table(ADMIN_AUTH_TABLE).unwrap();
+        let _ = write_txn.open_table(ADMIN_SESSIONS_TABLE).unwrap();
         let _ = write_txn.open_table(SALES_TABLE).unwrap();
 
         let _ = write_txn.open_table(SESSIONS_TABLE).unwrap();

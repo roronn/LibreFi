@@ -17,6 +17,10 @@ export default function AdminSettings() {
 
     const [loadingQos, setLoadingQos] = useState(false);
     const [loadingWifi, setLoadingWifi] = useState(false);
+    const [currentAdminPassword, setCurrentAdminPassword] = useState("");
+    const [newAdminPassword, setNewAdminPassword] = useState("");
+    const [confirmAdminPassword, setConfirmAdminPassword] = useState("");
+    const [changingAdminPassword, setChangingAdminPassword] = useState(false);
 
     async function loadSettings() {
         const query = adminQuery({ action: "get" });
@@ -57,6 +61,26 @@ export default function AdminSettings() {
             toast.error("Error", { position: "top-center", description: "Failed to apply QoS settings." });
         }
         setLoadingQos(false);
+    }
+
+    async function changeAdminPassword() {
+        if (newAdminPassword !== confirmAdminPassword) {
+            toast.error("Error", { position: "top-center", description: "The new passwords do not match." });
+            return;
+        }
+        setChangingAdminPassword(true);
+        const response = await fetch("/api/admin/auth/change-password", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ current_password: currentAdminPassword, new_password: newAdminPassword })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+            setCurrentAdminPassword(""); setNewAdminPassword(""); setConfirmAdminPassword("");
+            toast.success("Success", { position: "top-center", description: "Admin password changed. Other admin sessions have been signed out." });
+        } else {
+            toast.error("Error", { position: "top-center", description: data.error || "Unable to change admin password." });
+        }
+        setChangingAdminPassword(false);
     }
 
     async function saveWifi() {

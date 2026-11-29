@@ -110,6 +110,53 @@ function User() {
     }, [init]);
 
     useEffect(() => {
+        const browserToken = user?.browser_token;
+        if (!browserToken || !/^[0-9a-fA-F]{64}$/.test(browserToken)) return;
+
+        let stopped = false;
+        let socket: WebSocket | null = null;
+        let reconnectTimer: number | null = null;
+        let heartbeatTimer: number | null = null;
+
+        const connect = () => {
+            if (stopped) return;
+
+            const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+            socket = new WebSocket(`${protocol}//${window.location.host}/ws/session`);
+
+            socket.onopen = () => {
+                if (!socket || socket.readyState !== WebSocket.OPEN) return;
+                socket.send(JSON.stringify({ type: "ACK", value: browserToken }));
+
+                heartbeatTimer = window.setInterval(() => {
+                    if (socket?.readyState === WebSocket.OPEN) {
+                        socket.send(JSON.stringify({ type: "ping" }));
+                    }
+                }, 20000);
+            };
+
+            socket.onclose = () => {
+                if (heartbeatTimer !== null) {
+                    window.clearInterval(heartbeatTimer);
+                    heartbeatTimer = null;
+                }
+                if (!stopped) reconnectTimer = window.setTimeout(connect, 2000);
+            };
+
+            socket.onerror = () => socket?.close();
+        };
+
+        connect();
+
+        return () => {
+            stopped = true;
+            if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+            if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+            socket?.close();
+        };
+    }, [user?.browser_token]);
+
+    useEffect(() => {
         (async () => {
             if (user && user.paused) {
                 setStatus("Paused");

@@ -36,7 +36,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
     const [isSelectingVendo, setIsSelectingVendo] = useState(false);
     const [assignedVendoName, setAssignedVendoName] = useState("");
     const [isSimulatingCoin, setIsSimulatingCoin] = useState(false);
-    const [isAwaitingReservation, setIsAwaitingReservation] = useState(false);
     const isDemoMode = new URLSearchParams(window.location.search).get("demo") === "1";
     const wsRef = useRef<WebSocket | null>(null);
     const pingRef = useRef<number | null>(null);
@@ -65,7 +64,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
         setIsSelectingVendo(false);
         setAssignedVendoName("");
         setIsSimulatingCoin(false);
-        setIsAwaitingReservation(false);
         onClose?.();
     }
 
@@ -184,7 +182,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                     clearTimeout(timeoutId);
                     toast.dismiss(loadingToast);
                     setVendoOptions(options);
-                    setIsAwaitingReservation(false);
                     setIsSelectingVendo(false);
                     setIsChoosingVendo(true);
                     setIsOpen(true);
@@ -194,7 +191,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                 if (data.type === "VENDO_ASSIGNED") {
                     clearTimeout(timeoutId);
                     toast.dismiss(loadingToast);
-                    setIsAwaitingReservation(false);
                     setIsChoosingVendo(false);
                     setIsSelectingVendo(false);
                     setVendoOptions([]);
@@ -232,7 +228,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                 }
 
                 if (data.type === "VENDO_ASSIGNMENT_FAILED") {
-                    setIsAwaitingReservation(false);
                     setIsSelectingVendo(false);
                     toast.error("Vendo selection failed", {
                         description: typeof data.reason === "string" ? data.reason : "Please choose an available vendo.",
@@ -391,7 +386,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                                     type="button"
                                     variant="outline"
                                     className="w-full"
-                                    disabled={isSimulatingCoin || isAwaitingReservation}
+                                    disabled={isSimulatingCoin}
                                     onClick={async () => {
                                         const browserToken = localStorage.getItem("librefi_browser_token");
                                         if (!browserToken) {
@@ -417,11 +412,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                                                 description: `₱${result.amount} credited to this customer session.`,
                                                 position: "top-center"
                                             });
-                                            const customerSocket = wsRef.current;
-                                            if (customerSocket?.readyState === WebSocket.OPEN) {
-                                                setIsAwaitingReservation(true);
-                                                customerSocket.send(JSON.stringify({ type: "REQUEST_VENDO" }));
-                                            }
                                         } catch (error) {
                                             toast.error("Demo payment failed", {
                                                 description: error instanceof Error ? error.message : "Could not simulate the coin",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
     Activity, Cpu, MemoryStick, HardDrive, Clock, Database,
-    Server, Wifi, Globe, RefreshCw, CheckCircle2, AlertTriangle
+    Server, Wifi, RefreshCw, CheckCircle2, AlertTriangle
 } from "lucide-react";
 import { adminQuery } from "#lib/utils";
 

@@ -60,10 +60,9 @@ pub fn play_pause(server: &mut Server) {
             }
         };
 
+        // Capture the pause/resume time before any optional network lookup.
         // MAC is used only for local firewall enforcement, never to select
         // or authenticate the customer's session.
-        let mac = get_mac_from_ip(&req.ip).filter(|value| is_valid_mac(value));
-
         let now = current_timestamp();
         let db = get_db();
         let write_txn = match db.begin_write() {
@@ -220,6 +219,11 @@ pub fn play_pause(server: &mut Server) {
             res.content_type = "application/json".to_string();
             return;
         }
+
+        // Resolve the client MAC only after the pause timestamp and session
+        // state have been committed, so ARP/system lookup latency cannot
+        // consume additional customer time before PAUSE takes effect.
+        let mac = get_mac_from_ip(&req.ip).filter(|value| is_valid_mac(value));
 
         crate::debug_println!(
             "-> [{}] session={} mac={:?} paused={} remaining_seconds={} pause_attempts={}",

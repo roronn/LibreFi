@@ -12,6 +12,7 @@ interface UsersT {
     ip: string;
     paused: boolean;
     remaining_seconds: number;
+    voucher_codes: string[];
 }
 
 function AdminUsers() {
@@ -64,6 +65,7 @@ function AdminUsers() {
                             <TableHead>IP</TableHead>
                             <TableHead>Name</TableHead>
                             <TableHead>Paused</TableHead>
+                            <TableHead>Voucher</TableHead>
                             <TableHead className="text-right">Time Left</TableHead>
                             <TableHead className="text-right">Actions</TableHead>
                         </TableRow>
@@ -75,6 +77,9 @@ function AdminUsers() {
                                 <TableCell className="text-sm">{user.ip}</TableCell>
                                 <TableCell className="text-sm">{user.name.trim() === "" ? "_" : user.name}</TableCell>
                                 <TableCell className="text-sm">{String(user.paused)}</TableCell>
+                                <TableCell className="text-xs break-all">
+                                    {user.voucher_codes?.length ? user.voucher_codes.join(", ") : "-"}
+                                </TableCell>
                                 <TableCell className="text-sm text-right tabular-nums">{formatSeconds(user.remaining_seconds)}</TableCell>
                                 <TableCell className="text-right">
                                     <Button size="sm" variant="destructive" disabled={deletingId === user.session_id} onClick={() => void deleteUser(user)}>

@@ -37,9 +37,9 @@ pub fn init(server: &mut Server) {
                     && token.bytes().all(|b| b.is_ascii_hexdigit())
             });
 
-        // A browser token is the only credential that can restore a customer
-        // session. A MAC association is recorded only as supporting evidence
-        // for a session already authenticated by its browser token.
+        // A browser token is the only credential that can restore an existing
+        // customer session. MAC associations are recorded as supporting
+        // evidence, but never restore or claim an existing session.
         let existing_session_id = if let Some(token) = supplied_token {
             match find_session_by_browser_token(token) {
                 Ok(id) => id,

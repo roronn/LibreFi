@@ -4,6 +4,7 @@ use crate::utils::db::{
     get_db,
     redeem_voucher_for_customer_session,
     CONFIG_TABLE,
+    DEVICE_SESSIONS_TABLE,
     VOUCHERS_TABLE,
     SESSIONS_TABLE,
     Voucher,
@@ -138,6 +139,26 @@ pub fn redeem(server: &mut Server) {
                 return Ok("invalid");
             };
 
+            // Recovery status is only shown on the original device association.
+            // The MAC is resolved server-side from the client's LAN IP, never
+            // accepted from browser-provided data.
+            let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) else {
+                return Ok("device_unverified");
+            };
+            let normalized_mac = mac.trim().to_ascii_lowercase();
+            let associated_session = {
+                let devices = read_txn
+                    .open_table(DEVICE_SESSIONS_TABLE)
+                    .map_err(|e| e.to_string())?;
+                devices
+                    .get(normalized_mac.as_str())
+                    .map_err(|e| e.to_string())?
+                    .map(|value| value.value().to_string())
+            };
+            if associated_session.as_deref() != Some(session_id.as_str()) {
+                return Ok("device_mismatch");
+            }
+
             let session_json = {
                 let table = read_txn
                     .open_table(SESSIONS_TABLE)
@@ -244,7 +265,12 @@ pub fn redeem(server: &mut Server) {
             clear_fail_count(&client_key);
         }
 
-        match redeem_voucher_for_customer_session(code, body.browser_token.as_deref()) {
+        let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
+        match redeem_voucher_for_customer_session(
+            code,
+            body.browser_token.as_deref(),
+            device_mac.as_deref(),
+        ) {
             Ok((session_id, session, credited, new_browser_token)) => {
                 clear_fail_count(&client_key);
                 let now = current_timestamp();
@@ -299,8 +325,11 @@ pub fn redeem(server: &mut Server) {
                     || error == "A valid browser token is required"
                 {
                     json_error(401, "Your customer session could not be verified. Refresh the page and try again.", res);
-                } else if error == "Voucher belongs to a different customer" {
-                    json_error(403, "This voucher belongs to a different customer.", res);
+                } else if error == "Voucher belongs to a different customer"
+                    || error == "Original device association could not be verified"
+                    || error == "Voucher recovery is only available from the originally registered device"
+                {
+                    json_error(403, "This voucher can only recover the session from its originally registered device.", res);
                 } else {
                     crate::debug_println!("Voucher operation failed: {}", error);
                     json_error(409, "Could not recover or redeem this voucher for the current session.", res);

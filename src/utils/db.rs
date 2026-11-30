@@ -2732,7 +2732,7 @@ mod session_logic_tests {
         );
         assert!(bind_device_to_session_if_unclaimed(
             "test-voucher-session",
-            voucher_test_mac,
+            voucher_test_mac.as_str(),
         ).unwrap());
 
         let voucher = Voucher {
@@ -2758,7 +2758,7 @@ mod session_logic_tests {
         }
 
         let (voucher_session_id, credited_session, credited, voucher_token) =
-            redeem_voucher_for_customer_session("TESTVOUCHER1", Some(&voucher_browser_token), Some(voucher_test_mac)).unwrap();
+            redeem_voucher_for_customer_session("TESTVOUCHER1", Some(&voucher_browser_token), Some(voucher_test_mac.as_str())).unwrap();
 
         assert_eq!(voucher_session_id, "test-voucher-session");
         assert_eq!(credited_session.remaining_seconds, 500);
@@ -2791,7 +2791,7 @@ mod session_logic_tests {
         // 4. Recovering a used voucher must not credit its time again.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
         assert!(
-            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac)).is_err(),
+            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac.as_str())).is_err(),
             "A used voucher must not transfer during the seven-minute grace period"
         );
         {
@@ -2820,7 +2820,7 @@ mod session_logic_tests {
         );
 
         let (recovered_id, recovered_session, credited_again, recovery_token) =
-            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac)).unwrap();
+            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac.as_str())).unwrap();
 
         assert_eq!(recovered_id, "test-voucher-session");
         assert_eq!(recovered_session.remaining_seconds, 500);
@@ -2857,7 +2857,7 @@ mod session_logic_tests {
             .expect("Voucher-to-coin payment must issue a coin recovery voucher");
         assert_ne!(coin_recovery_code, "TESTVOUCHER1");
         assert!(
-            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac)).is_err(),
+            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac.as_str())).is_err(),
             "The redeemed retail voucher must be superseded by the coin recovery voucher"
         );
         let (_, repeated_coin_session, _) = {

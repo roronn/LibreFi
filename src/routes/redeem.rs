@@ -113,6 +113,20 @@ pub fn redeem(server: &mut Server) {
             return;
         }
 
+        // Limit recovery-status lookups as well so the endpoint cannot be used
+        // as an unlimited voucher-code discovery oracle.
+        let status_client_key = format!("status:{}", req.ip);
+        let (status_count, status_last_fail) = get_fail_count(&status_client_key);
+        let status_now = current_timestamp();
+        if status_count >= 10 && status_now.saturating_sub(status_last_fail) < 60 {
+            json_error(429, "Too many recovery checks. Try again in 60 seconds.", res);
+            return;
+        }
+        if status_count >= 10 {
+            clear_fail_count(&status_client_key);
+        }
+        set_fail_count(&status_client_key, status_count.saturating_add(1));
+
         let status = (|| -> Result<&'static str, String> {
             let db = get_db();
             let read_txn = db.begin_read().map_err(|e| e.to_string())?;
@@ -303,8 +317,11 @@ pub fn redeem(server: &mut Server) {
                 res.content_type = "application/json".to_string();
             }
             Err(error) => {
+                // Count every failed redemption or recovery attempt, not only
+                // unknown voucher codes. This also slows guessing valid codes
+                // that belong to another device.
+                set_fail_count(&client_key, fail_count.saturating_add(1));
                 if error == "Voucher not found" {
-                    set_fail_count(&client_key, fail_count.saturating_add(1));
                     json_error(404, "Voucher not found", res);
                 } else if error.contains("seven-minute disconnect grace period")
                     || error == "Voucher recovery is not yet eligible"

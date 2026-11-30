@@ -2723,7 +2723,13 @@ mod session_logic_tests {
             &voucher_browser_token,
         )
         .unwrap();
-        let voucher_test_mac = "02:00:00:00:00:11";
+        let voucher_test_mac_id = generate_secure_id().unwrap();
+        let voucher_test_mac = format!(
+            "02:00:00:{}:{}:{}",
+            &voucher_test_mac_id[0..2],
+            &voucher_test_mac_id[2..4],
+            &voucher_test_mac_id[4..6],
+        );
         assert!(bind_device_to_session_if_unclaimed(
             "test-voucher-session",
             voucher_test_mac,

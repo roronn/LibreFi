@@ -1310,8 +1310,13 @@ pub fn bind_device_to_session_if_unclaimed(
         let mut devices = write_txn
             .open_table(DEVICE_SESSIONS_TABLE)
             .map_err(|e| e.to_string())?;
-        match devices.get(normalized_mac.as_str()).map_err(|e| e.to_string())? {
-            Some(existing) if existing.value() == session_id => {}
+        let existing_session_id = devices
+            .get(normalized_mac.as_str())
+            .map_err(|e| e.to_string())?
+            .map(|existing| existing.value().to_string());
+
+        match existing_session_id.as_deref() {
+            Some(existing) if existing == session_id => {}
             Some(_) => return Ok(false),
             None => {
                 devices

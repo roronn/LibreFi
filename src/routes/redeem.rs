@@ -248,7 +248,8 @@ pub fn redeem(server: &mut Server) {
             return;
         }
 
-        // Rate-limit by client IP only; MAC is not used as customer identity.
+        // Rate-limit by client IP. The server-derived MAC is only supporting
+        // evidence for recovering an already-used voucher on its original device.
         let client_key = req.ip.clone();
         let (fail_count, last_fail_ts) = get_fail_count(&client_key);
         let now = current_timestamp();

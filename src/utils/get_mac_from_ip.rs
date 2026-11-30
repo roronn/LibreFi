@@ -1,6 +1,9 @@
 #[cfg(windows)]
 pub fn get_mac_from_ip(_target_ip: &str) -> Option<String> {
-    Some("02:00:00:00:00:01".to_string())
+    // Windows development builds do not have the OpenWrt ARP lookup used in
+    // production. Do not invent a shared MAC address: it could bind unrelated
+    // test browsers to the same customer session.
+    None
 }
 
 #[cfg(not(windows))]

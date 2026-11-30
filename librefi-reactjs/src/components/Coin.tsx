@@ -90,7 +90,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                     // Keep a valid voucher during the disconnect grace period.
                     setLastVoucher(savedVoucher);
                     setRecoveryStatus(data.recoverable === true);
-                } else if (["invalid", "expired", "superseded"].includes(status || "")) {
+                } else if (["invalid", "superseded"].includes(status || "")) {
                     localStorage.removeItem("librefi_last_voucher");
                     setLastVoucher("");
                     setRecoveryStatus(false);

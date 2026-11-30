@@ -2895,10 +2895,16 @@ mod session_logic_tests {
             &expired_voucher_browser_token,
         )
         .unwrap();
-        let expired_voucher_mac = "02:00:00:00:00:13";
+        let expired_voucher_mac_id = generate_secure_id().unwrap();
+        let expired_voucher_mac = format!(
+            "02:00:00:{}:{}:{}",
+            &expired_voucher_mac_id[0..2],
+            &expired_voucher_mac_id[2..4],
+            &expired_voucher_mac_id[4..6],
+        );
         assert!(bind_device_to_session_if_unclaimed(
             "test-expired-voucher-session",
-            expired_voucher_mac,
+            expired_voucher_mac.as_str(),
         ).unwrap());
 
         let expired_voucher = Voucher {
@@ -2930,14 +2936,14 @@ mod session_logic_tests {
             redeem_voucher_for_customer_session(
                 "TESTVOUCHER2",
                 Some(&expired_voucher_browser_token),
-                Some(expired_voucher_mac),
+                Some(expired_voucher_mac.as_str()),
             )
             .unwrap();
 
         assert_ne!(replacement_id, "test-expired-voucher-session");
         assert_eq!(replacement_session.remaining_seconds, 600);
         assert_eq!(
-            find_session_by_mac(expired_voucher_mac).unwrap(),
+            find_session_by_mac(expired_voucher_mac.as_str()).unwrap(),
             Some(replacement_id.clone()),
             "The original device association must follow an expired-session replacement"
         );

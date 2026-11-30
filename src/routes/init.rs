@@ -7,6 +7,7 @@ use crate::utils::db::{
     generate_secure_id,
     settle_and_get_session,
     create_session_without_device,
+    bind_device_to_session_if_unclaimed,
 };
 
 fn json_error(status: u16, message: &str, res: &mut crate::network::server::Response) {
@@ -76,6 +77,13 @@ pub fn init(server: &mut Server) {
                 if create_session_without_device(&id, &session, &token).is_err() {
                     json_error(500, "Could not create session", res);
                     return;
+                }
+
+                // Record the first server-observed device association for this
+                // newly-created session. Never overwrite an existing MAC link:
+                // a new browser on the same phone must not steal or replace it.
+                if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
+                    let _ = bind_device_to_session_if_unclaimed(&id, &mac);
                 }
 
                 (id, token)

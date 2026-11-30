@@ -38,7 +38,8 @@ pub fn init(server: &mut Server) {
             });
 
         // A browser token is the only credential that can restore a customer
-        // session. A matching MAC address must never recover or claim a session.
+        // session. A MAC association is recorded only as supporting evidence
+        // for a session already authenticated by its browser token.
         let existing_session_id = if let Some(token) = supplied_token {
             match find_session_by_browser_token(token) {
                 Ok(id) => id,
@@ -50,6 +51,12 @@ pub fn init(server: &mut Server) {
         } else {
             None
         };
+
+        if let Some(existing_id) = existing_session_id.as_deref() {
+            if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
+                let _ = bind_device_to_session_if_unclaimed(existing_id, &mac);
+            }
+        }
 
         let (session_id, browser_token) = match existing_session_id {
             Some(id) => (id, supplied_token.unwrap().to_string()),

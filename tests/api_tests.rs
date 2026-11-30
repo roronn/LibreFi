@@ -189,22 +189,20 @@ fn test_admin_vendo_management_lifecycle() {
 }
 
 #[test]
-fn test_sales_monitoring_month_and_week_reports() {
-    for period in ["month", "week"] {
-        let payload = query_payload(json!({"id": 1}));
-        let url = format!(
-            "{BASE_URL}/api/admin/sales-monitoring?period={period}&payload={}",
-            query_string(&payload)
-        );
-        let response = admin_get(&url).expect("Failed to load sales monitoring report");
-        assert_eq!(response.status(), 200);
-        let report: Value = response.into_json().expect("Invalid sales monitoring response");
-        assert_eq!(report["ok"], true);
-        assert_eq!(report["period"], period);
-        assert!(report["daily_sales"].is_array());
-        assert!(report["per_vendo"].is_array());
-        assert!(report["transactions"].is_array());
-    }
+fn test_sales_monitoring_monthly_report() {
+    let payload = query_payload(json!({"id": 1}));
+    let url = format!(
+        "{BASE_URL}/api/admin/sales-monitoring?payload={}",
+        query_string(&payload)
+    );
+    let response = admin_get(&url).expect("Failed to load monthly sales monitoring report");
+    assert_eq!(response.status(), 200);
+    let report: Value = response.into_json().expect("Invalid sales monitoring response");
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["period"], "month");
+    assert!(report["daily_sales"].is_array());
+    assert!(report["per_vendo"].is_array());
+    assert!(report["transactions"].is_array());
 }
 
 

@@ -1,8 +1,33 @@
 #[cfg(windows)]
-pub fn get_mac_from_ip(_target_ip: &str) -> Option<String> {
-    // Windows development builds do not have the OpenWrt ARP lookup used in
-    // production. Do not invent a shared MAC address: it could bind unrelated
-    // test browsers to the same customer session.
+pub fn get_mac_from_ip(target_ip: &str) -> Option<String> {
+    // Use the real Windows ARP cache for LAN development. Never substitute a
+    // fabricated MAC address, which could associate unrelated devices.
+    let output = std::process::Command::new("arp")
+        .args(["-a", target_ip])
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let text = String::from_utf8_lossy(&output.stdout);
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() >= 2 && parts[0] == target_ip {
+            let mac = parts[1].replace('-', ":").to_ascii_lowercase();
+            let groups: Vec<&str> = mac.split(':').collect();
+            if groups.len() == 6
+                && groups.iter().all(|group| {
+                    group.len() == 2
+                        && group.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+            {
+                return Some(mac);
+            }
+        }
+    }
+
     None
 }
 

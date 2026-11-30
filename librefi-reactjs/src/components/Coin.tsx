@@ -162,8 +162,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                         clearTimeout(timeoutId);
                         toast.dismiss(loadingToast);
                         toast.warning("Vendo offline. Buy a voucher instead.", {
-                            position: "top-center",
-                            className: "bg-orange-50 text-orange-900 border-orange-200 dark:bg-orange-900 dark:text-orange-50 dark:border-orange-800"
+                            position: "top-center"
                         });
                         ws.close();
                         if (wsRef.current === ws) wsRef.current = null;

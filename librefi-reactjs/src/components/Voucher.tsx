@@ -166,13 +166,13 @@ function Voucher({
 
                                 {recoveryStatus === true && (
                                     <p className="mt-2">
-                                        Your last voucher is still recoverable. Keep it safe! You can use this code to recover your session if you lose your connection or need to log in.
+                                        Your voucher can recover this session on the originally registered phone after the seven-minute disconnect grace period. It cannot transfer your session to another phone.
                                     </p>
                                 )}
 
                                 {recoveryStatus === false && (
                                     <p className="mt-2">
-                                        This voucher is saved. You can use it to recover your session after disconnecting and waiting seven minutes.
+                                        This voucher is saved for recovery on the originally registered phone after the seven-minute disconnect grace period. It cannot transfer your session to another phone.
                                     </p>
                                 )}
                             </div>

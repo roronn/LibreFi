@@ -24,6 +24,38 @@ import {
 function User() {
     const [user, setUser] = useState<UserType>();
     const [status, setStatus] = useState("--");
+    const [lastVoucher, setLastVoucher] = useState(
+        () => localStorage.getItem("librefi_last_voucher") || ""
+    );
+
+    useEffect(() => {
+        const savedVoucher = localStorage.getItem("librefi_last_voucher") || "";
+        if (!savedVoucher) return;
+
+        setLastVoucher(savedVoucher);
+
+        void (async () => {
+            try {
+                const response = await fetch("/api/voucher/recovery-status", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ code: savedVoucher })
+                });
+
+                if (!response.ok) return;
+                const data = await response.json();
+                const recoveryStatus = typeof data.status === "string" ? data.status : "";
+
+                if (["invalid", "superseded"].includes(recoveryStatus)) {
+                    localStorage.removeItem("librefi_last_voucher");
+                    setLastVoucher("");
+                }
+                // Keep the reminder for expired vouchers; it does not reactivate a session.
+            } catch {
+                // Keep showing the locally saved reminder if the status check is unavailable.
+            }
+        })();
+    }, []);
 
     const init = useCallback(async () => {
         let savedToken = localStorage.getItem("librefi_browser_token");
@@ -288,6 +320,13 @@ function User() {
                     </Coin>
                 </div>
 
+                {lastVoucher && (
+                    <section className="mt-4 rounded-xl border p-3 text-center">
+                        <p className="text-sm font-medium">Your last voucher</p>
+                        <p className="mt-1 font-mono text-lg tracking-wide">{lastVoucher}</p>
+                    </section>
+                )}
+
                 <nav className="w-full flex items-start justify-center gap-8 mt-8">
                     <div className="flex flex-col items-center">
                         <Button
@@ -332,6 +371,7 @@ function User() {
                                         "librefi_last_voucher",
                                         redeemedCode
                                     );
+                                    setLastVoucher(redeemedCode);
                                 }
 
                                 await init();

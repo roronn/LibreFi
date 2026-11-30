@@ -55,7 +55,7 @@ function Voucher({
             if (json.recoverable === true || status === "pending") {
                 setLastVoucher(savedVoucher);
                 setRecoveryStatus(json.recoverable === true);
-            } else if (["invalid", "expired", "superseded"].includes(status || "")) {
+            } else if (["invalid", "superseded"].includes(status || "")) {
                 localStorage.removeItem("librefi_last_voucher");
                 setLastVoucher("");
                 setRecoveryStatus(false);

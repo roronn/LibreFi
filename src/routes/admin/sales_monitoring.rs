@@ -97,15 +97,6 @@ fn date_time_string(timestamp: u64) -> String {
     )
 }
 
-fn period_start_day(period: &str, today: LocalDate, today_days: i64) -> i64 {
-    if period == "week" {
-        // 1970-01-01 was Thursday; convert to Monday-based weekday.
-        today_days - (today_days + 3).rem_euclid(7)
-    } else {
-        days_from_civil(today.year, today.month, 1)
-    }
-}
-
 fn json_error(res: &mut crate::network::server::Response, status: u16, message: &str) {
     res.status = status;
     res.body = serde_json::json!({"ok": false, "error": message}).to_string().into_bytes();
@@ -121,18 +112,13 @@ pub fn handle_sales_monitoring(server: &mut Server) {
             return;
         }
 
-        let period = req
-            .query
-            .split('&')
-            .find_map(|parameter| parameter.strip_prefix("period="))
-            .filter(|value| *value == "week" || *value == "month")
-            .unwrap_or("month");
+        let period = "month";
 
         let now = crate::utils::db::current_timestamp();
         let local_now = now.saturating_add(PH_OFFSET_SECONDS);
         let today_days = (local_now / 86_400) as i64;
         let today = civil_from_days(today_days);
-        let selected_start = period_start_day(period, today, today_days);
+        let selected_start = days_from_civil(today.year, today.month, 1);
         let current_month_index = today.year * 12 + today.month as i64 - 1;
         let mut monthly_sales = BTreeMap::<i64, MonthlyTotal>::new();
         for month_index in (current_month_index - 3)..=current_month_index {

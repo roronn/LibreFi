@@ -1282,6 +1282,57 @@ pub fn find_session_by_mac(mac: &str) -> Result<Option<String>, String> {
         .map(|value| value.map(|v| v.value().to_string()))
 }
 
+/// Associates a MAC address with a session only when it has never been
+/// associated with another session. Existing associations are never replaced
+/// by a new browser's automatically-created session.
+pub fn bind_device_to_session_if_unclaimed(
+    session_id: &str,
+    mac: &str,
+) -> Result<bool, String> {
+    let normalized_mac = mac.trim().to_ascii_lowercase();
+    if !valid_mac_address(&normalized_mac) {
+        return Ok(false);
+    }
+
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|e| e.to_string())?;
+
+    {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|e| e.to_string())?;
+        if sessions.get(session_id).map_err(|e| e.to_string())?.is_none() {
+            return Err("Session not found".to_string());
+        }
+    }
+
+    {
+        let mut devices = write_txn
+            .open_table(DEVICE_SESSIONS_TABLE)
+            .map_err(|e| e.to_string())?;
+        match devices.get(normalized_mac.as_str()).map_err(|e| e.to_string())? {
+            Some(existing) if existing.value() == session_id => {}
+            Some(_) => return Ok(false),
+            None => {
+                devices
+                    .insert(normalized_mac.as_str(), session_id)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+
+    write_txn.commit().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+fn valid_mac_address(mac: &str) -> bool {
+    let parts: Vec<&str> = mac.split(':').collect();
+    parts.len() == 6
+        && parts.iter().all(|part| {
+            part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
 pub fn find_session_by_browser_token(token: &str) -> Result<Option<String>, String> {
     let db = get_db();
     let read_txn = db.begin_read().map_err(|e| e.to_string())?;
@@ -2173,10 +2224,13 @@ pub struct Voucher {
 /// Voucher crediting and voucher association are committed in one transaction.
 /// Redeem an unused voucher for the session authenticated by its browser token,
 /// or recover an active session with its original used voucher after the
-/// seven-minute disconnect grace period. MAC addresses are not identity.
+/// seven-minute disconnect grace period, with a matching original device
+/// association required for used-voucher recovery. MAC addresses are supporting
+/// evidence only and are never sufficient without the original voucher.
 pub fn redeem_voucher_for_customer_session(
     code: &str,
     browser_token: Option<&str>,
+    device_mac: Option<&str>,
 ) -> Result<(String, Session, bool, Option<String>), String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
@@ -2198,6 +2252,24 @@ pub fn redeem_voucher_for_customer_session(
             .session_id
             .clone()
             .ok_or_else(|| "Used voucher has no registered session".to_string())?;
+
+        let normalized_mac = device_mac
+            .map(|mac| mac.trim().to_ascii_lowercase())
+            .filter(|mac| valid_mac_address(mac))
+            .ok_or_else(|| "Original device association could not be verified".to_string())?;
+
+        let associated_session = {
+            let devices = write_txn
+                .open_table(DEVICE_SESSIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            devices
+                .get(normalized_mac.as_str())
+                .map_err(|error| error.to_string())?
+                .map(|value| value.value().to_string())
+        };
+        if associated_session.as_deref() != Some(session_id.as_str()) {
+            return Err("Voucher recovery is only available from the originally registered device".to_string());
+        }
 
         let mut session = {
             let sessions = write_txn
@@ -2357,6 +2429,34 @@ pub fn redeem_voucher_for_customer_session(
                 tokens
                     .insert(new_token_hash.as_str(), new_session_id.as_str())
                     .map_err(|error| error.to_string())?;
+            }
+
+            // Preserve the original device association when an expired
+            // session is replaced by a newly credited session.
+            {
+                let mut devices = write_txn
+                    .open_table(DEVICE_SESSIONS_TABLE)
+                    .map_err(|error| error.to_string())?;
+                let matching_macs = devices
+                    .iter()
+                    .map_err(|error| error.to_string())?
+                    .map(|entry| {
+                        let (key, value) = entry.map_err(|error| error.to_string())?;
+                        Ok(if value.value() == session_id {
+                            Some(key.value().to_string())
+                        } else {
+                            None
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>();
+                for mac in matching_macs {
+                    devices
+                        .insert(mac.as_str(), new_session_id.as_str())
+                        .map_err(|error| error.to_string())?;
+                }
             }
 
             // Move an existing coin-vendo reservation with the customer's

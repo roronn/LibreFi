@@ -116,7 +116,7 @@ pub fn redeem(server: &mut Server) {
         // Limit recovery-status lookups as well so the endpoint cannot be used
         // as an unlimited voucher-code discovery oracle.
         let status_client_key = format!("status:{}", req.ip);
-        let (status_count, status_last_fail) = get_fail_count(&status_client_key);
+        let (mut status_count, status_last_fail) = get_fail_count(&status_client_key);
         let status_now = current_timestamp();
         if status_count >= 10 && status_now.saturating_sub(status_last_fail) < 60 {
             json_error(429, "Too many recovery checks. Try again in 60 seconds.", res);
@@ -124,6 +124,7 @@ pub fn redeem(server: &mut Server) {
         }
         if status_count >= 10 {
             clear_fail_count(&status_client_key);
+            status_count = 0;
         }
         set_fail_count(&status_client_key, status_count.saturating_add(1));
 
@@ -265,7 +266,7 @@ pub fn redeem(server: &mut Server) {
         // Rate-limit by client IP. The server-derived MAC is only supporting
         // evidence for recovering an already-used voucher on its original device.
         let client_key = req.ip.clone();
-        let (fail_count, last_fail_ts) = get_fail_count(&client_key);
+        let (mut fail_count, last_fail_ts) = get_fail_count(&client_key);
         let now = current_timestamp();
 
         if fail_count >= 5 {
@@ -278,6 +279,7 @@ pub fn redeem(server: &mut Server) {
                 return;
             }
             clear_fail_count(&client_key);
+            fail_count = 0;
         }
 
         let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);

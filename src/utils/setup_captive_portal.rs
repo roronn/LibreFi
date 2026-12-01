@@ -21,14 +21,9 @@ pub fn detect_wan_iface(lan_iface: &str) -> Result<String, String> {
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         let candidate = if program == "ubus" {
-            Command::new("sh")
-                .arg("-c")
-                .arg("jsonfilter -e '@.l3_device' 2>/dev/null")
-                .stdin(std::process::Stdio::piped())
-                .output()
+            serde_json::from_slice::<serde_json::Value>(&output.stdout)
                 .ok()
-                .map(|result| String::from_utf8_lossy(&result.stdout).trim().to_string())
-                .filter(|value| !value.is_empty())
+                .and_then(|value| value.get("l3_device").and_then(|device| device.as_str()).map(str::to_string))
                 .unwrap_or_default()
         } else {
             stdout.lines().next().unwrap_or("").trim().to_string()

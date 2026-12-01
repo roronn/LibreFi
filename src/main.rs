@@ -42,7 +42,9 @@ fn main() {
             &network_config.lan_iface,
             &wan_iface,
             &network_config.portal_ip,
+            &network_config.lan_netmask,
             &network_config.portal_dns_port.to_string(),
+            &network_config.upstream_dns,
         );
         utils::setup_captive_portal::authorize_active_users();
         utils::setup_captive_portal::restore_qos_settings();

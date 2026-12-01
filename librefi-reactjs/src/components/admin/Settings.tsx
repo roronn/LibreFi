@@ -19,6 +19,7 @@ export default function AdminSettings() {
         portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8", wan_iface: ""
     });
     const [loadingNetwork, setLoadingNetwork] = useState(false);
+    const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
 
     const [loadingQos, setLoadingQos] = useState(false);
     const [loadingWifi, setLoadingWifi] = useState(false);
@@ -50,6 +51,7 @@ export default function AdminSettings() {
         const resNetwork = await fetch(`/api/admin/network?payload=${encodeURIComponent(query)}`);
         if (resNetwork.ok) {
             const data = await resNetwork.json();
+            setNetworkApplyStatus(data.apply_status || null);
             setNetwork({
                 lan_iface: data.lan_iface || "br-lan",
                 portal_ip: data.portal_ip || "10.0.0.1",
@@ -147,7 +149,14 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Installation Network</h2>
-                    <p className="text-sm text-foreground/60">Configure the LibreFi LAN and captive portal network. Changes are saved now and applied after the next reboot.</p>
+                    <p className="text-sm text-foreground/60">Configure the LibreFi LAN and captive portal network. Changes are saved now and applied during the next startup. Applying a new LAN address may change the address used to open Admin.</p>
+                    {networkApplyStatus && (
+                        <div className={`mt-3 rounded-md border p-3 text-sm ${networkApplyStatus.status === "applied" ? "border-green-500/30 bg-green-500/5" : "border-destructive/30 bg-destructive/5"}`}>
+                            <p className="font-medium">Last startup apply: {networkApplyStatus.status === "applied" ? "Successful" : "Failed"}</p>
+                            <p className="mt-1 text-foreground/70">{networkApplyStatus.message}</p>
+                            <p className="mt-1 text-xs text-foreground/50">Recorded: {new Date(networkApplyStatus.updated_at * 1000).toLocaleString()}</p>
+                        </div>
+                    )}
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-1.5">

@@ -136,10 +136,10 @@ pub fn setup_captive_portal(
     let luci_http_script = r#"
         set -e
         if uci -q get uhttpd.main >/dev/null 2>&1; then
-            current=$(uci -q show uhttpd.main.listen_http 2>/dev/null)
+            current=$(uci -q show uhttpd.main.listen_http 2>/dev/null || true)
             if ! echo "$current" | grep -q "listen_http='0.0.0.0:8081'" ||
                ! echo "$current" | grep -Fq "listen_http='[::]:8081'"; then
-                uci -q delete uhttpd.main.listen_http
+                uci -q delete uhttpd.main.listen_http || true
                 uci add_list uhttpd.main.listen_http='0.0.0.0:8081'
                 uci add_list uhttpd.main.listen_http='[::]:8081'
                 uci commit uhttpd

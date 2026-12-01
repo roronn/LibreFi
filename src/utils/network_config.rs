@@ -10,9 +10,21 @@ static ACTIVE_NETWORK_CONFIG: OnceLock<NetworkConfig> = OnceLock::new();
 pub struct NetworkConfig {
     pub lan_iface: String,
     pub portal_ip: String,
+    #[serde(default = "default_lan_netmask")]
+    pub lan_netmask: String,
     pub portal_dns_port: u16,
+    #[serde(default = "default_upstream_dns")]
+    pub upstream_dns: Vec<String>,
     // Empty means detect the WAN interface automatically at startup.
     pub wan_iface: String,
+}
+
+fn default_lan_netmask() -> String {
+    "255.255.255.0".to_string()
+}
+
+fn default_upstream_dns() -> Vec<String> {
+    vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
 }
 
 impl Default for NetworkConfig {
@@ -20,7 +32,9 @@ impl Default for NetworkConfig {
         Self {
             lan_iface: "br-lan".to_string(),
             portal_ip: "10.0.0.1".to_string(),
+            lan_netmask: default_lan_netmask(),
             portal_dns_port: 5353,
+            upstream_dns: default_upstream_dns(),
             wan_iface: String::new(),
         }
     }
@@ -48,21 +62,36 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         .parse()
         .map_err(|_| "Portal IP must be a valid IPv4 address".to_string())?;
 
-    // The captive portal currently configures the LAN as /24, so .0 and .255
-    // are the network and broadcast addresses rather than usable host addresses.
-    let last_octet = ip.octets()[3];
-    if ip.is_unspecified()
-        || ip.is_loopback()
-        || ip.is_multicast()
-        || ip == Ipv4Addr::BROADCAST
-        || last_octet == 0
-        || last_octet == 255
+    let mask: Ipv4Addr = config.lan_netmask.parse()
+        .map_err(|_| "LAN subnet mask must be a valid IPv4 netmask".to_string())?;
+    let mask_bits = u32::from(mask);
+    let inverted_mask = !mask_bits;
+    if mask_bits == 0 || (inverted_mask & inverted_mask.wrapping_add(1)) != 0 {
+        return Err("LAN subnet mask must be contiguous".to_string());
+    }
+
+    let ip_bits = u32::from(ip);
+    let network = ip_bits & mask_bits;
+    let broadcast = network | inverted_mask;
+    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast()
+        || ip_bits == network || ip_bits == broadcast
     {
-        return Err("Portal IP must be a usable host address in the configured /24 LAN".to_string());
+        return Err("Portal IP must be a usable host address within the configured LAN subnet".to_string());
     }
 
     if config.portal_dns_port == 0 {
         return Err("Portal DNS port must be between 1 and 65535".to_string());
+    }
+
+    if config.upstream_dns.is_empty() || config.upstream_dns.len() > 4 {
+        return Err("Configure between 1 and 4 upstream DNS IPv4 addresses".to_string());
+    }
+    for server in &config.upstream_dns {
+        let address: Ipv4Addr = server.parse()
+            .map_err(|_| format!("Invalid upstream DNS IPv4 address: {server}"))?;
+        if address.is_unspecified() || address.is_loopback() || address.is_multicast() || address == Ipv4Addr::BROADCAST {
+            return Err(format!("Upstream DNS address is not usable: {server}"));
+        }
     }
 
     Ok(())
@@ -149,6 +178,14 @@ mod tests {
         assert!(validate_network_config(&config).is_err());
 
         config.portal_ip = "192.168.1.255".to_string();
+        assert!(validate_network_config(&config).is_err());
+
+        config = NetworkConfig::default();
+        config.lan_netmask = "255.0.255.0".to_string();
+        assert!(validate_network_config(&config).is_err());
+
+        config = NetworkConfig::default();
+        config.upstream_dns = vec!["not-an-ip".to_string()];
         assert!(validate_network_config(&config).is_err());
     }
 

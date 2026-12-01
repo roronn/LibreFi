@@ -14,6 +14,10 @@ export default function AdminSettings() {
         ssid_2g: "", key_2g: "", disabled_2g: false, supports_2g: true,
         ssid_5g: "", key_5g: "", disabled_5g: false, supports_5g: false
     });
+    const [network, setNetwork] = useState({
+        lan_iface: "br-lan", portal_ip: "10.0.0.1", portal_dns_port: 5353, wan_iface: ""
+    });
+    const [loadingNetwork, setLoadingNetwork] = useState(false);
 
     const [loadingQos, setLoadingQos] = useState(false);
     const [loadingWifi, setLoadingWifi] = useState(false);
@@ -42,11 +46,45 @@ export default function AdminSettings() {
             setWifi(data);
         }
 
+        const resNetwork = await fetch(`/api/admin/network?payload=${encodeURIComponent(query)}`);
+        if (resNetwork.ok) {
+            const data = await resNetwork.json();
+            setNetwork({
+                lan_iface: data.lan_iface || "br-lan",
+                portal_ip: data.portal_ip || "10.0.0.1",
+                portal_dns_port: data.portal_dns_port || 5353,
+                wan_iface: data.wan_iface || ""
+            });
+        }
     }
 
     useEffect(() => {
         loadSettings();
     }, []);
+
+    async function saveNetwork() {
+        setLoadingNetwork(true);
+        try {
+            const response = await fetch("/api/admin/network", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(network)
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Failed to save network settings.");
+            toast.success("Saved", {
+                position: "top-center",
+                description: "Network settings saved. They will take effect after the next reboot."
+            });
+        } catch (error) {
+            toast.error("Error", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Failed to save network settings."
+            });
+        } finally {
+            setLoadingNetwork(false);
+        }
+    }
 
     async function saveQos() {
         setLoadingQos(true);
@@ -100,6 +138,38 @@ export default function AdminSettings() {
 
     return (
         <div className="p-4 pt-0 flex flex-col gap-6 pb-20 mx-auto">
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
+                <div>
+                    <h2 className="text-lg font-semibold">Installation Network</h2>
+                    <p className="text-sm text-foreground/60">Configure the LibreFi LAN and captive portal network. Changes are saved now and applied after the next reboot.</p>
+                </div>
+                <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                        <Label>LAN interface</Label>
+                        <Input value={network.lan_iface} maxLength={15} placeholder="br-lan" onChange={e => setNetwork({ ...network, lan_iface: e.target.value })} />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label>LAN gateway / portal IP</Label>
+                        <Input value={network.portal_ip} placeholder="10.0.0.1" onChange={e => setNetwork({ ...network, portal_ip: e.target.value })} />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label>Portal DNS port</Label>
+                        <Input type="number" min={1} max={65535} value={network.portal_dns_port} onChange={e => setNetwork({ ...network, portal_dns_port: Number(e.target.value) })} />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label>WAN interface (optional)</Label>
+                        <Input value={network.wan_iface} maxLength={15} placeholder="Blank = automatic detection" onChange={e => setNetwork({ ...network, wan_iface: e.target.value })} />
+                        <p className="text-xs text-foreground/50">Leave blank to detect the WAN interface automatically at startup.</p>
+                    </div>
+                </div>
+                <div className="flex justify-end">
+                    <Button disabled={loadingNetwork} onClick={saveNetwork}>
+                        {loadingNetwork ? <Loader2 className="animate-spin mr-2" size={16} /> : null}
+                        Save Network Settings
+                    </Button>
+                </div>
+            </div>
+
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Quality of Service (QoS)</h2>

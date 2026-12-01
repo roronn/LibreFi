@@ -28,7 +28,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22.12.0"
+          node-version: "22.13.0"
           cache: npm
           cache-dependency-path: librefi-reactjs/package-lock.json
 
@@ -49,5 +49,7 @@ jobs:
             echo "Frontend build matches committed dist; no changes to commit."
           else
             git commit -m "Build frontend assets for multivendo_monitoring"
+            git fetch origin multivendo_monitoring
+            git rebase origin/multivendo_monitoring
             git push origin HEAD:multivendo_monitoring
           fi

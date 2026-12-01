@@ -1,5 +1,6 @@
 use std::process::Command;
 use crate::utils::cmds::has_command;
+use crate::utils::network_config::calculate_dhcp_pool;
 use crate::utils::db::{get_db, User, USERS_TABLE, CONFIG_TABLE};
 use redb::{ReadableDatabase, ReadableTable};
 use std::time::SystemTime;
@@ -100,6 +101,7 @@ pub fn setup_captive_portal(
         return Err("nftables is not supported on this router; captive portal was not configured".to_string());
     }
 
+    let (dhcp_start, dhcp_limit) = calculate_dhcp_pool(portal_ip, lan_netmask)?;
     let upstream_dns_commands = upstream_dns
         .iter()
         .map(|dns| format!("uci add_list dhcp.@dnsmasq[0].server='{}'", dns))
@@ -173,6 +175,8 @@ pub fn setup_captive_portal(
         set -e
         uci -q delete dhcp.lan.dhcp_option || true
         uci add_list dhcp.lan.dhcp_option='6,{1}'
+        uci set dhcp.lan.start='{3}'
+        uci set dhcp.lan.limit='{4}'
         uci set dhcp.@dnsmasq[0].port='{0}'
         uci -q delete dhcp.@dnsmasq[0].server || true
         {2}
@@ -218,7 +222,7 @@ pub fn setup_captive_portal(
         uci commit dhcp || exit 1
         /etc/init.d/dnsmasq restart || exit 1
         "#,
-        portal_dns_port, portal_ip, upstream_dns_commands
+        portal_dns_port, portal_ip, upstream_dns_commands, dhcp_start, dhcp_limit
     );
     run_sh_cmd(&dnsmasq_script, false)?;
 

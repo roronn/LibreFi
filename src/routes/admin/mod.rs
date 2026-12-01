@@ -9,6 +9,7 @@ pub mod vouchers;
 pub mod vendos;
 pub mod wifi;
 pub mod network;
+pub mod access_points;
 
 use crate::network::server::Server;
 use dashboard::handle_dashboard;
@@ -21,6 +22,7 @@ use vouchers::handle_vouchers;
 use wifi::handle_wifi;
 use vendos::handle_vendos;
 use network::handle_network;
+use access_points::handle_access_points;
 
 
 
@@ -36,4 +38,5 @@ pub fn admin(server: &mut Server) {
     handle_system_health(server);
     handle_vendos(server);
     handle_network(server);
+    handle_access_points(server);
 }

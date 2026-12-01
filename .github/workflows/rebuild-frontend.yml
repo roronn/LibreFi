@@ -1,0 +1,53 @@
+name: Rebuild embedded frontend
+
+on:
+  push:
+    branches:
+      - multivendo_monitoring
+    paths:
+      - "librefi-reactjs/**"
+      - ".github/workflows/rebuild-frontend.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: frontend-build-multivendo-monitoring
+  cancel-in-progress: false
+
+jobs:
+  build-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+        with:
+          ref: multivendo_monitoring
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: npm
+          cache-dependency-path: librefi-reactjs/package-lock.json
+
+      - name: Install dependencies
+        working-directory: librefi-reactjs
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: librefi-reactjs
+        run: npm run build
+
+      - name: Commit generated dist assets
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A dist
+          if git diff --cached --quiet; then
+            echo "Frontend build matches committed dist; no changes to commit."
+          else
+            git commit -m "Build frontend assets for multivendo_monitoring"
+            git push origin HEAD:multivendo_monitoring
+          fi

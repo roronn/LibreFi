@@ -88,6 +88,114 @@ pub fn setup_captive_portal(
     portal_dns_port: &str,
     upstream_dns: &[String],
 ) -> Result<(), String> {
+    // Keep a boot-time snapshot so a partial UCI/nftables change is not left behind
+    // when a later step fails. The snapshot lives in /tmp and is removed on success.
+    let snapshot_dir = format!(
+        "/tmp/librefi-network-rollback-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    let snapshot_script = format!(
+        r#"
+        set -e
+        mkdir -p '{0}/config'
+        for name in network dhcp firewall uhttpd; do
+            if [ -f "/etc/config/$name" ]; then
+                cp -p "/etc/config/$name" '{0}/config/'"$name"
+            fi
+        done
+        if [ -f /etc/sysupgrade.conf ]; then
+            cp -p /etc/sysupgrade.conf '{0}/sysupgrade.conf'
+        fi
+        if nft list table inet librefi > '{0}/librefi.nft' 2>/dev/null; then
+            echo present > '{0}/nft.present'
+        fi
+        "#,
+        snapshot_dir
+    );
+
+    run_sh_cmd(&snapshot_script, false)?;
+
+    let apply_result = setup_captive_portal_inner(
+        lan_iface,
+        wan_iface,
+        portal_ip,
+        lan_netmask,
+        portal_dns_port,
+        upstream_dns,
+    );
+
+    match apply_result {
+        Ok(()) => {
+            let _ = std::fs::remove_dir_all(&snapshot_dir);
+            Ok(())
+        }
+        Err(apply_error) => {
+            let rollback_script = format!(
+                r#"
+                set -e
+                for name in network dhcp firewall uhttpd; do
+                    if [ -f '{0}/config/'"$name" ]; then
+                        cp -p '{0}/config/'"$name" "/etc/config/$name"
+                    else
+                        rm -f "/etc/config/$name"
+                    fi
+                done
+                if [ -f '{0}/sysupgrade.conf' ]; then
+                    cp -p '{0}/sysupgrade.conf' /etc/sysupgrade.conf
+                else
+                    rm -f /etc/sysupgrade.conf
+                fi
+
+                rollback_errors=""
+                /etc/init.d/network reload || rollback_errors="$rollback_errors network"
+                /etc/init.d/firewall reload || rollback_errors="$rollback_errors firewall"
+                /etc/init.d/dnsmasq restart || rollback_errors="$rollback_errors dnsmasq"
+                if [ -x /etc/init.d/uhttpd ]; then
+                    /etc/init.d/uhttpd restart || rollback_errors="$rollback_errors uhttpd"
+                fi
+
+                nft delete table inet librefi 2>/dev/null || true
+                if [ -f '{0}/nft.present' ]; then
+                    nft -f '{0}/librefi.nft' || rollback_errors="$rollback_errors nftables"
+                fi
+
+                if [ -n "$rollback_errors" ]; then
+                    echo "Rollback could not fully restore:$rollback_errors" >&2
+                    exit 1
+                fi
+                "#,
+                snapshot_dir
+            );
+
+            let rollback_result = run_sh_cmd(&rollback_script, false);
+            let _ = std::fs::remove_dir_all(&snapshot_dir);
+
+            match rollback_result {
+                Ok(()) => Err(format!(
+                    "Network setup failed; previous UCI and LibreFi nftables configuration was restored. Original error: {}",
+                    apply_error
+                )),
+                Err(rollback_error) => Err(format!(
+                    "Network setup failed: {}. AUTOMATIC ROLLBACK ALSO FAILED: {}. Check OpenWrt network, firewall, dnsmasq, uhttpd and nftables configuration before relying on this router.",
+                    apply_error, rollback_error
+                )),
+            }
+        }
+    }
+}
+
+fn setup_captive_portal_inner(
+    lan_iface: &str,
+    wan_iface: &str,
+    portal_ip: &str,
+    lan_netmask: &str,
+    portal_dns_port: &str,
+    upstream_dns: &[String],
+) -> Result<(), String> {
     if lan_iface == wan_iface {
         return Err("LAN and WAN interfaces must be different".to_string());
     }

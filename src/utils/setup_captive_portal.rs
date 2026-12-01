@@ -23,10 +23,14 @@ pub fn detect_wan_iface(lan_iface: &str) -> Result<String, String> {
         let candidate = if program == "ubus" {
             serde_json::from_slice::<serde_json::Value>(&output.stdout)
                 .ok()
-                .and_then(|value| value.get("l3_device").and_then(|device| device.as_str()).map(str::to_string))
+                .and_then(|value| {
+                    value.get("l3_device").or_else(|| value.get("device"))
+                        .and_then(|device| device.as_str())
+                        .map(str::to_string)
+                })
                 .unwrap_or_default()
         } else {
-            stdout.lines().next().unwrap_or("").trim().to_string()
+            stdout.split_whitespace().next().unwrap_or("").trim().to_string()
         };
 
         if !candidate.is_empty() && candidate != lan_iface && interface_exists(&candidate) {

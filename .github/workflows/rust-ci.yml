@@ -49,3 +49,62 @@ jobs:
 
       - name: Compile all test targets
         run: cargo test --locked --no-run
+
+  api-integration-tests:
+    runs-on: windows-latest
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+
+      - name: Install nightly Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
+
+      - name: Build application
+        shell: pwsh
+        run: cargo build --locked --bin librefi
+
+      - name: Start server and run API integration tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:LIBREFI_ADMIN_TEST_PASSWORD = "CI-Only-Test-Password-2026"
+          $server = Start-Process -FilePath ".\target\debug\librefi.exe" -PassThru -NoNewWindow -RedirectStandardOutput ".\api-server.stdout.log" -RedirectStandardError ".\api-server.stderr.log"
+          try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              if ($server.HasExited) {
+                Get-Content ".\api-server.stdout.log" -ErrorAction SilentlyContinue
+                Get-Content ".\api-server.stderr.log" -ErrorAction SilentlyContinue
+                throw "LibreFi server exited before becoming ready (exit code $($server.ExitCode))."
+              }
+              try {
+                $response = Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/admin/auth/status" -TimeoutSec 2
+                if ($response.StatusCode -eq 200) {
+                  $ready = $true
+                  break
+                }
+              } catch {
+                Start-Sleep -Seconds 2
+              }
+            }
+            if (-not $ready) {
+              Get-Content ".\api-server.stdout.log" -ErrorAction SilentlyContinue
+              Get-Content ".\api-server.stderr.log" -ErrorAction SilentlyContinue
+              throw "LibreFi server did not become ready on port 8080."
+            }
+
+            cargo test --locked --test api_tests -- --nocapture --test-threads=1
+            if ($LASTEXITCODE -ne 0) {
+              Get-Content ".\api-server.stdout.log" -ErrorAction SilentlyContinue
+              Get-Content ".\api-server.stderr.log" -ErrorAction SilentlyContinue
+              exit $LASTEXITCODE
+            }
+          }
+          finally {
+            if (-not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force
+            }
+          }

@@ -190,6 +190,26 @@ mod tests {
     }
 
     #[test]
+    fn legacy_network_configuration_uses_new_field_defaults() {
+        let legacy = r#"{"lan_iface":"br-lan","portal_ip":"10.0.0.1","portal_dns_port":5353,"wan_iface":""}"#;
+        let config: NetworkConfig = serde_json::from_str(legacy).expect("legacy config should deserialize");
+        assert_eq!(config.lan_netmask, "255.255.255.0");
+        assert_eq!(config.upstream_dns, vec!["1.1.1.1", "8.8.8.8"]);
+        assert!(validate_network_config(&config).is_ok());
+    }
+
+    #[test]
+    fn network_configuration_supports_non_slash_24_lan_subnets() {
+        let mut config = NetworkConfig::default();
+        config.portal_ip = "10.20.30.1".to_string();
+        config.lan_netmask = "255.255.0.0".to_string();
+        assert!(validate_network_config(&config).is_ok());
+
+        config.portal_ip = "10.20.0.0".to_string();
+        assert!(validate_network_config(&config).is_err());
+    }
+
+    #[test]
     fn network_configuration_rejects_zero_dns_port() {
         let mut config = NetworkConfig::default();
         config.portal_dns_port = 0;

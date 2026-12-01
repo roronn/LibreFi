@@ -34,18 +34,26 @@ fn main() {
         utils::db::init_db("/etc/librefi/data.redb");
         let network_config = utils::network_config::initialize_network_config();
         let wan_iface = if network_config.wan_iface.is_empty() {
-            utils::setup_captive_portal::detect_wan_iface()
+            utils::setup_captive_portal::detect_wan_iface(&network_config.lan_iface)
         } else {
-            network_config.wan_iface.clone()
+            Ok(network_config.wan_iface.clone())
         };
-        utils::setup_captive_portal::setup_captive_portal(
-            &network_config.lan_iface,
-            &wan_iface,
-            &network_config.portal_ip,
-            &network_config.lan_netmask,
-            &network_config.portal_dns_port.to_string(),
-            &network_config.upstream_dns,
-        );
+
+        match wan_iface {
+            Ok(wan_iface) => {
+                if let Err(error) = utils::setup_captive_portal::setup_captive_portal(
+                    &network_config.lan_iface,
+                    &wan_iface,
+                    &network_config.portal_ip,
+                    &network_config.lan_netmask,
+                    &network_config.portal_dns_port.to_string(),
+                    &network_config.upstream_dns,
+                ) {
+                    eprintln!("Captive portal setup failed: {}", error);
+                }
+            }
+            Err(error) => eprintln!("Captive portal setup skipped: {}", error),
+        }
         utils::setup_captive_portal::authorize_active_users();
         utils::setup_captive_portal::restore_qos_settings();
     }

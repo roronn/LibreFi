@@ -22,7 +22,7 @@ use wifi::handle_wifi;
 use vendos::handle_vendos;
 use network::handle_network;
 
-pub const LAN_SUBNET: &str = "10.0.";
+
 
 pub fn admin(server: &mut Server) {
     auth::handle_auth(server);

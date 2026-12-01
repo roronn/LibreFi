@@ -207,6 +207,56 @@ fn test_sales_monitoring_monthly_report() {
 
 
 #[test]
+fn test_network_settings_validation_and_persistence() {
+    let base_url = format!("{BASE_URL}/api/admin/network");
+    let get_payload = query_payload(json!({"action": "get"}));
+    let get_url = format!("{base_url}?payload={}", query_string(&get_payload));
+    let original: Value = admin_get(&get_url)
+        .expect("Failed to load existing network settings")
+        .into_json()
+        .expect("Invalid network settings response");
+
+    let updated = json!({
+        "lan_iface": "br-lan",
+        "portal_ip": "10.20.30.1",
+        "lan_netmask": "255.255.0.0",
+        "portal_dns_port": 5353,
+        "upstream_dns": ["1.1.1.1", "8.8.8.8"],
+        "wan_iface": ""
+    });
+    let saved = admin_post(&base_url, updated.clone()).expect("Failed to save valid network settings");
+    assert_eq!(saved.status(), 200);
+
+    let persisted: Value = admin_get(&get_url)
+        .expect("Failed to reload network settings")
+        .into_json()
+        .expect("Invalid persisted network settings");
+    assert_eq!(persisted["portal_ip"], updated["portal_ip"]);
+    assert_eq!(persisted["lan_netmask"], updated["lan_netmask"]);
+    assert_eq!(persisted["upstream_dns"], updated["upstream_dns"]);
+
+    let invalid = admin_post(&base_url, json!({
+        "lan_iface": "br-lan",
+        "portal_ip": "10.20.30.1",
+        "lan_netmask": "255.0.255.0",
+        "portal_dns_port": 5353,
+        "upstream_dns": ["1.1.1.1"],
+        "wan_iface": ""
+    }));
+    assert!(matches!(invalid, Err(ureq::Error::Status(400, _))));
+
+    let restore = json!({
+        "lan_iface": original["lan_iface"],
+        "portal_ip": original["portal_ip"],
+        "lan_netmask": original["lan_netmask"],
+        "portal_dns_port": original["portal_dns_port"],
+        "upstream_dns": original["upstream_dns"],
+        "wan_iface": original["wan_iface"]
+    });
+    assert_eq!(admin_post(&base_url, restore).expect("Failed to restore original network settings").status(), 200);
+}
+
+#[test]
 fn test_system_health_report_requires_admin_and_returns_metrics() {
     let unauthenticated = ureq::get(&format!("{BASE_URL}/api/admin/system-health")).call();
     assert!(matches!(unauthenticated, Err(ureq::Error::Status(401, _))));

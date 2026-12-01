@@ -45,7 +45,7 @@ jobs:
         run: cargo check --locked
 
       - name: Run unit tests
-        run: cargo test --locked --lib -- --test-threads=1
+        run: cargo test --locked --bin librefi -- --test-threads=1
 
       - name: Compile all test targets
         run: cargo test --locked --no-run

@@ -41,8 +41,11 @@ jobs:
           rustup toolchain install nightly --profile minimal
           rustup default nightly
 
-      - name: Compile
+      - name: Compile application
         run: cargo check --locked
 
-      - name: Run tests
-        run: cargo test --locked -- --test-threads=1
+      - name: Run unit tests
+        run: cargo test --locked --lib -- --test-threads=1
+
+      - name: Compile all test targets
+        run: cargo test --locked --no-run

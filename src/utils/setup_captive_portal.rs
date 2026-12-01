@@ -105,44 +105,17 @@ pub fn setup_captive_portal(
     let firewall_script = r#"
         needs_reload=0
 
-        has_rule=$(uci -q show firewall | grep -c "name='Allow-LibreFi-Admin-WAN'")
-        if [ "$has_rule" -eq 0 ]; then
-            uci add firewall rule
-            uci set firewall.@rule[-1].name='Allow-LibreFi-Admin-WAN'
-            uci set firewall.@rule[-1].src='wan'
-            uci set firewall.@rule[-1].target='ACCEPT'
-            uci set firewall.@rule[-1].proto='tcp'
-            uci set firewall.@rule[-1].dest_port='80'
-            uci commit firewall
-            needs_reload=1
-        fi
-
-        has_ssh_drop=$(uci -q show firewall | grep -c "name='Drop-SSH-LAN'")
-        if [ "$has_ssh_drop" -eq 0 ]; then
-            uci add firewall rule
-            uci set firewall.@rule[-1].name='Drop-SSH-LAN'
-            uci set firewall.@rule[-1].src='lan'
-            uci set firewall.@rule[-1].target='DROP'
-            uci set firewall.@rule[-1].proto='tcp'
-            uci set firewall.@rule[-1].dest_port='22'
-            uci commit firewall
-            needs_reload=1
-        fi
-
-        has_ssh_allow=$(uci -q show firewall | grep -c "name='Allow-SSH-WAN'")
-        if [ "$has_ssh_allow" -eq 0 ]; then
-            uci add firewall rule
-            uci set firewall.@rule[-1].name='Allow-SSH-WAN'
-            uci set firewall.@rule[-1].src='wan'
-            uci set firewall.@rule[-1].target='ACCEPT'
-            uci set firewall.@rule[-1].proto='tcp'
-            uci set firewall.@rule[-1].dest_port='22'
-            uci commit firewall
-            needs_reload=1
-        fi
+        # Remove unsafe legacy rules. Keep OpenWrt's normal trusted-LAN policy.
+        for rule_name in Allow-LibreFi-Admin-WAN Allow-SSH-WAN Drop-SSH-LAN; do
+            for section in $(uci -q show firewall | sed -n "/\\.name='\$rule_name'/s/^firewall\\.\\([^\\.]*\\)\\.name=.*/\\1/p"); do
+                uci -q delete "firewall.\$section"
+                needs_reload=1
+            done
+        done
 
         if [ "$needs_reload" -eq 1 ]; then
-              /etc/init.d/firewall reload
+            uci commit firewall || exit 1
+            /etc/init.d/firewall reload || exit 1
         fi
     "#;
     let _ = run_sh_cmd(firewall_script, true);

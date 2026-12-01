@@ -1,6 +1,6 @@
 use super::auth::parse_admin_payload;
 use crate::network::server::Server;
-use crate::utils::db::{get_db, SALES_TABLE, USERS_TABLE, User};
+use crate::utils::db::{SALES_TABLE, USERS_TABLE, User, get_db};
 use redb::{ReadableDatabase, ReadableTable};
 use std::time::SystemTime;
 
@@ -54,7 +54,9 @@ pub fn handle_dashboard(server: &mut Server) {
             "total_coins": total_coins,
             "total_users": total_users,
             "total_active_users": active_users
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         res.content_type = "application/json".to_string();
     });
 }

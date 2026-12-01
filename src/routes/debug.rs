@@ -1,5 +1,5 @@
 use crate::network::server::Server;
-use crate::utils::db::{get_db, User, USERS_TABLE};
+use crate::utils::db::{USERS_TABLE, User, get_db};
 use redb::{ReadableDatabase, ReadableTable};
 
 pub fn debug(server: &mut Server) {
@@ -50,7 +50,7 @@ pub fn debug(server: &mut Server) {
     server.get("/debug/reset_pauses", |_req, res| {
         let db = get_db();
         let write_txn = db.begin_write().unwrap();
-        
+
         let mut count = 0;
         {
             let mut table = write_txn.open_table(USERS_TABLE).unwrap();
@@ -87,7 +87,7 @@ pub fn debug(server: &mut Server) {
     server.get("/debug/clear_time", |_req, res| {
         let db = get_db();
         let write_txn = db.begin_write().unwrap();
-        
+
         let mut count = 0;
         {
             let mut table = write_txn.open_table(USERS_TABLE).unwrap();
@@ -121,10 +121,12 @@ pub fn debug(server: &mut Server) {
     server.get("/debug/clear_vouchers", |_req, res| {
         let db = get_db();
         let write_txn = db.begin_write().unwrap();
-        
+
         let mut count = 0;
         {
-            let mut table = write_txn.open_table(crate::utils::db::VOUCHERS_TABLE).unwrap();
+            let mut table = write_txn
+                .open_table(crate::utils::db::VOUCHERS_TABLE)
+                .unwrap();
             let mut keys = Vec::new();
 
             for item in table.iter().unwrap() {
@@ -140,11 +142,8 @@ pub fn debug(server: &mut Server) {
         write_txn.commit().unwrap();
 
         res.status = 200;
-        res.body = format!(
-            "{{\"ok\":true,\"message\":\"Cleared {} vouchers\"}}",
-            count
-        )
-        .into_bytes();
+        res.body =
+            format!("{{\"ok\":true,\"message\":\"Cleared {} vouchers\"}}", count).into_bytes();
         res.content_type = String::from("application/json");
     });
 }

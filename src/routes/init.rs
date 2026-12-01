@@ -1,18 +1,15 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    Session,
-    current_timestamp,
-    find_session_by_browser_token,
-    generate_browser_token,
-    generate_secure_id,
+    Session, bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
+    find_session_by_browser_token, generate_browser_token, generate_secure_id,
     settle_and_get_session,
-    create_session_without_device,
-    bind_device_to_session_if_unclaimed,
 };
 
 fn json_error(status: u16, message: &str, res: &mut crate::network::server::Response) {
     res.status = status;
-    res.body = serde_json::json!({ "error": message }).to_string().into_bytes();
+    res.body = serde_json::json!({ "error": message })
+        .to_string()
+        .into_bytes();
     res.content_type = "application/json".to_string();
 }
 
@@ -32,10 +29,7 @@ pub fn init(server: &mut Server) {
                 }
             })
             .next()
-            .filter(|token| {
-                token.len() == 64
-                    && token.bytes().all(|b| b.is_ascii_hexdigit())
-            });
+            .filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
 
         // A browser token is the only credential that can restore an existing
         // customer session. MAC associations are recorded as supporting

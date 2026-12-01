@@ -1,4 +1,4 @@
-﻿mod network;
+mod network;
 mod routes;
 mod utils;
 
@@ -6,14 +6,8 @@ use network::server::Server;
 use routes::index::index;
 
 use crate::routes::{
-    admin::admin,
-    coin::coin,
-    customer_identity::customer_identity,
-    debug::debug,
-    init::init,
-    play_pause::play_pause,
-    rates::rates,
-    redeem::redeem,
+    admin::admin, coin::coin, customer_identity::customer_identity, debug::debug, init::init,
+    play_pause::play_pause, rates::rates, redeem::redeem,
 };
 
 fn main() {
@@ -30,12 +24,7 @@ fn main() {
     {
         utils::db::init_db("/etc/librefi/data.redb");
         let wan_iface = utils::setup_captive_portal::detect_wan_iface();
-        utils::setup_captive_portal::setup_captive_portal(
-            "br-lan",
-            &wan_iface,
-            "10.0.0.1",
-            "5353",
-        );
+        utils::setup_captive_portal::setup_captive_portal("br-lan", &wan_iface, "10.0.0.1", "5353");
         utils::setup_captive_portal::authorize_active_users();
         utils::setup_captive_portal::restore_qos_settings();
     }
@@ -45,7 +34,10 @@ fn main() {
     if let Err(error) = utils::sales_retention::archive_and_prune_expired_coin_transactions(
         utils::db::current_timestamp(),
     ) {
-        eprintln!("Sales retention maintenance failed; detailed records were preserved: {}", error);
+        eprintln!(
+            "Sales retention maintenance failed; detailed records were preserved: {}",
+            error
+        );
     }
 
     if let Err(error) = utils::db::mark_all_customer_sessions_disconnected() {
@@ -58,10 +50,9 @@ fn main() {
 
     index(&mut server);
 
-
     #[cfg(windows)]
     server.post("/test/add-time", |_, res| {
-        use crate::utils::db::{get_db, USERS_TABLE};
+        use crate::utils::db::{USERS_TABLE, get_db};
         use redb::ReadableTable;
 
         let mac = "02:00:00:00:00:01";
@@ -86,14 +77,15 @@ fn main() {
             let record_json = record.value().to_string();
             drop(record);
 
-            let mut user: serde_json::Value =
-                serde_json::from_str(&record_json).unwrap();
+            let mut user: serde_json::Value = serde_json::from_str(&record_json).unwrap();
 
             let expires = user["expires_on"].as_u64().unwrap_or(0) as u32;
 
-            user["expires_on"] = serde_json::json!(
-                if expires > now { expires + 600 } else { now + 600 }
-            );
+            user["expires_on"] = serde_json::json!(if expires > now {
+                expires + 600
+            } else {
+                now + 600
+            });
 
             user["paused"] = serde_json::json!(false);
             user["paused_on"] = serde_json::json!(0);

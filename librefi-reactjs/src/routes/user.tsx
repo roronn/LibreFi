@@ -1,4 +1,4 @@
-import Coin from "#components/Coin";
+﻿import Coin from "#components/Coin";
 import More, { Price } from "#components/More";
 import Timer from "#components/Timer";
 import { Button } from "#components/ui/button";
@@ -24,16 +24,10 @@ import {
 function User() {
     const [user, setUser] = useState<UserType>();
     const [status, setStatus] = useState("--");
-    const [lastVoucher, setLastVoucher] = useState(
-        () => localStorage.getItem("librefi_last_voucher") || ""
-    );
 
     useEffect(() => {
         const savedVoucher = localStorage.getItem("librefi_last_voucher") || "";
         if (!savedVoucher) return;
-
-        setLastVoucher(savedVoucher);
-
         void (async () => {
             try {
                 const response = await fetch("/api/voucher/recovery-status", {
@@ -47,9 +41,7 @@ function User() {
                 const recoveryStatus = typeof data.status === "string" ? data.status : "";
 
                 if (["invalid", "superseded"].includes(recoveryStatus)) {
-                    localStorage.removeItem("librefi_last_voucher");
-                    setLastVoucher("");
-                }
+                    localStorage.removeItem("librefi_last_voucher");                }
                 // Keep the reminder for expired vouchers; it does not reactivate a session.
             } catch {
                 // Keep showing the locally saved reminder if the status check is unavailable.
@@ -282,7 +274,7 @@ function User() {
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
                 <h1 className="text-2xl font-extrabold tracking-tight">
-                    <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>pPisoWifi</span>
+                    <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">ê</span>pPisoWifi</span>
                 </h1>
 
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground/70">
@@ -319,13 +311,6 @@ function User() {
                         </Button>
                     </Coin>
                 </div>
-
-                {lastVoucher && (
-                    <section className="mt-4 rounded-xl border p-3 text-center">
-                        <p className="text-sm font-medium">Your last voucher</p>
-                        <p className="mt-1 font-mono text-lg tracking-wide">{lastVoucher}</p>
-                    </section>
-                )}
 
                 <nav className="w-full flex items-start justify-center gap-8 mt-8">
                     <div className="flex flex-col items-center">
@@ -370,9 +355,7 @@ function User() {
                                     localStorage.setItem(
                                         "librefi_last_voucher",
                                         redeemedCode
-                                    );
-                                    setLastVoucher(redeemedCode);
-                                }
+                                    );                                }
 
                                 await init();
                             }}
@@ -429,4 +412,5 @@ function User() {
 }
 
 export default User;
+
 

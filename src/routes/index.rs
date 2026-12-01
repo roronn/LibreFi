@@ -5,7 +5,9 @@ use redb::ReadableDatabase;
 
 pub fn index(server: &mut Server) {
     server.get("/", |req, res| {
-        if req.ip != "unknown" && !req.ip.is_empty() {
+        let is_loopback = req.ip == "127.0.0.1" || req.ip == "::1";
+
+        if !is_loopback && req.ip != "unknown" && !req.ip.is_empty() {
             if let Some(mac) = get_mac_from_ip(&req.ip) {
                 let db = get_db();
 

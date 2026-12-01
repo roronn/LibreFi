@@ -1,6 +1,6 @@
 use crate::utils::db::{
-    backfill_vendo_payment_dedup_index, get_db, VENDO_SALES_ARCHIVE_TABLE,
-    VENDO_TRANSACTIONS_TABLE, VendoTransaction,
+    VENDO_SALES_ARCHIVE_TABLE, VENDO_TRANSACTIONS_TABLE, VendoTransaction,
+    backfill_vendo_payment_dedup_index, get_db,
 };
 use redb::ReadableTable;
 use serde::{Deserialize, Serialize};
@@ -85,7 +85,8 @@ fn archive_and_prune_expired_coin_transactions_inner(
             daily.coin_total = daily.coin_total.saturating_add(transaction.amount as u64);
             daily.coin_transactions = daily.coin_transactions.saturating_add(1);
 
-            let vendo = daily.per_vendo
+            let vendo = daily
+                .per_vendo
                 .entry(transaction.vendo_id)
                 .or_insert_with(ArchivedVendoSales::default);
             vendo.coin_total = vendo.coin_total.saturating_add(transaction.amount as u64);
@@ -113,18 +114,26 @@ fn archive_and_prune_expired_coin_transactions_inner(
                     return Err("Sales archive day key mismatch".to_string());
                 }
                 addition.coin_total = addition.coin_total.saturating_add(previous.coin_total);
-                addition.coin_transactions = addition.coin_transactions.saturating_add(previous.coin_transactions);
+                addition.coin_transactions = addition
+                    .coin_transactions
+                    .saturating_add(previous.coin_transactions);
                 for (vendo_id, previous_vendo) in previous.per_vendo {
-                    let current = addition.per_vendo
+                    let current = addition
+                        .per_vendo
                         .entry(vendo_id)
                         .or_insert_with(ArchivedVendoSales::default);
-                    current.coin_total = current.coin_total.saturating_add(previous_vendo.coin_total);
-                    current.transactions = current.transactions.saturating_add(previous_vendo.transactions);
+                    current.coin_total =
+                        current.coin_total.saturating_add(previous_vendo.coin_total);
+                    current.transactions = current
+                        .transactions
+                        .saturating_add(previous_vendo.transactions);
                 }
             }
 
             let json = serde_json::to_string(&addition).map_err(|e| e.to_string())?;
-            archive.insert(day, json.as_str()).map_err(|e| e.to_string())?;
+            archive
+                .insert(day, json.as_str())
+                .map_err(|e| e.to_string())?;
         }
     }
 
@@ -133,7 +142,9 @@ fn archive_and_prune_expired_coin_transactions_inner(
             .open_table(VENDO_TRANSACTIONS_TABLE)
             .map_err(|e| e.to_string())?;
         for key in &remove_keys {
-            transactions.remove(key.as_str()).map_err(|e| e.to_string())?;
+            transactions
+                .remove(key.as_str())
+                .map_err(|e| e.to_string())?;
         }
     }
 
@@ -145,18 +156,17 @@ fn archive_and_prune_expired_coin_transactions_inner(
     })
 }
 
-
 #[cfg(test)]
 mod tests {
-    use redb::{ReadableDatabase, ReadableTable};
     use super::{
-        archive_and_prune_expired_coin_transactions_inner, DailySalesArchive,
-        PH_OFFSET_SECONDS, SALES_DETAIL_RETENTION_SECONDS,
+        DailySalesArchive, PH_OFFSET_SECONDS, SALES_DETAIL_RETENTION_SECONDS,
+        archive_and_prune_expired_coin_transactions_inner,
     };
     use crate::utils::db::{
-        current_timestamp, generate_secure_id, get_db, VENDO_PAYMENT_DEDUP_TABLE,
-        VENDO_SALES_ARCHIVE_TABLE, VENDO_TRANSACTIONS_TABLE, VendoTransaction,
+        VENDO_PAYMENT_DEDUP_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_TRANSACTIONS_TABLE,
+        VendoTransaction, current_timestamp, generate_secure_id, get_db,
     };
+    use redb::{ReadableDatabase, ReadableTable};
 
     #[test]
     fn archives_old_coin_sales_once_and_keeps_recent_details_and_replay_protection() {
@@ -198,8 +208,12 @@ mod tests {
                 let mut transactions = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
                 let old_json = serde_json::to_string(&old_transaction).unwrap();
                 let recent_json = serde_json::to_string(&recent_transaction).unwrap();
-                transactions.insert(old_key.as_str(), old_json.as_str()).unwrap();
-                transactions.insert(recent_key.as_str(), recent_json.as_str()).unwrap();
+                transactions
+                    .insert(old_key.as_str(), old_json.as_str())
+                    .unwrap();
+                transactions
+                    .insert(recent_key.as_str(), recent_json.as_str())
+                    .unwrap();
             }
             write_txn.commit().unwrap();
         }
@@ -219,9 +233,8 @@ mod tests {
             assert!(dedup.get(old_key.as_str()).unwrap().is_some());
 
             let archive = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
-            let saved: DailySalesArchive = serde_json::from_str(
-                archive.get(old_day).unwrap().unwrap().value()
-            ).unwrap();
+            let saved: DailySalesArchive =
+                serde_json::from_str(archive.get(old_day).unwrap().unwrap().value()).unwrap();
             assert_eq!(saved.coin_total, 17);
             assert_eq!(saved.coin_transactions, 1);
             assert_eq!(saved.per_vendo.get(&vendo_id).unwrap().coin_total, 17);
@@ -233,9 +246,8 @@ mod tests {
         assert_eq!(second.archived_transactions, 0);
         let read_txn = get_db().begin_read().unwrap();
         let archive = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
-        let saved: DailySalesArchive = serde_json::from_str(
-            archive.get(old_day).unwrap().unwrap().value()
-        ).unwrap();
+        let saved: DailySalesArchive =
+            serde_json::from_str(archive.get(old_day).unwrap().unwrap().value()).unwrap();
         assert_eq!(saved.coin_total, 17);
         assert_eq!(saved.coin_transactions, 1);
     }

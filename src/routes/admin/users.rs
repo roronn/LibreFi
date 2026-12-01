@@ -1,6 +1,6 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    current_timestamp, get_db, Voucher, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE,
+    DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE, Voucher, current_timestamp, get_db,
 };
 use redb::{ReadableDatabase, ReadableTable};
 use serde::Serialize;
@@ -36,7 +36,9 @@ struct UsersListResponse {
 pub fn handle_users(server: &mut Server) {
     server.delete("/api/admin/users", |req, res| {
         #[derive(serde::Deserialize)]
-        struct DeleteUserPayload { session_id: String }
+        struct DeleteUserPayload {
+            session_id: String,
+        }
 
         let json = match parse_admin_payload(req) {
             Ok(json) => json,
@@ -63,8 +65,14 @@ pub fn handle_users(server: &mut Server) {
                 res.body = br#"{"ok":true}"#.to_vec();
             }
             Err(error) => {
-                res.status = if error == "Customer session not found" { 404 } else { 500 };
-                res.body = serde_json::json!({"ok":false,"error":error}).to_string().into_bytes();
+                res.status = if error == "Customer session not found" {
+                    404
+                } else {
+                    500
+                };
+                res.body = serde_json::json!({"ok":false,"error":error})
+                    .to_string()
+                    .into_bytes();
             }
         }
         res.content_type = "application/json".to_string();
@@ -99,7 +107,9 @@ pub fn handle_users(server: &mut Server) {
                 let mut mac_by_session = std::collections::HashMap::new();
                 if let Ok(iter) = devices.iter() {
                     for item in iter {
-                        let Ok((mac, session_id)) = item else { continue };
+                        let Ok((mac, session_id)) = item else {
+                            continue;
+                        };
                         mac_by_session
                             .entry(session_id.value().to_string())
                             .or_insert_with(|| mac.value().to_string());
@@ -109,10 +119,8 @@ pub fn handle_users(server: &mut Server) {
                 // Show every redeemed retail voucher associated with a session.
                 // Coin-generated recovery vouchers have zero price/time and are
                 // intentionally excluded from this customer-purchase column.
-                let mut vouchers_by_session: std::collections::HashMap<
-                    String,
-                    Vec<(u64, String)>,
-                > = std::collections::HashMap::new();
+                let mut vouchers_by_session: std::collections::HashMap<String, Vec<(u64, String)>> =
+                    std::collections::HashMap::new();
                 if let Ok(vouchers) = read_txn.open_table(VOUCHERS_TABLE) {
                     if let Ok(iter) = vouchers.iter() {
                         for item in iter {
@@ -125,8 +133,11 @@ pub fn handle_users(server: &mut Server) {
                                 continue;
                             }
 
-                            let Some(session_id) = voucher.session_id else { continue };
-                            let redeemed_at = voucher.redeemed_at.or(voucher.created_at).unwrap_or(0);
+                            let Some(session_id) = voucher.session_id else {
+                                continue;
+                            };
+                            let redeemed_at =
+                                voucher.redeemed_at.or(voucher.created_at).unwrap_or(0);
                             vouchers_by_session
                                 .entry(session_id)
                                 .or_default()
@@ -137,7 +148,9 @@ pub fn handle_users(server: &mut Server) {
 
                 if let Ok(iter) = sessions.iter() {
                     for item in iter {
-                        let Ok((session_id, value)) = item else { continue };
+                        let Ok((session_id, value)) = item else {
+                            continue;
+                        };
                         let Ok(session) =
                             serde_json::from_str::<crate::utils::db::Session>(value.value())
                         else {
@@ -182,12 +195,25 @@ pub fn handle_users(server: &mut Server) {
 
         all_users.sort_by(|a, b| a.mac.cmp(&b.mac));
         let total_users = all_users.len();
-        let total_pages = if total_users == 0 { 1 } else { (total_users + limit - 1) / limit };
+        let total_pages = if total_users == 0 {
+            1
+        } else {
+            (total_users + limit - 1) / limit
+        };
         let start = (page - 1) * limit;
         let end = (start + limit).min(total_users);
-        let users = if start < total_users { all_users[start..end].to_vec() } else { Vec::new() };
+        let users = if start < total_users {
+            all_users[start..end].to_vec()
+        } else {
+            Vec::new()
+        };
 
-        let response = UsersListResponse { ok: true, users, total_pages, current_page: page };
+        let response = UsersListResponse {
+            ok: true,
+            users,
+            total_pages,
+            current_page: page,
+        };
         res.status = 200;
         res.body = serde_json::to_vec(&response).unwrap();
         res.content_type = String::from("application/json");

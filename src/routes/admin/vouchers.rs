@@ -1,4 +1,4 @@
-﻿use crate::network::server::Server;
+use crate::network::server::Server;
 use crate::utils::db::{VOUCHERS_TABLE, Voucher, get_db};
 use rand::Rng;
 use redb::{ReadableDatabase, ReadableTable};
@@ -105,9 +105,9 @@ mod deletion_safeguard_tests {
 
     #[test]
     fn unused_voucher_remains_visible_regardless_of_age() {
-        let voucher: crate::utils::db::Voucher = serde_json::from_str(
-            r#"{"code":"abc123","price":10.0,"time":3600,"used":false}"#
-        ).unwrap();
+        let voucher: crate::utils::db::Voucher =
+            serde_json::from_str(r#"{"code":"abc123","price":10.0,"time":3600,"used":false}"#)
+                .unwrap();
         assert!(super::voucher_is_visible_in_admin_list(&voucher, u64::MAX));
     }
 
@@ -117,7 +117,8 @@ mod deletion_safeguard_tests {
         let voucher: crate::utils::db::Voucher = serde_json::from_str(&format!(
             r#"{{"code":"abc123","price":10.0,"time":3600,"used":true,"redeemed_at":{}}}"#,
             now - super::USED_VOUCHER_LIST_RETENTION_SECONDS + 1
-        )).unwrap();
+        ))
+        .unwrap();
         assert!(super::voucher_is_visible_in_admin_list(&voucher, now));
     }
 
@@ -127,16 +128,20 @@ mod deletion_safeguard_tests {
         let voucher: crate::utils::db::Voucher = serde_json::from_str(&format!(
             r#"{{"code":"abc123","price":10.0,"time":3600,"used":true,"redeemed_at":{}}}"#,
             now - super::USED_VOUCHER_LIST_RETENTION_SECONDS
-        )).unwrap();
+        ))
+        .unwrap();
         assert!(!super::voucher_is_visible_in_admin_list(&voucher, now));
     }
 
     #[test]
     fn used_voucher_with_unknown_redemption_date_remains_visible() {
-        let voucher: crate::utils::db::Voucher = serde_json::from_str(
-            r#"{"code":"abc123","price":10.0,"time":3600,"used":true}"#
-        ).unwrap();
-        assert!(super::voucher_is_visible_in_admin_list(&voucher, 2_000_000_000));
+        let voucher: crate::utils::db::Voucher =
+            serde_json::from_str(r#"{"code":"abc123","price":10.0,"time":3600,"used":true}"#)
+                .unwrap();
+        assert!(super::voucher_is_visible_in_admin_list(
+            &voucher,
+            2_000_000_000
+        ));
     }
 }
 
@@ -375,7 +380,8 @@ pub fn handle_vouchers(server: &mut Server) {
             Ok(p) => p,
             Err(e) => {
                 res.status = 400;
-                res.body = format!("{{\"error\":\"Invalid PDF download payload: {}\"}}", e).into_bytes();
+                res.body =
+                    format!("{{\"error\":\"Invalid PDF download payload: {}\"}}", e).into_bytes();
                 res.content_type = String::from("application/json");
                 return;
             }
@@ -414,8 +420,7 @@ pub fn handle_vouchers(server: &mut Server) {
                     continue;
                 }
 
-                voucher.pdf_download_count =
-                    voucher.pdf_download_count.saturating_add(1);
+                voucher.pdf_download_count = voucher.pdf_download_count.saturating_add(1);
 
                 let updated_json = serde_json::to_string(&voucher).unwrap();
                 table.insert(code.as_str(), updated_json.as_str()).unwrap();
@@ -429,10 +434,7 @@ pub fn handle_vouchers(server: &mut Server) {
 
         write_txn.commit().unwrap();
 
-        let response = PdfDownloadResponse {
-            ok: true,
-            updated,
-        };
+        let response = PdfDownloadResponse { ok: true, updated };
 
         res.status = 200;
         res.body = serde_json::to_vec(&response).unwrap();
@@ -514,5 +516,3 @@ pub fn handle_vouchers(server: &mut Server) {
         res.content_type = String::from("application/json");
     });
 }
-
-

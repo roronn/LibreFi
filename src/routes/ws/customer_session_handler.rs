@@ -3,12 +3,10 @@ use axum::{
     response::IntoResponse,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
-use tokio::time::{timeout, Duration};
+use serde_json::{Value, json};
+use tokio::time::{Duration, timeout};
 
-use crate::utils::db::{
-    find_session_by_browser_token, get_session, set_session_wifi_connected,
-};
+use crate::utils::db::{find_session_by_browser_token, get_session, set_session_wifi_connected};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGE_BYTES: usize = 2048;
@@ -87,7 +85,10 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
 
     if first_connection {
         if let Err(error) = set_session_wifi_connected(&session_id, true) {
-            eprintln!("Failed to persist customer session connect state: {}", error);
+            eprintln!(
+                "Failed to persist customer session connect state: {}",
+                error
+            );
             let _ = crate::routes::ws::state::unregister_customer_connection(
                 &session_id,
                 connection_id,
@@ -97,10 +98,16 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
         }
     }
 
-    if send_json(&mut socket, json!({
-        "type": "CUSTOMER_SESSION_AUTH_OK",
-        "status": "ok",
-    })).await.is_err() {
+    if send_json(
+        &mut socket,
+        json!({
+            "type": "CUSTOMER_SESSION_AUTH_OK",
+            "status": "ok",
+        }),
+    )
+    .await
+    .is_err()
+    {
         if crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id) {
             let _ = set_session_wifi_connected(&session_id, false);
         }
@@ -152,7 +159,10 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
 
     if crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id) {
         if let Err(error) = set_session_wifi_connected(&session_id, false) {
-            eprintln!("Failed to persist customer session disconnect state: {}", error);
+            eprintln!(
+                "Failed to persist customer session disconnect state: {}",
+                error
+            );
         }
     }
 }
@@ -160,29 +170,44 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{routing::get, Router};
+    use axum::{Router, routing::get};
     use std::{sync::mpsc, thread};
-    use tokio::{net::TcpListener, time::{sleep, Duration}};
+    use tokio::{
+        net::TcpListener,
+        time::{Duration, sleep},
+    };
     use tungstenite::Message as ClientMessage;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn session_tracking_socket_keeps_wifi_connected_without_reserving_a_vendo() {
         use crate::utils::db::{
-            create_session, current_timestamp, generate_browser_token, generate_secure_id,
-            get_session, init_test_db_once, Session,
+            Session, create_session, current_timestamp, generate_browser_token, generate_secure_id,
+            get_session, init_test_db_once,
         };
 
         init_test_db_once();
 
         let session_id = generate_secure_id().unwrap();
         let browser_token = generate_browser_token().unwrap();
-        let session = Session::new("Session tracking test".to_string(), "127.0.0.1".to_string(), current_timestamp());
-        create_session(&session_id, &session, &format!("session-track-{session_id}"), &browser_token).unwrap();
+        let session = Session::new(
+            "Session tracking test".to_string(),
+            "127.0.0.1".to_string(),
+            current_timestamp(),
+        );
+        create_session(
+            &session_id,
+            &session,
+            &format!("session-track-{session_id}"),
+            &browser_token,
+        )
+        .unwrap();
 
         let app = Router::new().route("/ws/session", get(customer_session_ws_handler));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let server_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+        let server_task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
 
         let url = format!("ws://{address}/ws/session");
         let token = browser_token.clone();
@@ -191,7 +216,10 @@ mod tests {
         let client = thread::spawn(move || {
             let (mut socket, _) = match tungstenite::connect(url.as_str()) {
                 Ok(value) => value,
-                Err(error) => { let _ = ready_tx.send(Err(error.to_string())); return; }
+                Err(error) => {
+                    let _ = ready_tx.send(Err(error.to_string()));
+                    return;
+                }
             };
             let ack = serde_json::json!({"type":"ACK","value":token});
             if let Err(error) = socket.send(ClientMessage::Text(ack.to_string().into())) {
@@ -204,25 +232,37 @@ mod tests {
                     let _ = close_rx.recv_timeout(Duration::from_secs(5));
                     let _ = socket.close(None);
                 }
-                other => { let _ = ready_tx.send(Err(format!("Unexpected response: {other:?}"))); }
+                other => {
+                    let _ = ready_tx.send(Err(format!("Unexpected response: {other:?}")));
+                }
             }
         });
 
         tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(5)).unwrap())
-            .await.unwrap().unwrap();
+            .await
+            .unwrap()
+            .unwrap();
 
         for _ in 0..100 {
-            if get_session(&session_id).unwrap().unwrap().wifi_connected { break; }
+            if get_session(&session_id).unwrap().unwrap().wifi_connected {
+                break;
+            }
             sleep(Duration::from_millis(20)).await;
         }
         assert!(get_session(&session_id).unwrap().unwrap().wifi_connected);
-        assert!(crate::utils::db::get_vendo_reservation_for_session(&session_id).unwrap().is_none());
+        assert!(
+            crate::utils::db::get_vendo_reservation_for_session(&session_id)
+                .unwrap()
+                .is_none()
+        );
 
         close_tx.send(()).unwrap();
         client.join().unwrap();
 
         for _ in 0..100 {
-            if !get_session(&session_id).unwrap().unwrap().wifi_connected { break; }
+            if !get_session(&session_id).unwrap().unwrap().wifi_connected {
+                break;
+            }
             sleep(Duration::from_millis(20)).await;
         }
         assert!(!get_session(&session_id).unwrap().unwrap().wifi_connected);

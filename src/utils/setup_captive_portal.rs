@@ -1,7 +1,7 @@
-use std::process::Command;
 use crate::utils::cmds::has_command;
-use crate::utils::db::{get_db, User, USERS_TABLE, CONFIG_TABLE};
+use crate::utils::db::{CONFIG_TABLE, USERS_TABLE, User, get_db};
 use redb::{ReadableDatabase, ReadableTable};
+use std::process::Command;
 use std::time::SystemTime;
 
 pub fn detect_wan_iface() -> String {
@@ -19,12 +19,7 @@ pub fn detect_wan_iface() -> String {
         }
     }
     for key in &["network.wan.ifname", "network.wan.device"] {
-        if let Ok(out) = Command::new("uci")
-            .arg("-q")
-            .arg("get")
-            .arg(key)
-            .output()
-        {
+        if let Ok(out) = Command::new("uci").arg("-q").arg("get").arg(key).output() {
             let iface = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !iface.is_empty() {
                 return iface;
@@ -46,7 +41,10 @@ pub fn run_sh_cmd(cmd: &str, ignore_errors: bool) -> Result<(), String> {
 
     if !output.status.success() && !ignore_errors {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Command '{}' failed with status {}:\n{}", cmd, output.status, err));
+        return Err(format!(
+            "Command '{}' failed with status {}:\n{}",
+            cmd, output.status, err
+        ));
     }
 
     if output.status.success() {
@@ -72,7 +70,7 @@ pub fn setup_captive_portal(
         r#"
         current_ip=$(uci -q get network.lan.ipaddr)
         current_mask=$(uci -q get network.lan.netmask)
-        
+
         if [ "$current_ip" != "{0}" ] || [ "$current_mask" != "255.255.255.0" ]; then
             uci set network.lan.ipaddr='{0}'
             uci set network.lan.netmask='255.255.255.0'
@@ -192,7 +190,9 @@ pub fn setup_captive_portal(
     let is_nft = has_command("nft");
 
     if !is_nft {
-        eprintln!("nftables is not supported on this router. Captive portal will not be configured.");
+        eprintln!(
+            "nftables is not supported on this router. Captive portal will not be configured."
+        );
         return;
     }
 
@@ -204,21 +204,21 @@ pub fn setup_captive_portal(
         ("nft delete chain inet librefi captive_mangle_post".to_string(), true),
         ("nft delete chain inet librefi captive_nat_post".to_string(), true),
         (r#"nft add set inet librefi allowed_macs { type ether_addr\; flags timeout\; }"#.to_string(), true),
-        
+
         (r#"nft add chain inet librefi captive_mangle { type filter hook prerouting priority -150 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_mangle iifname "{}" ether saddr @allowed_macs return"#, lan_iface), false),
         (format!(r#"nft add rule inet librefi captive_mangle iifname "{}" meta mark set 99"#, lan_iface), false),
-        
+
         (r#"nft add chain inet librefi captive_nat { type nat hook prerouting priority -100 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_nat iifname "{}" meta mark 99 tcp dport 80 dnat ip to "{}""#, lan_iface, portal_ip), false),
-        
+
         (r#"nft add chain inet librefi captive_forward { type filter hook forward priority 0 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_forward iifname "{}" meta mark 99 drop"#, lan_iface), false),
         (format!(r#"nft add rule inet librefi captive_forward iifname "{}" ct state established,related accept"#, lan_iface), false),
-        
+
         (r#"nft add chain inet librefi captive_mangle_post { type filter hook postrouting priority -150 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_mangle_post oifname "{}" ip ttl set 1"#, lan_iface), false),
-        
+
         (r#"nft add chain inet librefi captive_nat_post { type nat hook postrouting priority 100 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_nat_post oifname "{}" masquerade"#, wan_iface), false),
     ];
@@ -245,7 +245,7 @@ pub fn allow_mac(mac: &str) {
                         .as_secs() as u32;
 
                     if user.paused || user.expires_on <= now {
-                        return; 
+                        return;
                     }
                     timeout = Some(user.expires_on - now);
                 }
@@ -257,7 +257,10 @@ pub fn allow_mac(mac: &str) {
         return;
     };
 
-    let cmd = format!("nft add element inet librefi allowed_macs {{ {} timeout {}s }}", mac, t);
+    let cmd = format!(
+        "nft add element inet librefi allowed_macs {{ {} timeout {}s }}",
+        mac, t
+    );
     let _ = run_sh_cmd(&cmd, true);
 }
 
@@ -307,7 +310,9 @@ pub fn restore_qos_settings() {
     };
 
     if let Ok(Some(value)) = table.get("qos") {
-        if let Ok(payload) = serde_json::from_str::<crate::routes::admin::qos::QosPayload>(value.value()) {
+        if let Ok(payload) =
+            serde_json::from_str::<crate::routes::admin::qos::QosPayload>(value.value())
+        {
             if let Err(e) = crate::routes::admin::qos::apply_qos(&payload) {
                 crate::debug_eprintln!("Failed to restore QoS on boot: {}", e);
             } else {

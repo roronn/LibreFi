@@ -68,10 +68,7 @@ fn valid_browser_token(token: &str) -> bool {
 }
 
 fn signature_message(purpose: &str, challenge_id: &str, challenge: &str) -> Vec<u8> {
-    format!(
-        "LibreFi/customer-auth/v1\n{purpose}\n{challenge_id}\n{challenge}"
-    )
-    .into_bytes()
+    format!("LibreFi/customer-auth/v1\n{purpose}\n{challenge_id}\n{challenge}").into_bytes()
 }
 
 fn verify_customer_signature(
@@ -208,7 +205,9 @@ pub fn issue_customer_challenge(
         .flatten()
         .collect::<Vec<_>>();
     for expired_id in expired_ids {
-        challenges.remove(expired_id.as_str()).map_err(|error| error.to_string())?;
+        challenges
+            .remove(expired_id.as_str())
+            .map_err(|error| error.to_string())?;
     }
 
     challenges
@@ -273,8 +272,7 @@ pub fn complete_customer_challenge(
     // Consume the challenge even when its signature is invalid, preventing
     // repeated guesses against the same challenge.
     challenge.used_at = Some(now);
-    let updated_challenge =
-        serde_json::to_string(&challenge).map_err(|error| error.to_string())?;
+    let updated_challenge = serde_json::to_string(&challenge).map_err(|error| error.to_string())?;
     challenges
         .insert(challenge_id, updated_challenge.as_str())
         .map_err(|error| error.to_string())?;
@@ -326,8 +324,7 @@ pub fn complete_customer_challenge(
                 created_at: now,
                 revoked_at: None,
             };
-            let record_json =
-                serde_json::to_string(&record).map_err(|error| error.to_string())?;
+            let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
             keys.insert(key_hash.as_str(), record_json.as_str())
                 .map_err(|error| error.to_string())?;
             false
@@ -395,7 +392,6 @@ pub fn complete_customer_challenge(
     })
 }
 
-
 /// Revokes every browser token and registered device key for a customer
 /// inside the caller's redb write transaction.
 pub fn revoke_customer_credentials_in_transaction(
@@ -428,7 +424,9 @@ pub fn revoke_customer_credentials_in_transaction(
             .open_table(BROWSER_TOKENS_TABLE)
             .map_err(|error| error.to_string())?;
         for token_hash in token_hashes {
-            tokens.remove(token_hash.as_str()).map_err(|error| error.to_string())?;
+            tokens
+                .remove(token_hash.as_str())
+                .map_err(|error| error.to_string())?;
         }
     }
 
@@ -442,11 +440,13 @@ pub fn revoke_customer_credentials_in_transaction(
                 let (key, value) = entry.map_err(|error| error.to_string())?;
                 let record: CustomerDeviceKey =
                     serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                Ok(if record.session_id == session_id && record.revoked_at.is_none() {
-                    Some((key.value().to_string(), record))
-                } else {
-                    None
-                })
+                Ok(
+                    if record.session_id == session_id && record.revoked_at.is_none() {
+                        Some((key.value().to_string(), record))
+                    } else {
+                        None
+                    },
+                )
             })
             .collect::<Result<Vec<_>, String>>()?
             .into_iter()
@@ -460,8 +460,7 @@ pub fn revoke_customer_credentials_in_transaction(
             .map_err(|error| error.to_string())?;
         for (key_hash, mut record) in matching_keys {
             record.revoked_at = Some(crate::utils::db::current_timestamp());
-            let record_json =
-                serde_json::to_string(&record).map_err(|error| error.to_string())?;
+            let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
             keys.insert(key_hash.as_str(), record_json.as_str())
                 .map_err(|error| error.to_string())?;
         }
@@ -483,29 +482,38 @@ mod tests {
         let signature = signing_key.sign(&message);
         let signature_hex = encode_hex(&signature.to_bytes());
 
-        assert!(verify_customer_signature(
-            &public_key,
-            &signature_hex,
-            "authenticate",
-            "challenge-1",
-            "aabb"
-        ).unwrap());
+        assert!(
+            verify_customer_signature(
+                &public_key,
+                &signature_hex,
+                "authenticate",
+                "challenge-1",
+                "aabb"
+            )
+            .unwrap()
+        );
 
-        assert!(!verify_customer_signature(
-            &public_key,
-            &signature_hex,
-            "register",
-            "challenge-1",
-            "aabb"
-        ).unwrap());
+        assert!(
+            !verify_customer_signature(
+                &public_key,
+                &signature_hex,
+                "register",
+                "challenge-1",
+                "aabb"
+            )
+            .unwrap()
+        );
 
-        assert!(!verify_customer_signature(
-            &public_key,
-            &signature_hex,
-            "authenticate",
-            "challenge-2",
-            "aabb"
-        ).unwrap());
+        assert!(
+            !verify_customer_signature(
+                &public_key,
+                &signature_hex,
+                "authenticate",
+                "challenge-2",
+                "aabb"
+            )
+            .unwrap()
+        );
     }
 
     #[test]
@@ -518,7 +526,11 @@ mod tests {
         init_test_db_once();
         let session_id = generate_secure_id().unwrap();
         let browser_token = generate_browser_token().unwrap();
-        let session = Session::new("Identity Test".to_string(), "127.0.0.1".to_string(), current_timestamp());
+        let session = Session::new(
+            "Identity Test".to_string(),
+            "127.0.0.1".to_string(),
+            current_timestamp(),
+        );
         create_session_without_device(&session_id, &session, &browser_token).unwrap();
 
         let signing_key = SigningKey::from_bytes(&[13u8; 32]);
@@ -535,15 +547,19 @@ mod tests {
             &public_key,
             &register_signature,
             Some(&browser_token),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(registered.session_id, session_id);
-        assert!(complete_customer_challenge(
-            "register",
-            &register_id,
-            &public_key,
-            &register_signature,
-            Some(&browser_token),
-        ).is_err());
+        assert!(
+            complete_customer_challenge(
+                "register",
+                &register_id,
+                &public_key,
+                &register_signature,
+                Some(&browser_token),
+            )
+            .is_err()
+        );
 
         let (auth_id, auth_challenge, _) =
             issue_customer_challenge("authenticate", &public_key, None).unwrap();
@@ -556,11 +572,14 @@ mod tests {
             &public_key,
             &auth_signature,
             None,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(authenticated.session_id, session_id);
         let recovered_token = authenticated.browser_token.unwrap();
         assert_eq!(
-            find_session_by_browser_token(&recovered_token).unwrap().as_deref(),
+            find_session_by_browser_token(&recovered_token)
+                .unwrap()
+                .as_deref(),
             Some(session_id.as_str())
         );
     }
@@ -575,12 +594,15 @@ mod tests {
         signature_bytes[0] ^= 1;
         let signature_hex = encode_hex(&signature_bytes);
 
-        assert!(!verify_customer_signature(
-            &public_key,
-            &signature_hex,
-            "register",
-            "challenge-3",
-            "ccdd"
-        ).unwrap());
+        assert!(
+            !verify_customer_signature(
+                &public_key,
+                &signature_hex,
+                "register",
+                "challenge-3",
+                "ccdd"
+            )
+            .unwrap()
+        );
     }
 }

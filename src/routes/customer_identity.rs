@@ -1,8 +1,6 @@
 use crate::{
     network::server::{Response, Server},
-    utils::customer_identity::{
-        complete_customer_challenge, issue_customer_challenge,
-    },
+    utils::customer_identity::{complete_customer_challenge, issue_customer_challenge},
 };
 use serde::Deserialize;
 
@@ -24,7 +22,9 @@ struct ProofRequest {
 
 fn json_error(status: u16, message: &str, response: &mut Response) {
     response.status = status;
-    response.body = serde_json::json!({ "error": message }).to_string().into_bytes();
+    response.body = serde_json::json!({ "error": message })
+        .to_string()
+        .into_bytes();
     response.content_type = "application/json".to_string();
 }
 
@@ -57,7 +57,9 @@ pub fn customer_identity(server: &mut Server) {
                     "challenge_id": challenge_id,
                     "challenge": challenge,
                     "expires_at": expires_at
-                }).to_string().into_bytes();
+                })
+                .to_string()
+                .into_bytes();
                 response.content_type = "application/json".to_string();
             }
             Err(error) => {
@@ -93,12 +95,18 @@ pub fn customer_identity(server: &mut Server) {
                 response.body = serde_json::json!({
                     "ok": true,
                     "session_id": result.session_id
-                }).to_string().into_bytes();
+                })
+                .to_string()
+                .into_bytes();
                 response.content_type = "application/json".to_string();
             }
             Err(error) => {
                 crate::debug_println!("Customer key registration rejected: {}", error);
-                json_error(401, "Customer key registration could not be verified", response);
+                json_error(
+                    401,
+                    "Customer key registration could not be verified",
+                    response,
+                );
             }
         }
     });
@@ -130,7 +138,9 @@ pub fn customer_identity(server: &mut Server) {
                     "ok": true,
                     "session_id": result.session_id,
                     "browser_token": result.browser_token
-                }).to_string().into_bytes();
+                })
+                .to_string()
+                .into_bytes();
                 response.content_type = "application/json".to_string();
             }
             Err(error) => {

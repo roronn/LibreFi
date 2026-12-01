@@ -5,8 +5,8 @@ pub mod rates;
 pub mod sales_monitoring;
 pub mod system_health;
 pub mod users;
-pub mod vouchers;
 pub mod vendos;
+pub mod vouchers;
 pub mod wifi;
 
 use crate::network::server::Server;
@@ -16,9 +16,9 @@ use rates::handle_rates;
 use sales_monitoring::handle_sales_monitoring;
 use system_health::handle_system_health;
 use users::handle_users;
+use vendos::handle_vendos;
 use vouchers::handle_vouchers;
 use wifi::handle_wifi;
-use vendos::handle_vendos;
 
 pub const LAN_SUBNET: &str = "10.0.";
 

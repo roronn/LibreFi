@@ -1,7 +1,7 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    current_timestamp, find_session_by_browser_token, get_db, Session, VendoReservation,
-    SESSIONS_TABLE, VENDO_RESERVATIONS_TABLE,
+    SESSIONS_TABLE, Session, VENDO_RESERVATIONS_TABLE, VendoReservation, current_timestamp,
+    find_session_by_browser_token, get_db,
 };
 use crate::utils::get_mac_from_ip::get_mac_from_ip;
 use redb::ReadableTable;

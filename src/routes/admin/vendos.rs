@@ -128,16 +128,23 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match crate::routes::ws::state::mutate_vendo_connection(
-            &payload.vendo_id,
-            || delete_vendo(&payload.vendo_id),
-        ) {
+        match crate::routes::ws::state::mutate_vendo_connection(&payload.vendo_id, || {
+            delete_vendo(&payload.vendo_id)
+        }) {
             Ok(()) => {
-                json_response(res, 200, serde_json::json!({"ok": true, "vendo_id": payload.vendo_id}));
+                json_response(
+                    res,
+                    200,
+                    serde_json::json!({"ok": true, "vendo_id": payload.vendo_id}),
+                );
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -179,7 +186,11 @@ pub fn handle_vendos(server: &mut Server) {
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 400 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -196,7 +207,11 @@ pub fn handle_vendos(server: &mut Server) {
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -207,10 +222,9 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match crate::routes::ws::state::mutate_vendo_connection(
-            &payload.vendo_id,
-            || rotate_vendo_credential(&payload.vendo_id),
-        ) {
+        match crate::routes::ws::state::mutate_vendo_connection(&payload.vendo_id, || {
+            rotate_vendo_credential(&payload.vendo_id)
+        }) {
             Ok(credential) => {
                 json_response(
                     res,
@@ -224,8 +238,16 @@ pub fn handle_vendos(server: &mut Server) {
                 );
             }
             Err(error) => {
-                let status = if error == "Vendo credential not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                let status = if error == "Vendo credential not found" {
+                    404
+                } else {
+                    500
+                };
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -236,10 +258,9 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match crate::routes::ws::state::mutate_vendo_connection(
-            &payload.vendo_id,
-            || revoke_vendo_credential(&payload.vendo_id),
-        ) {
+        match crate::routes::ws::state::mutate_vendo_connection(&payload.vendo_id, || {
+            revoke_vendo_credential(&payload.vendo_id)
+        }) {
             Ok(()) => {
                 json_response(
                     res,
@@ -248,8 +269,16 @@ pub fn handle_vendos(server: &mut Server) {
                 );
             }
             Err(error) => {
-                let status = if error == "Vendo credential not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                let status = if error == "Vendo credential not found" {
+                    404
+                } else {
+                    500
+                };
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });

@@ -1,11 +1,13 @@
 use super::auth::parse_admin_payload;
 use crate::network::server::Server;
 use crate::utils::db::{
-    get_db, Vendo, VendoTransaction, Voucher, VENDOS_TABLE, VENDO_TRANSACTIONS_TABLE,
-    VENDO_SALES_ARCHIVE_TABLE, VOUCHERS_TABLE,
+    VENDO_SALES_ARCHIVE_TABLE, VENDO_TRANSACTIONS_TABLE, VENDOS_TABLE, VOUCHERS_TABLE, Vendo,
+    VendoTransaction, Voucher, get_db,
+};
+use crate::utils::sales_retention::{
+    DailySalesArchive, archive_and_prune_expired_coin_transactions,
 };
 use redb::{ReadableDatabase, ReadableTable};
-use crate::utils::sales_retention::{archive_and_prune_expired_coin_transactions, DailySalesArchive};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -67,7 +69,11 @@ fn civil_from_days(days: i64) -> LocalDate {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = mp + if mp < 10 { 3 } else { -9 };
     year += if month <= 2 { 1 } else { 0 };
-    LocalDate { year, month: month as u32, day: day as u32 }
+    LocalDate {
+        year,
+        month: month as u32,
+        day: day as u32,
+    }
 }
 
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
@@ -92,14 +98,20 @@ fn date_time_string(timestamp: u64) -> String {
     let date = civil_from_days(days);
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        date.year, date.month, date.day,
-        seconds / 3_600, (seconds % 3_600) / 60, seconds % 60
+        date.year,
+        date.month,
+        date.day,
+        seconds / 3_600,
+        (seconds % 3_600) / 60,
+        seconds % 60
     )
 }
 
 fn json_error(res: &mut crate::network::server::Response, status: u16, message: &str) {
     res.status = status;
-    res.body = serde_json::json!({"ok": false, "error": message}).to_string().into_bytes();
+    res.body = serde_json::json!({"ok": false, "error": message})
+        .to_string()
+        .into_bytes();
     res.content_type = "application/json".to_string();
 }
 

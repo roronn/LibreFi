@@ -160,10 +160,7 @@ pub fn mutate_vendo_connection<T, E>(
     Ok(result)
 }
 // Runs an operation while the vendo's authenticated connection remains locked.
-pub fn with_vendo_online<T>(
-    vendo_id: &str,
-    operation: impl FnOnce() -> T,
-) -> Option<T> {
+pub fn with_vendo_online<T>(vendo_id: &str, operation: impl FnOnce() -> T) -> Option<T> {
     let connections = VENDO_CONNECTIONS.lock().unwrap();
 
     if !connections.contains_key(vendo_id) {
@@ -218,10 +215,7 @@ mod vendo_connection_tests {
 
         // A stale socket must not enter the payment critical section, while
         // the replacement connection is allowed to do so.
-        assert_eq!(
-            with_current_vendo_connection(&vendo_id, first, || 42),
-            None
-        );
+        assert_eq!(with_current_vendo_connection(&vendo_id, first, || 42), None);
         assert_eq!(
             with_current_vendo_connection(&vendo_id, second, || 42),
             Some(42)

@@ -1,3 +1,4 @@
+use super::LAN_SUBNET;
 use crate::network::server::{Request, Response, Server};
 use crate::utils::db::{ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, generate_secure_id, get_db};
 use argon2::{
@@ -5,17 +6,19 @@ use argon2::{
     password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
 };
 use base64::Engine;
+use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use redb::{ReadableDatabase, ReadableTable};
-use super::LAN_SUBNET;
 
 const SESSION_SECONDS: u64 = 12 * 60 * 60;
 const SESSION_COOKIE: &str = "librefi_admin_session";
 
 fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 fn is_allowed_admin_ip(ip: &str) -> bool {
@@ -23,15 +26,24 @@ fn is_allowed_admin_ip(ip: &str) -> bool {
 }
 
 fn is_same_origin(req: &Request) -> bool {
-    let Some(origin) = req.headers.get("origin") else { return false; };
-    let Some(host) = req.headers.get("host") else { return false; };
-    let authority = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://"));
-    authority.map(|value| !value.contains('/') && value.eq_ignore_ascii_case(host)).unwrap_or(false)
+    let Some(origin) = req.headers.get("origin") else {
+        return false;
+    };
+    let Some(host) = req.headers.get("host") else {
+        return false;
+    };
+    let authority = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"));
+    authority
+        .map(|value| !value.contains('/') && value.eq_ignore_ascii_case(host))
+        .unwrap_or(false)
 }
 
 fn json_response(res: &mut Response, status: u16, value: Value) {
     res.status = status;
-    res.body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"Response error\"}".to_vec());
+    res.body =
+        serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"Response error\"}".to_vec());
     res.content_type = "application/json".to_string();
 }
 
@@ -39,14 +51,20 @@ fn password_hash(password: &str) -> Result<String, String> {
     let random = generate_secure_id()?;
     let salt = SaltString::encode_b64(&random.as_bytes()[..32])
         .map_err(|_| "Unable to generate password salt".to_string())?;
-    Argon2::default().hash_password(password.as_bytes(), &salt)
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
         .map_err(|_| "Unable to secure password".to_string())
 }
 
 fn verify_password(password: &str, encoded: &str) -> bool {
-    PasswordHash::new(encoded).ok()
-        .map(|hash| Argon2::default().verify_password(password.as_bytes(), &hash).is_ok())
+    PasswordHash::new(encoded)
+        .ok()
+        .map(|hash| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &hash)
+                .is_ok()
+        })
         .unwrap_or(false)
 }
 
@@ -54,11 +72,18 @@ fn stored_password_hash() -> Option<String> {
     let db = get_db();
     let txn = db.begin_read().ok()?;
     let table = txn.open_table(ADMIN_AUTH_TABLE).ok()?;
-    table.get("password_hash").ok().flatten().map(|v| v.value().to_string())
+    table
+        .get("password_hash")
+        .ok()
+        .flatten()
+        .map(|v| v.value().to_string())
 }
 
 fn token_hash(token: &str) -> String {
-    Sha256::digest(token.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn request_token(req: &Request) -> Option<String> {
@@ -69,13 +94,24 @@ fn request_token(req: &Request) -> Option<String> {
 }
 
 pub fn is_authenticated(req: &Request) -> bool {
-    if !is_allowed_admin_ip(&req.ip) { return false; }
-    let Some(token) = request_token(req) else { return false; };
+    if !is_allowed_admin_ip(&req.ip) {
+        return false;
+    }
+    let Some(token) = request_token(req) else {
+        return false;
+    };
     let key = token_hash(&token);
     let db = get_db();
-    let Ok(txn) = db.begin_read() else { return false; };
-    let Ok(table) = txn.open_table(ADMIN_SESSIONS_TABLE) else { return false; };
-    table.get(key.as_str()).ok().flatten()
+    let Ok(txn) = db.begin_read() else {
+        return false;
+    };
+    let Ok(table) = txn.open_table(ADMIN_SESSIONS_TABLE) else {
+        return false;
+    };
+    table
+        .get(key.as_str())
+        .ok()
+        .flatten()
         .and_then(|record| record.value().parse::<u64>().ok())
         .map(|expires| expires > now())
         .unwrap_or(false)
@@ -86,30 +122,54 @@ fn issue_session(res: &mut Response) -> Result<(), String> {
     let key = token_hash(&token);
     let expires = now().saturating_add(SESSION_SECONDS);
     let db = get_db();
-    let txn = db.begin_write().map_err(|_| "Unable to create admin session")?;
+    let txn = db
+        .begin_write()
+        .map_err(|_| "Unable to create admin session")?;
     {
-        let mut table = txn.open_table(ADMIN_SESSIONS_TABLE).map_err(|_| "Unable to create admin session")?;
-        table.insert(key.as_str(), expires.to_string().as_str()).map_err(|_| "Unable to create admin session")?;
+        let mut table = txn
+            .open_table(ADMIN_SESSIONS_TABLE)
+            .map_err(|_| "Unable to create admin session")?;
+        table
+            .insert(key.as_str(), expires.to_string().as_str())
+            .map_err(|_| "Unable to create admin session")?;
     }
     txn.commit().map_err(|_| "Unable to save admin session")?;
-    res.headers.insert("Set-Cookie".to_string(), format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"));
+    res.headers.insert(
+        "Set-Cookie".to_string(),
+        format!(
+            "{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+        ),
+    );
     Ok(())
 }
 
 fn clear_cookie(res: &mut Response) {
-    res.headers.insert("Set-Cookie".to_string(), format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"));
+    res.headers.insert(
+        "Set-Cookie".to_string(),
+        format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+    );
 }
 
 fn create_password_once(encoded: &str) -> Result<bool, String> {
     let db = get_db();
-    let txn = db.begin_write().map_err(|_| "Unable to save admin password")?;
+    let txn = db
+        .begin_write()
+        .map_err(|_| "Unable to save admin password")?;
     let created;
     {
-        let mut table = txn.open_table(ADMIN_AUTH_TABLE).map_err(|_| "Unable to save admin password")?;
-        if table.get("password_hash").map_err(|_| "Unable to read admin password")?.is_some() {
+        let mut table = txn
+            .open_table(ADMIN_AUTH_TABLE)
+            .map_err(|_| "Unable to save admin password")?;
+        if table
+            .get("password_hash")
+            .map_err(|_| "Unable to read admin password")?
+            .is_some()
+        {
             created = false;
         } else {
-            table.insert("password_hash", encoded).map_err(|_| "Unable to save admin password")?;
+            table
+                .insert("password_hash", encoded)
+                .map_err(|_| "Unable to save admin password")?;
             created = true;
         }
     }
@@ -119,27 +179,46 @@ fn create_password_once(encoded: &str) -> Result<bool, String> {
 
 fn update_password_and_revoke_sessions(encoded: &str) -> Result<(), String> {
     let db = get_db();
-    let txn = db.begin_write().map_err(|_| "Unable to update admin password")?;
+    let txn = db
+        .begin_write()
+        .map_err(|_| "Unable to update admin password")?;
     {
-        let mut table = txn.open_table(ADMIN_AUTH_TABLE).map_err(|_| "Unable to update admin password")?;
-        table.insert("password_hash", encoded).map_err(|_| "Unable to update admin password")?;
+        let mut table = txn
+            .open_table(ADMIN_AUTH_TABLE)
+            .map_err(|_| "Unable to update admin password")?;
+        table
+            .insert("password_hash", encoded)
+            .map_err(|_| "Unable to update admin password")?;
     }
     {
-        let mut table = txn.open_table(ADMIN_SESSIONS_TABLE).map_err(|_| "Unable to revoke admin sessions")?;
-        let keys: Vec<String> = table.iter().map_err(|_| "Unable to read admin sessions")?
-            .filter_map(|entry| entry.ok().map(|(key, _)| key.value().to_string())).collect();
+        let mut table = txn
+            .open_table(ADMIN_SESSIONS_TABLE)
+            .map_err(|_| "Unable to revoke admin sessions")?;
+        let keys: Vec<String> = table
+            .iter()
+            .map_err(|_| "Unable to read admin sessions")?
+            .filter_map(|entry| entry.ok().map(|(key, _)| key.value().to_string()))
+            .collect();
         for key in keys {
-            table.remove(key.as_str()).map_err(|_| "Unable to revoke admin sessions")?;
+            table
+                .remove(key.as_str())
+                .map_err(|_| "Unable to revoke admin sessions")?;
         }
     }
-    txn.commit().map_err(|_| "Unable to update admin password")?;
+    txn.commit()
+        .map_err(|_| "Unable to update admin password")?;
     Ok(())
 }
 
 #[derive(Deserialize)]
-struct PasswordPayload { password: String }
+struct PasswordPayload {
+    password: String,
+}
 #[derive(Deserialize)]
-struct ChangePasswordPayload { current_password: String, new_password: String }
+struct ChangePasswordPayload {
+    current_password: String,
+    new_password: String,
+}
 
 fn read_json<T: for<'de> Deserialize<'de>>(req: &Request) -> Result<T, &'static str> {
     serde_json::from_slice(&req.body).map_err(|_| "Invalid request body")
@@ -228,11 +307,19 @@ pub fn handle_auth(server: &mut Server) {
 
     server.post("/api/admin/auth/logout", |req, res| {
         if !is_same_origin(req) {
-            json_response(res, 403, serde_json::json!({"error":"Admin requests must come from the same origin"}));
+            json_response(
+                res,
+                403,
+                serde_json::json!({"error":"Admin requests must come from the same origin"}),
+            );
             return;
         }
         if !is_authenticated(req) {
-            json_response(res, 401, serde_json::json!({"error":"Admin login required"}));
+            json_response(
+                res,
+                401,
+                serde_json::json!({"error":"Admin login required"}),
+            );
             return;
         }
         if let Some(token) = request_token(req) {
@@ -251,32 +338,58 @@ pub fn handle_auth(server: &mut Server) {
 
     server.post("/api/admin/auth/change-password", |req, res| {
         if !is_same_origin(req) {
-            json_response(res, 403, serde_json::json!({"error":"Admin requests must come from the same origin"}));
+            json_response(
+                res,
+                403,
+                serde_json::json!({"error":"Admin requests must come from the same origin"}),
+            );
             return;
         }
         if !is_authenticated(req) {
-            json_response(res, 401, serde_json::json!({"error":"Admin login required"}));
+            json_response(
+                res,
+                401,
+                serde_json::json!({"error":"Admin login required"}),
+            );
             return;
         }
         let payload: ChangePasswordPayload = match read_json(req) {
             Ok(value) => value,
-            Err(error) => { json_response(res, 400, serde_json::json!({"error":error})); return; }
+            Err(error) => {
+                json_response(res, 400, serde_json::json!({"error":error}));
+                return;
+            }
         };
         let Some(encoded) = stored_password_hash() else {
-            json_response(res, 409, serde_json::json!({"error":"Admin setup is required"}));
+            json_response(
+                res,
+                409,
+                serde_json::json!({"error":"Admin setup is required"}),
+            );
             return;
         };
         if !verify_password(&payload.current_password, &encoded) {
-            json_response(res, 401, serde_json::json!({"error":"Current password is incorrect"}));
+            json_response(
+                res,
+                401,
+                serde_json::json!({"error":"Current password is incorrect"}),
+            );
             return;
         }
         if !valid_password(&payload.new_password) {
-            json_response(res, 400, serde_json::json!({"error":"New password must be 12 to 128 characters"}));
+            json_response(
+                res,
+                400,
+                serde_json::json!({"error":"New password must be 12 to 128 characters"}),
+            );
             return;
         }
         let new_hash = match password_hash(&payload.new_password) {
             Ok(value) => value,
-            Err(error) => { json_response(res, 500, serde_json::json!({"error":error})); return; }
+            Err(error) => {
+                json_response(res, 500, serde_json::json!({"error":error}));
+                return;
+            }
         };
         if let Err(error) = update_password_and_revoke_sessions(&new_hash) {
             json_response(res, 500, serde_json::json!({"error":error}));
@@ -291,28 +404,53 @@ pub fn handle_auth(server: &mut Server) {
 
 pub fn parse_admin_payload(req: &Request) -> Result<String, (u16, Vec<u8>)> {
     if !is_allowed_admin_ip(&req.ip) {
-        return Err((403, b"{\"error\":\"Admin access is restricted to the local device and LibreFi LAN\"}".to_vec()));
+        return Err((
+            403,
+            b"{\"error\":\"Admin access is restricted to the local device and LibreFi LAN\"}"
+                .to_vec(),
+        ));
     }
     if !is_authenticated(req) {
         return Err((401, b"{\"error\":\"Admin login required\"}".to_vec()));
     }
     if req.method != "get" && !is_same_origin(req) {
-        return Err((403, b"{\"error\":\"Admin requests must come from the same origin\"}".to_vec()));
+        return Err((
+            403,
+            b"{\"error\":\"Admin requests must come from the same origin\"}".to_vec(),
+        ));
     }
 
     let json = if req.body.is_empty() {
-        let encoded = req.query.split('&').find_map(|param| param.strip_prefix("payload="))
+        let encoded = req
+            .query
+            .split('&')
+            .find_map(|param| param.strip_prefix("payload="))
             .ok_or_else(|| (400, b"{\"error\":\"Missing admin payload\"}".to_vec()))?;
-        let encoded = encoded.replace("%2B", "+").replace("%2F", "/").replace("%3D", "=");
-        let decoded = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|_| (400, b"{\"error\":\"Invalid admin query payload\"}".to_vec()))?;
-        String::from_utf8(decoded).map_err(|_| (400, b"{\"error\":\"Admin payload is not valid UTF-8\"}".to_vec()))?
+        let encoded = encoded
+            .replace("%2B", "+")
+            .replace("%2F", "/")
+            .replace("%3D", "=");
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|_| (400, b"{\"error\":\"Invalid admin query payload\"}".to_vec()))?;
+        String::from_utf8(decoded).map_err(|_| {
+            (
+                400,
+                b"{\"error\":\"Admin payload is not valid UTF-8\"}".to_vec(),
+            )
+        })?
     } else {
-        String::from_utf8(req.body.clone()).map_err(|_| (400, b"{\"error\":\"Admin request body is not valid UTF-8\"}".to_vec()))?
+        String::from_utf8(req.body.clone()).map_err(|_| {
+            (
+                400,
+                b"{\"error\":\"Admin request body is not valid UTF-8\"}".to_vec(),
+            )
+        })?
     };
-    serde_json::from_str::<Value>(&json).map_err(|_| (400, b"{\"error\":\"Invalid JSON admin payload\"}".to_vec()))?;
+    serde_json::from_str::<Value>(&json)
+        .map_err(|_| (400, b"{\"error\":\"Invalid JSON admin payload\"}".to_vec()))?;
     Ok(json)
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -332,11 +470,23 @@ mod tests {
         let mut headers = HashMap::new();
         headers.insert("origin".to_string(), "http://10.0.0.1".to_string());
         headers.insert("host".to_string(), "10.0.0.1".to_string());
-        let request = Request { body: Vec::new(), method: "post".to_string(), ip: "10.0.0.2".to_string(), query: String::new(), headers: headers.clone() };
+        let request = Request {
+            body: Vec::new(),
+            method: "post".to_string(),
+            ip: "10.0.0.2".to_string(),
+            query: String::new(),
+            headers: headers.clone(),
+        };
         assert!(is_same_origin(&request));
 
         headers.insert("origin".to_string(), "http://attacker.example".to_string());
-        let request = Request { body: Vec::new(), method: "post".to_string(), ip: "10.0.0.2".to_string(), query: String::new(), headers };
+        let request = Request {
+            body: Vec::new(),
+            method: "post".to_string(),
+            ip: "10.0.0.2".to_string(),
+            query: String::new(),
+            headers,
+        };
         assert!(!is_same_origin(&request));
     }
 

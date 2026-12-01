@@ -10,16 +10,26 @@ fn admin_cookie() -> &'static str {
         let password = std::env::var("LIBREFI_ADMIN_TEST_PASSWORD")
             .expect("Set LIBREFI_ADMIN_TEST_PASSWORD when running API integration tests");
         let status: Value = ureq::get(&format!("{BASE_URL}/api/admin/auth/status"))
-            .call().expect("Admin auth status endpoint unavailable")
-            .into_json().expect("Invalid admin auth status");
-        let action = if status["setup_required"] == true { "setup" } else { "login" };
+            .call()
+            .expect("Admin auth status endpoint unavailable")
+            .into_json()
+            .expect("Invalid admin auth status");
+        let action = if status["setup_required"] == true {
+            "setup"
+        } else {
+            "login"
+        };
         let response = ureq::post(&format!("{BASE_URL}/api/admin/auth/{action}"))
             .set("Origin", BASE_URL)
             .send_json(json!({"password": password}))
             .expect("Admin setup/login failed; check LIBREFI_ADMIN_TEST_PASSWORD");
-        response.header("Set-Cookie")
+        response
+            .header("Set-Cookie")
             .expect("Admin auth response did not set a session cookie")
-            .split(';').next().expect("Invalid session cookie").to_string()
+            .split(';')
+            .next()
+            .expect("Invalid session cookie")
+            .to_string()
     })
 }
 
@@ -28,15 +38,24 @@ fn admin_get(url: &str) -> std::result::Result<ureq::Response, ureq::Error> {
 }
 
 fn admin_post(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
-    ureq::post(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
+    ureq::post(url)
+        .set("Cookie", admin_cookie())
+        .set("Origin", BASE_URL)
+        .send_json(payload)
 }
 
 fn admin_put(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
-    ureq::put(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
+    ureq::put(url)
+        .set("Cookie", admin_cookie())
+        .set("Origin", BASE_URL)
+        .send_json(payload)
 }
 
 fn admin_delete(url: &str, payload: Value) -> std::result::Result<ureq::Response, ureq::Error> {
-    ureq::delete(url).set("Cookie", admin_cookie()).set("Origin", BASE_URL).send_json(payload)
+    ureq::delete(url)
+        .set("Cookie", admin_cookie())
+        .set("Origin", BASE_URL)
+        .send_json(payload)
 }
 
 fn query_payload(payload: Value) -> String {
@@ -50,7 +69,10 @@ fn query_string(payload: &str) -> String {
 #[test]
 fn test_get_dashboard() {
     let payload = query_payload(json!({"id": 1}));
-    let url = format!("{BASE_URL}/api/admin/dashboard?payload={}", query_string(&payload));
+    let url = format!(
+        "{BASE_URL}/api/admin/dashboard?payload={}",
+        query_string(&payload)
+    );
     let response = admin_get(&url).expect("Failed to reach dashboard endpoint");
     assert_eq!(response.status(), 200);
 }
@@ -58,13 +80,16 @@ fn test_get_dashboard() {
 #[test]
 fn test_rates_crud() {
     let url = format!("{BASE_URL}/api/admin/rates");
-    let post_res = admin_post(&url, json!({"price": 10.0, "time": 3600}))
-        .expect("Failed to POST rate");
+    let post_res =
+        admin_post(&url, json!({"price": 10.0, "time": 3600})).expect("Failed to POST rate");
     assert_eq!(post_res.status(), 200);
 
     let get_payload = query_payload(json!({"id": 1}));
     let get_url = format!("{url}?payload={}", query_string(&get_payload));
-    assert_eq!(admin_get(&get_url).expect("Failed to GET rates").status(), 200);
+    assert_eq!(
+        admin_get(&get_url).expect("Failed to GET rates").status(),
+        200
+    );
 
     let _ = admin_put(&url, json!({"id": 999999, "price": 20.0, "time": 7200}));
     let _ = admin_delete(&url, json!({"id": 999999}));
@@ -73,7 +98,10 @@ fn test_rates_crud() {
 #[test]
 fn test_get_users() {
     let payload = query_payload(json!({"id": 1}));
-    let url = format!("{BASE_URL}/api/admin/users?payload={}", query_string(&payload));
+    let url = format!(
+        "{BASE_URL}/api/admin/users?payload={}",
+        query_string(&payload)
+    );
     let response = admin_get(&url).expect("Failed to GET users");
     assert_eq!(response.status(), 200);
 }
@@ -81,43 +109,62 @@ fn test_get_users() {
 #[test]
 fn test_post_qos() {
     let url = format!("{BASE_URL}/api/admin/qos");
-    let _ = admin_post(&url, json!({
-        "download": 10.0, "upload": 5.0,
-        "global_download": 100.0, "global_upload": 50.0
-    }));
+    let _ = admin_post(
+        &url,
+        json!({
+            "download": 10.0, "upload": 5.0,
+            "global_download": 100.0, "global_upload": 50.0
+        }),
+    );
 }
 
 #[test]
 fn test_post_wifi() {
     let url = format!("{BASE_URL}/api/admin/wifi");
-    let _ = admin_post(&url, json!({
-        "ssid_2g": "TestWiFi_2G", "key_2g": "testpassword",
-        "disabled_2g": false, "ssid_5g": "TestWiFi_5G",
-        "key_5g": "testpassword", "disabled_5g": false
-    }));
+    let _ = admin_post(
+        &url,
+        json!({
+            "ssid_2g": "TestWiFi_2G", "key_2g": "testpassword",
+            "disabled_2g": false, "ssid_5g": "TestWiFi_5G",
+            "key_5g": "testpassword", "disabled_5g": false
+        }),
+    );
 }
 
 #[test]
 fn test_vouchers() {
     let payload = query_payload(json!({"id": 1}));
-    let url = format!("{BASE_URL}/api/admin/vouchers?payload={}", query_string(&payload));
+    let url = format!(
+        "{BASE_URL}/api/admin/vouchers?payload={}",
+        query_string(&payload)
+    );
     let _ = admin_get(&url);
 
     let post_url = format!("{BASE_URL}/api/admin/vouchers");
-    let created = admin_post(&post_url, json!({
-        "price": 10.0,
-        "time": 3600,
-        "quantity": 1
-    })).expect("Failed to create voucher for deletion test");
+    let created = admin_post(
+        &post_url,
+        json!({
+            "price": 10.0,
+            "time": 3600,
+            "quantity": 1
+        }),
+    )
+    .expect("Failed to create voucher for deletion test");
     assert_eq!(created.status(), 200);
-    let created_json: Value = created.into_json().expect("Invalid voucher creation response");
+    let created_json: Value = created
+        .into_json()
+        .expect("Invalid voucher creation response");
     let code = created_json["vouchers"][0]["code"]
-        .as_str().expect("Created voucher has no code").to_string();
+        .as_str()
+        .expect("Created voucher has no code")
+        .to_string();
 
-    let deleted = admin_delete(&post_url, json!({"code": code}))
-        .expect("Failed to delete unused voucher");
+    let deleted =
+        admin_delete(&post_url, json!({"code": code})).expect("Failed to delete unused voucher");
     assert_eq!(deleted.status(), 200);
-    let deleted_json: Value = deleted.into_json().expect("Invalid voucher deletion response");
+    let deleted_json: Value = deleted
+        .into_json()
+        .expect("Invalid voucher deletion response");
     assert_eq!(deleted_json["ok"], true);
     assert_eq!(deleted_json["deleted"], true);
 }
@@ -135,20 +182,36 @@ fn test_admin_api_requires_login() {
 #[test]
 fn test_admin_vendo_management_lifecycle() {
     let base_url = format!("{BASE_URL}/api/admin/vendos");
-    let create_response = admin_post(&base_url, json!({"name": format!("API Test Vendo {}", rand::random::<u32>())}))
-        .expect("Failed to register vendo");
+    let create_response = admin_post(
+        &base_url,
+        json!({"name": format!("API Test Vendo {}", rand::random::<u32>())}),
+    )
+    .expect("Failed to register vendo");
     assert_eq!(create_response.status(), 201);
 
-    let created: Value = create_response.into_json().expect("Invalid registration response");
+    let created: Value = create_response
+        .into_json()
+        .expect("Invalid registration response");
     assert_eq!(created["ok"], true);
-    let vendo_id = created["vendo"]["vendo_id"].as_str().expect("Missing vendo_id").to_string();
-    let original_credential = created["credential"].as_str().expect("Missing one-time credential").to_string();
+    let vendo_id = created["vendo"]["vendo_id"]
+        .as_str()
+        .expect("Missing vendo_id")
+        .to_string();
+    let original_credential = created["credential"]
+        .as_str()
+        .expect("Missing one-time credential")
+        .to_string();
     assert!(!original_credential.is_empty());
 
     let list_payload = query_payload(json!({"action": "get"}));
     let list_url = format!("{base_url}?payload={}", query_string(&list_payload));
-    let listed: Value = admin_get(&list_url).expect("Failed to list vendos").into_json().expect("Invalid vendo list");
-    let entry = listed["vendos"].as_array().and_then(|items| items.iter().find(|item| item["vendo_id"] == vendo_id))
+    let listed: Value = admin_get(&list_url)
+        .expect("Failed to list vendos")
+        .into_json()
+        .expect("Invalid vendo list");
+    let entry = listed["vendos"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["vendo_id"] == vendo_id))
         .expect("New vendo was not returned");
     assert_eq!(entry["credential_active"], true);
     assert!(entry.get("credential").is_none());
@@ -160,8 +223,12 @@ fn test_admin_vendo_management_lifecycle() {
     }
 
     let rotated: Value = admin_post(&format!("{base_url}/rotate"), json!({"vendo_id": vendo_id}))
-        .expect("Failed to rotate vendo credential").into_json().expect("Invalid rotation response");
-    let rotated_credential = rotated["credential"].as_str().expect("Missing rotated credential");
+        .expect("Failed to rotate vendo credential")
+        .into_json()
+        .expect("Invalid rotation response");
+    let rotated_credential = rotated["credential"]
+        .as_str()
+        .expect("Missing rotated credential");
     assert_ne!(rotated_credential, original_credential);
 
     let revoke = admin_post(&format!("{base_url}/revoke"), json!({"vendo_id": vendo_id}))
@@ -170,22 +237,35 @@ fn test_admin_vendo_management_lifecycle() {
 
     let final_payload = query_payload(json!({"action": "get"}));
     let final_url = format!("{base_url}?payload={}", query_string(&final_payload));
-    let final_list: Value = admin_get(&final_url).expect("Failed to list vendos after revocation")
-        .into_json().expect("Invalid final vendo list");
-    let final_entry = final_list["vendos"].as_array()
+    let final_list: Value = admin_get(&final_url)
+        .expect("Failed to list vendos after revocation")
+        .into_json()
+        .expect("Invalid final vendo list");
+    let final_entry = final_list["vendos"]
+        .as_array()
         .and_then(|items| items.iter().find(|item| item["vendo_id"] == vendo_id))
         .expect("Vendo disappeared after revocation");
     assert_eq!(final_entry["credential_active"], false);
 
     let deleted: Value = admin_delete(&base_url, json!({"vendo_id": vendo_id}))
-        .expect("Failed to delete vendo").into_json().expect("Invalid deletion response");
+        .expect("Failed to delete vendo")
+        .into_json()
+        .expect("Invalid deletion response");
     assert_eq!(deleted["ok"], true);
 
     let verify_payload = query_payload(json!({"action": "get"}));
     let verify_url = format!("{base_url}?payload={}", query_string(&verify_payload));
-    let verify_list: Value = admin_get(&verify_url).expect("Failed to list vendos after deletion")
-        .into_json().expect("Invalid final vendo list");
-    assert!(!verify_list["vendos"].as_array().unwrap().iter().any(|item| item["vendo_id"] == vendo_id));
+    let verify_list: Value = admin_get(&verify_url)
+        .expect("Failed to list vendos after deletion")
+        .into_json()
+        .expect("Invalid final vendo list");
+    assert!(
+        !verify_list["vendos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["vendo_id"] == vendo_id)
+    );
 }
 
 #[test]
@@ -197,7 +277,9 @@ fn test_sales_monitoring_monthly_report() {
     );
     let response = admin_get(&url).expect("Failed to load monthly sales monitoring report");
     assert_eq!(response.status(), 200);
-    let report: Value = response.into_json().expect("Invalid sales monitoring response");
+    let report: Value = response
+        .into_json()
+        .expect("Invalid sales monitoring response");
     assert_eq!(report["ok"], true);
     assert_eq!(report["period"], "month");
     assert!(report["daily_sales"].is_array());
@@ -205,17 +287,21 @@ fn test_sales_monitoring_monthly_report() {
     assert!(report["transactions"].is_array());
 }
 
-
 #[test]
 fn test_system_health_report_requires_admin_and_returns_metrics() {
     let unauthenticated = ureq::get(&format!("{BASE_URL}/api/admin/system-health")).call();
     assert!(matches!(unauthenticated, Err(ureq::Error::Status(401, _))));
 
     let payload = query_payload(json!({"id": 1}));
-    let url = format!("{BASE_URL}/api/admin/system-health?payload={}", query_string(&payload));
+    let url = format!(
+        "{BASE_URL}/api/admin/system-health?payload={}",
+        query_string(&payload)
+    );
     let response = admin_get(&url).expect("Failed to load system health report");
     assert_eq!(response.status(), 200);
-    let report: Value = response.into_json().expect("Invalid system health response");
+    let report: Value = response
+        .into_json()
+        .expect("Invalid system health response");
     assert_eq!(report["ok"], true);
     assert_eq!(report["server_status"], "online");
     assert!(report["app_uptime_seconds"].is_number());

@@ -13,14 +13,13 @@ use tokio::time::{Duration, timeout};
 
 use crate::{
     routes::ws::state::{
-        is_current_vendo_connection, notify_customer_session,
-        register_vendo_connection_with, unregister_vendo_connection,
-        with_current_vendo_connection,
+        is_current_vendo_connection, notify_customer_session, register_vendo_connection_with,
+        unregister_vendo_connection, with_current_vendo_connection,
     },
     utils::{
         crypto::{
-            decrypt_payload, derive_vendo_session_key, encrypt_payload,
-            generate_vendo_challenge, verify_vendo_auth_proof,
+            decrypt_payload, derive_vendo_session_key, encrypt_payload, generate_vendo_challenge,
+            verify_vendo_auth_proof,
         },
         db::{
             VendoPaymentEvent, VendoPaymentResult, convert_amount_to_time,
@@ -289,13 +288,14 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                     break;
                 }
 
-                let envelope: EncryptedEnvelope = match serde_json::from_str::<EncryptedEnvelope>(&text) {
-                    Ok(message) if message.msg_type == "ENCRYPTED" => message,
-                    _ => {
-                        reject_connection(&mut socket).await;
-                        break;
-                    }
-                };
+                let envelope: EncryptedEnvelope =
+                    match serde_json::from_str::<EncryptedEnvelope>(&text) {
+                        Ok(message) if message.msg_type == "ENCRYPTED" => message,
+                        _ => {
+                            reject_connection(&mut socket).await;
+                            break;
+                        }
+                    };
 
                 let encrypted = match STANDARD.decode(&envelope.payload) {
                     Ok(bytes) => bytes,
@@ -313,13 +313,14 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                     }
                 };
 
-                let payment: PaymentMessage = match serde_json::from_str::<PaymentMessage>(&plaintext) {
-                    Ok(message) if message.msg_type == "PAYMENT" => message,
-                    _ => {
-                        reject_connection(&mut socket).await;
-                        break;
-                    }
-                };
+                let payment: PaymentMessage =
+                    match serde_json::from_str::<PaymentMessage>(&plaintext) {
+                        Ok(message) if message.msg_type == "PAYMENT" => message,
+                        _ => {
+                            reject_connection(&mut socket).await;
+                            break;
+                        }
+                    };
 
                 let reservation = match get_vendo_reservation_for_vendo(&vendo_id) {
                     Ok(Some(reservation)) => reservation,
@@ -367,20 +368,17 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                 // Keep the generation lock through the atomic DB credit.
                 // A reconnect cannot replace this socket between its current-
                 // generation check and committing the payment.
-                let payment_result = match with_current_vendo_connection(
-                    &vendo_id,
-                    generation,
-                    || {
+                let payment_result =
+                    match with_current_vendo_connection(&vendo_id, generation, || {
                         credit_vendo_payment_for_session(
                             &reservation.session_id,
                             seconds as u64,
                             event,
                         )
-                    },
-                ) {
-                    Some(result) => result,
-                    None => break,
-                };
+                    }) {
+                        Some(result) => result,
+                        None => break,
+                    };
 
                 match payment_result {
                     Ok(VendoPaymentResult::Credited {
@@ -404,10 +402,7 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
 
                         // The browser socket is registered under the reserved
                         // session ID even when an expired session was replaced.
-                        notify_customer_session(
-                            &reservation.session_id,
-                            customer_event,
-                        );
+                        notify_customer_session(&reservation.session_id, customer_event);
 
                         if send_encrypted_json(
                             &mut socket,
@@ -441,13 +436,9 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                         }
                     }
                     Err(error) => {
-                        if send_payment_rejection(
-                            &mut socket,
-                            &session_key,
-                            &error,
-                        )
-                        .await
-                        .is_err()
+                        if send_payment_rejection(&mut socket, &session_key, &error)
+                            .await
+                            .is_err()
                         {
                             break;
                         }
@@ -480,18 +471,18 @@ mod auth_smoke_tests {
     use tokio::net::TcpListener;
     use tungstenite::{Message, connect};
 
-
-
     #[tokio::test]
     async fn stress_test_ten_vendos_authenticate_and_process_payments_over_websockets() {
         use crate::routes::ws::state::is_vendo_online;
-        use crate::utils::crypto::{decrypt_payload, derive_vendo_session_key, encrypt_payload, vendo_auth_proof};
+        use crate::utils::crypto::{
+            decrypt_payload, derive_vendo_session_key, encrypt_payload, vendo_auth_proof,
+        };
         use crate::utils::db::{
-            create_session, get_db, get_session, init_test_db_once, register_vendo,
-            reserve_vendo_for_customer_session, Session, RATES_TABLE,
+            RATES_TABLE, Session, create_session, get_db, get_session, init_test_db_once,
+            register_vendo, reserve_vendo_for_customer_session,
         };
         use std::sync::{Arc, Barrier};
-        use tungstenite::{connect, Message};
+        use tungstenite::{Message, connect};
 
         const VENDO_COUNT: usize = 10;
         init_test_db_once();
@@ -514,10 +505,14 @@ mod auth_smoke_tests {
         // Prepare ten unique vendo credentials and customer sessions.
         let mut devices = Vec::with_capacity(VENDO_COUNT);
         for index in 0..VENDO_COUNT {
-            let (vendo, credential) =
-                register_vendo(&format!("WS Stress Vendo {index}")).unwrap();
+            let (vendo, credential) = register_vendo(&format!("WS Stress Vendo {index}")).unwrap();
             let session_id = format!("ws-stress-session-{test_id}-{index}");
-            let mac = format!("02:20:00:{:02x}:{:02x}:{:02x}", index / 256, index % 256, index + 1);
+            let mac = format!(
+                "02:20:00:{:02x}:{:02x}:{:02x}",
+                index / 256,
+                index % 256,
+                index + 1
+            );
             let token = format!("ws-stress-token-{test_id}-{index}");
             let mut session = Session::new(
                 format!("WS Stress Customer {index}"),
@@ -554,10 +549,16 @@ mod auth_smoke_tests {
                     .expect("Registered vendo must have a credential verifier");
 
                 let (mut client, _) = connect(url.as_str()).unwrap();
-                client.send(Message::Text(serde_json::json!({
-                    "type": "HELLO",
-                    "vendo_id": vendo.vendo_id,
-                }).to_string().into())).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "type": "HELLO",
+                            "vendo_id": vendo.vendo_id,
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .unwrap();
 
                 let challenge_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
@@ -572,10 +573,16 @@ mod auth_smoke_tests {
                 let challenge: [u8; 32] = challenge_bytes.try_into().unwrap();
 
                 let proof = vendo_auth_proof(&verifier, &vendo.vendo_id, &challenge).unwrap();
-                client.send(Message::Text(serde_json::json!({
-                    "type": "AUTH",
-                    "proof": STANDARD.encode(proof),
-                }).to_string().into())).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "type": "AUTH",
+                            "proof": STANDARD.encode(proof),
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .unwrap();
 
                 let auth_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
@@ -612,20 +619,24 @@ mod auth_smoke_tests {
                         "amount": 10,
                         "pulse_count": 1,
                         "device_timestamp": 1,
-                    }).to_string();
+                    })
+                    .to_string();
                     let encrypted = encrypt_payload(&plaintext, &session_key).unwrap();
                     let envelope = serde_json::json!({
                         "type": "ENCRYPTED",
                         "payload": STANDARD.encode(encrypted),
                     });
-                    client.send(Message::Text(envelope.to_string().into())).unwrap();
+                    client
+                        .send(Message::Text(envelope.to_string().into()))
+                        .unwrap();
 
                     let response_text = match client.read().unwrap() {
                         Message::Text(text) => text.to_string(),
-                        other => panic!("Vendo {index}: expected encrypted payment response, received {other:?}"),
+                        other => panic!(
+                            "Vendo {index}: expected encrypted payment response, received {other:?}"
+                        ),
                     };
-                    let response: serde_json::Value =
-                        serde_json::from_str(&response_text).unwrap();
+                    let response: serde_json::Value = serde_json::from_str(&response_text).unwrap();
                     assert_eq!(response["type"], "ENCRYPTED");
 
                     let response_bytes = STANDARD
@@ -655,18 +666,23 @@ mod auth_smoke_tests {
                         "amount": 10,
                         "pulse_count": 1,
                         "device_timestamp": 1,
-                    }).to_string();
+                    })
+                    .to_string();
                     let duplicate_encrypted =
                         encrypt_payload(&duplicate_plaintext, &session_key).unwrap();
                     let duplicate_envelope = serde_json::json!({
                         "type": "ENCRYPTED",
                         "payload": STANDARD.encode(duplicate_encrypted),
                     });
-                    client.send(Message::Text(duplicate_envelope.to_string().into())).unwrap();
+                    client
+                        .send(Message::Text(duplicate_envelope.to_string().into()))
+                        .unwrap();
 
                     let duplicate_response_text = match client.read().unwrap() {
                         Message::Text(text) => text.to_string(),
-                        other => panic!("Vendo {index}: expected duplicate response, received {other:?}"),
+                        other => {
+                            panic!("Vendo {index}: expected duplicate response, received {other:?}")
+                        }
                     };
                     let duplicate_response: serde_json::Value =
                         serde_json::from_str(&duplicate_response_text).unwrap();
@@ -676,7 +692,8 @@ mod auth_smoke_tests {
                         .unwrap();
                     let duplicate_result: serde_json::Value = serde_json::from_str(
                         &decrypt_payload(&duplicate_bytes, &session_key).unwrap(),
-                    ).unwrap();
+                    )
+                    .unwrap();
                     assert_eq!(duplicate_result["type"], "PAYMENT_DUPLICATE");
                     assert_eq!(duplicate_result["event_id"], event_id);
 
@@ -697,17 +714,22 @@ mod auth_smoke_tests {
                         "amount": 10,
                         "pulse_count": 1,
                         "device_timestamp": 2,
-                    }).to_string();
+                    })
+                    .to_string();
                     let next_encrypted = encrypt_payload(&next_plaintext, &session_key).unwrap();
                     let next_envelope = serde_json::json!({
                         "type": "ENCRYPTED",
                         "payload": STANDARD.encode(next_encrypted),
                     });
-                    client.send(Message::Text(next_envelope.to_string().into())).unwrap();
+                    client
+                        .send(Message::Text(next_envelope.to_string().into()))
+                        .unwrap();
 
                     let next_response_text = match client.read().unwrap() {
                         Message::Text(text) => text.to_string(),
-                        other => panic!("Vendo {index}: expected second payment response, received {other:?}"),
+                        other => panic!(
+                            "Vendo {index}: expected second payment response, received {other:?}"
+                        ),
                     };
                     let next_response: serde_json::Value =
                         serde_json::from_str(&next_response_text).unwrap();
@@ -715,9 +737,9 @@ mod auth_smoke_tests {
                     let next_bytes = STANDARD
                         .decode(next_response["payload"].as_str().unwrap())
                         .unwrap();
-                    let next_result: serde_json::Value = serde_json::from_str(
-                        &decrypt_payload(&next_bytes, &session_key).unwrap(),
-                    ).unwrap();
+                    let next_result: serde_json::Value =
+                        serde_json::from_str(&decrypt_payload(&next_bytes, &session_key).unwrap())
+                            .unwrap();
                     assert_eq!(next_result["type"], "PAYMENT_ACCEPTED");
                     assert_eq!(next_result["event_id"], next_event_id);
                     assert_eq!(next_result["sequence"], 2);
@@ -751,9 +773,9 @@ mod auth_smoke_tests {
             decrypt_payload, derive_vendo_session_key, encrypt_payload, vendo_auth_proof,
         };
         use crate::utils::db::{
-            create_session, generate_browser_token, generate_secure_id, get_db, get_session,
-            init_test_db_once, register_vendo, reserve_vendo_for_customer_session, Session,
-            RATES_TABLE,
+            RATES_TABLE, Session, create_session, generate_browser_token, generate_secure_id,
+            get_db, get_session, init_test_db_once, register_vendo,
+            reserve_vendo_for_customer_session,
         };
         use std::thread;
 
@@ -778,7 +800,12 @@ mod auth_smoke_tests {
         for index in 0..CUSTOMER_COUNT {
             let session_id = format!("combined-load-session-{test_id}-{index}");
             let token = generate_browser_token().unwrap();
-            let mac = format!("02:30:00:{:02x}:{:02x}:{:02x}", index / 256, index % 256, index + 1);
+            let mac = format!(
+                "02:30:00:{:02x}:{:02x}:{:02x}",
+                index / 256,
+                index % 256,
+                index + 1
+            );
             let mut session = Session::new(
                 format!("Combined Load Customer {index}"),
                 "127.0.0.1".to_string(),
@@ -820,10 +847,16 @@ mod auth_smoke_tests {
             let mut vendo_clients = Vec::with_capacity(VENDO_COUNT);
             for (index, (vendo, verifier)) in vendos.iter().enumerate() {
                 let (mut client, _) = connect(format!("{url}/ws/vendo")).unwrap();
-                client.send(Message::Text(serde_json::json!({
-                    "type": "HELLO",
-                    "vendo_id": vendo.vendo_id,
-                }).to_string().into())).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "type": "HELLO",
+                            "vendo_id": vendo.vendo_id,
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .unwrap();
 
                 let challenge_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
@@ -838,17 +871,22 @@ mod auth_smoke_tests {
                 let challenge: [u8; 32] = challenge_bytes.try_into().unwrap();
                 let proof = vendo_auth_proof(verifier, &vendo.vendo_id, &challenge).unwrap();
 
-                client.send(Message::Text(serde_json::json!({
-                    "type": "AUTH",
-                    "proof": STANDARD.encode(proof),
-                }).to_string().into())).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "type": "AUTH",
+                            "proof": STANDARD.encode(proof),
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .unwrap();
 
                 let auth_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
                     other => panic!("Vendo {index}: expected AUTH_OK, got {other:?}"),
                 };
-                let auth_json: serde_json::Value =
-                    serde_json::from_str(&auth_text).unwrap();
+                let auth_json: serde_json::Value = serde_json::from_str(&auth_text).unwrap();
                 assert_eq!(auth_json["type"], "AUTH_OK");
 
                 let session_key =
@@ -862,25 +900,29 @@ mod auth_smoke_tests {
             let mut customer_session_ids = Vec::with_capacity(CUSTOMER_COUNT);
             for (index, (session_id, token)) in customers.iter().enumerate() {
                 let (mut client, _) = connect(format!("{url}/ws/customer")).unwrap();
-                client.send(Message::Text(serde_json::json!({
-                    "type": "ACK",
-                    "value": token,
-                }).to_string().into())).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "type": "ACK",
+                            "value": token,
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .unwrap();
 
                 let auth_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
                     other => panic!("Customer {index}: expected CUSTOMER_AUTH_OK, got {other:?}"),
                 };
-                let auth_json: serde_json::Value =
-                    serde_json::from_str(&auth_text).unwrap();
+                let auth_json: serde_json::Value = serde_json::from_str(&auth_text).unwrap();
                 assert_eq!(auth_json["type"], "CUSTOMER_AUTH_OK");
 
                 let options_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
                     other => panic!("Customer {index}: expected VENDO_OPTIONS, got {other:?}"),
                 };
-                let options_json: serde_json::Value =
-                    serde_json::from_str(&options_text).unwrap();
+                let options_json: serde_json::Value = serde_json::from_str(&options_text).unwrap();
                 assert_eq!(options_json["type"], "VENDO_OPTIONS");
                 assert!(options_json["available"].as_array().unwrap().len() >= VENDO_COUNT);
 
@@ -893,7 +935,8 @@ mod auth_smoke_tests {
                 reserve_vendo_for_customer_session(
                     &vendo_clients[index].1,
                     &customer_session_ids[index],
-                ).expect("Each online vendo should reserve its assigned customer session");
+                )
+                .expect("Each online vendo should reserve its assigned customer session");
             }
 
             // Send ten encrypted payment events concurrently over the live sockets.
@@ -909,20 +952,24 @@ mod auth_smoke_tests {
                         "amount": 10,
                         "pulse_count": 1,
                         "device_timestamp": 1,
-                    }).to_string();
+                    })
+                    .to_string();
                     let encrypted = encrypt_payload(&plaintext, &session_key).unwrap();
                     let envelope = serde_json::json!({
                         "type": "ENCRYPTED",
                         "payload": STANDARD.encode(encrypted),
                     });
-                    client.send(Message::Text(envelope.to_string().into())).unwrap();
+                    client
+                        .send(Message::Text(envelope.to_string().into()))
+                        .unwrap();
 
                     let response_text = match client.read().unwrap() {
                         Message::Text(text) => text.to_string(),
-                        other => panic!("Vendo {index} ({vendo_id}): expected encrypted result, got {other:?}"),
+                        other => panic!(
+                            "Vendo {index} ({vendo_id}): expected encrypted result, got {other:?}"
+                        ),
                     };
-                    let response: serde_json::Value =
-                        serde_json::from_str(&response_text).unwrap();
+                    let response: serde_json::Value = serde_json::from_str(&response_text).unwrap();
                     assert_eq!(response["type"], "ENCRYPTED");
                     let response_bytes = STANDARD
                         .decode(response["payload"].as_str().unwrap())
@@ -940,24 +987,27 @@ mod auth_smoke_tests {
                 }));
             }
             for worker in payment_workers {
-                worker.join().expect("Concurrent payment worker must not panic");
+                worker
+                    .join()
+                    .expect("Concurrent payment worker must not panic");
             }
 
             // Confirm every customer socket is still responsive. The ten paid
             // sessions must also receive their coin notification while all
             // ninety other customer connections remain connected.
             for (index, client) in customer_clients.iter_mut().enumerate() {
-                client.send(Message::Text(
-                    serde_json::json!({ "type": "ping" }).to_string().into()
-                )).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({ "type": "ping" }).to_string().into(),
+                    ))
+                    .unwrap();
 
                 let mut saw_coin_notification = false;
                 let mut saw_pong = false;
                 for _ in 0..3 {
                     let message = client.read().unwrap();
                     if let Message::Text(text) = message {
-                        let value: serde_json::Value =
-                            serde_json::from_str(text.as_ref()).unwrap();
+                        let value: serde_json::Value = serde_json::from_str(text.as_ref()).unwrap();
                         if value["type"] == "coin" {
                             saw_coin_notification = true;
                         } else if value["type"] == "pong" {
@@ -966,16 +1016,23 @@ mod auth_smoke_tests {
                         }
                     }
                 }
-                assert!(saw_pong, "Customer {index} WebSocket stopped responding under combined load");
+                assert!(
+                    saw_pong,
+                    "Customer {index} WebSocket stopped responding under combined load"
+                );
                 if index < VENDO_COUNT {
-                    assert!(saw_coin_notification, "Paid customer {index} did not receive its coin notification");
+                    assert!(
+                        saw_coin_notification,
+                        "Paid customer {index} did not receive its coin notification"
+                    );
                 }
             }
 
             for mut client in customer_clients {
                 let _ = client.close(None);
             }
-        }).await;
+        })
+        .await;
 
         server_task.abort();
         worker_result.expect("Combined 100-customer/10-vendo load test task must complete");
@@ -1132,12 +1189,10 @@ mod auth_smoke_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn customer_selects_vendo_and_receives_coin_payment_notification() {
         use crate::routes::ws::customer_handler::customer_ws_handler;
-        use crate::utils::crypto::{
-            derive_vendo_session_key, encrypt_payload, vendo_auth_proof,
-        };
+        use crate::utils::crypto::{derive_vendo_session_key, encrypt_payload, vendo_auth_proof};
         use crate::utils::db::{
-            create_session, current_timestamp, generate_browser_token, generate_secure_id,
-            get_db, get_session, init_test_db_once, register_vendo, Session, RATES_TABLE,
+            RATES_TABLE, Session, create_session, current_timestamp, generate_browser_token,
+            generate_secure_id, get_db, get_session, init_test_db_once, register_vendo,
         };
 
         init_test_db_once();
@@ -1157,8 +1212,7 @@ mod auth_smoke_tests {
 
         let mut vendos = Vec::new();
         for index in 0..2 {
-            let (vendo, _) = register_vendo(&format!("Flow-{index}-{}", &test_id[..8]))
-                .unwrap();
+            let (vendo, _) = register_vendo(&format!("Flow-{index}-{}", &test_id[..8])).unwrap();
             let verifier = crate::utils::db::get_vendo_auth_verifier(&vendo.vendo_id)
                 .unwrap()
                 .expect("Registered vendo must have an authentication verifier");
@@ -1202,10 +1256,16 @@ mod auth_smoke_tests {
             let mut vendo_clients = Vec::new();
             for (vendo, verifier) in &vendos {
                 let (mut client, _) = connect(format!("{url}/ws/vendo")).unwrap();
-                client.send(Message::Text(serde_json::json!({
-                    "type": "HELLO",
-                    "vendo_id": vendo.vendo_id,
-                }).to_string().into())).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "type": "HELLO",
+                            "vendo_id": vendo.vendo_id,
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .unwrap();
 
                 let challenge_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
@@ -1220,17 +1280,22 @@ mod auth_smoke_tests {
                 let challenge: [u8; 32] = challenge_bytes.try_into().unwrap();
                 let proof = vendo_auth_proof(verifier, &vendo.vendo_id, &challenge).unwrap();
 
-                client.send(Message::Text(serde_json::json!({
-                    "type": "AUTH",
-                    "proof": STANDARD.encode(proof),
-                }).to_string().into())).unwrap();
+                client
+                    .send(Message::Text(
+                        serde_json::json!({
+                            "type": "AUTH",
+                            "proof": STANDARD.encode(proof),
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .unwrap();
 
                 let auth_text = match client.read().unwrap() {
                     Message::Text(text) => text.to_string(),
                     other => panic!("Expected vendo AUTH_OK, received {other:?}"),
                 };
-                let auth_json: serde_json::Value =
-                    serde_json::from_str(&auth_text).unwrap();
+                let auth_json: serde_json::Value = serde_json::from_str(&auth_text).unwrap();
                 assert_eq!(auth_json["type"], "AUTH_OK");
 
                 let session_key =
@@ -1240,10 +1305,16 @@ mod auth_smoke_tests {
 
             // Authenticate the browser and verify it is offered both online vendos.
             let (mut customer, _) = connect(format!("{url}/ws/customer")).unwrap();
-            customer.send(Message::Text(serde_json::json!({
-                "type": "ACK",
-                "value": browser_token,
-            }).to_string().into())).unwrap();
+            customer
+                .send(Message::Text(
+                    serde_json::json!({
+                        "type": "ACK",
+                        "value": browser_token,
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .unwrap();
 
             let auth_text = match customer.read().unwrap() {
                 Message::Text(text) => text.to_string(),
@@ -1267,7 +1338,9 @@ mod auth_smoke_tests {
                 .expect("VENDO_OPTIONS must include an available array");
             for (vendo, _) in &vendos {
                 assert!(
-                    available.iter().any(|option| option["vendo_id"] == vendo.vendo_id),
+                    available
+                        .iter()
+                        .any(|option| option["vendo_id"] == vendo.vendo_id),
                     "Expected test vendo {} to be available",
                     vendo.vendo_id
                 );
@@ -1275,10 +1348,16 @@ mod auth_smoke_tests {
 
             // Select the first vendo through the actual customer WebSocket.
             let selected_vendo_id = vendo_clients[0].1.clone();
-            customer.send(Message::Text(serde_json::json!({
-                "type": "SELECT_VENDO",
-                "vendo_id": selected_vendo_id,
-            }).to_string().into())).unwrap();
+            customer
+                .send(Message::Text(
+                    serde_json::json!({
+                        "type": "SELECT_VENDO",
+                        "vendo_id": selected_vendo_id,
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .unwrap();
 
             let assigned_text = match customer.read().unwrap() {
                 Message::Text(text) => text.to_string(),
@@ -1298,12 +1377,19 @@ mod auth_smoke_tests {
                 "amount": 10,
                 "pulse_count": 1,
                 "device_timestamp": 1,
-            }).to_string();
+            })
+            .to_string();
             let encrypted = encrypt_payload(&payment, session_key).unwrap();
-            vendo_client.send(Message::Text(serde_json::json!({
-                "type": "ENCRYPTED",
-                "payload": STANDARD.encode(encrypted),
-            }).to_string().into())).unwrap();
+            vendo_client
+                .send(Message::Text(
+                    serde_json::json!({
+                        "type": "ENCRYPTED",
+                        "payload": STANDARD.encode(encrypted),
+                    })
+                    .to_string()
+                    .into(),
+                ))
+                .unwrap();
 
             let payment_response_text = match vendo_client.read().unwrap() {
                 Message::Text(text) => text.to_string(),
@@ -1327,8 +1413,7 @@ mod auth_smoke_tests {
                 Message::Text(text) => text.to_string(),
                 other => panic!("Expected customer coin notification, received {other:?}"),
             };
-            let notification: serde_json::Value =
-                serde_json::from_str(&notification_text).unwrap();
+            let notification: serde_json::Value = serde_json::from_str(&notification_text).unwrap();
             assert_eq!(notification["type"], "coin");
             assert_eq!(notification["value"], 10);
             assert_eq!(notification["time"], 60);
@@ -1337,7 +1422,8 @@ mod auth_smoke_tests {
             for (mut client, _, _) in vendo_clients {
                 let _ = client.close(None);
             }
-        }).await;
+        })
+        .await;
 
         server_task.abort();
         worker_result.expect("Customer-to-vendo payment flow must complete");
@@ -1347,5 +1433,4 @@ mod auth_smoke_tests {
             .expect("Customer session must remain available");
         assert_eq!(credited.remaining_seconds, 160);
     }
-
 }

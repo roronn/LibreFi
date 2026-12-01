@@ -277,7 +277,7 @@ function User() {
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
                 <h1 className="text-2xl font-extrabold tracking-tight">
-                    <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">{String.fromCodePoint(0xA74D)}</span>p</span><span className="ml-1">PisoWifi</span>
+                    <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSnop</span><span className="ml-1">PisoWifi</span>
                 </h1>
 
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground/70">

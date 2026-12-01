@@ -1,5 +1,6 @@
 use crate::network::server::{Request, Response, Server};
 use crate::utils::db::{ACCESS_POINTS_TABLE, current_timestamp, generate_secure_id, get_db};
+use crate::utils::network_config::load_network_config;
 use redb::{ReadableDatabase, ReadableTable};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
@@ -88,6 +89,22 @@ fn validate_access_point(name: &str, ip: &str, location: &str) -> Result<(), Str
         .map_err(|_| "Access point IP must be a valid IPv4 address".to_string())?;
     if address.is_unspecified() || address.is_loopback() || address.is_multicast() || address == Ipv4Addr::BROADCAST {
         return Err("Access point IP must be a usable IPv4 address".to_string());
+    }
+
+    let network_config = load_network_config();
+    let gateway: Ipv4Addr = network_config.portal_ip.parse()
+        .map_err(|_| "Configured LAN gateway address is invalid".to_string())?;
+    let mask: Ipv4Addr = network_config.lan_netmask.parse()
+        .map_err(|_| "Configured LAN subnet mask is invalid".to_string())?;
+    let mask_bits = u32::from(mask);
+    let address_bits = u32::from(address);
+    let network_bits = u32::from(gateway) & mask_bits;
+    let broadcast_bits = network_bits | !mask_bits;
+    if (address_bits & mask_bits) != network_bits || address_bits == network_bits || address_bits == broadcast_bits {
+        return Err("Access point IP must be a usable address within the configured LibreFi LAN subnet".to_string());
+    }
+    if address == gateway {
+        return Err("Access point IP cannot be the LibreFi gateway address".to_string());
     }
 
     Ok(())

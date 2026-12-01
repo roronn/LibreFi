@@ -9,6 +9,7 @@ import {
     SunMoonIcon,
     Shuffle,
     Activity,
+    Wifi,
 } from "lucide-react";
 import { cn } from "#lib/utils";
 import { Button } from "#components/ui/button";
@@ -27,6 +28,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
         { path: "/system-health", icon: Activity, label: "System Health" },
         { path: "/users", icon: MonitorSmartphone, label: "Users" },
         { path: "/vendos", icon: Cpu, label: "Vendos" },
+        { path: "/access-points", icon: Wifi, label: "Access Points" },
         { path: "/vouch_rates", icon: PhilippinePeso, label: "Vouch & Rates" },
         { path: "/settings", icon: Cog, label: "Settings" }
     ];
@@ -36,6 +38,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
         "/system-health": ["System Health", "Monitor device resources, LibreFi services, and WAN connectivity."],
         "/users": ["Users", "Manage and monitor user accounts and information."],
         "/vendos": ["Vendos", "Register, monitor, enable, and manage individual coin vendos."],
+        "/access-points": ["Access Points", "Register and manage external AP inventory connected to the LibreFi LAN."],
         "/vouch_rates": ["Vouchers & Rates", "Create and manage access vouchers, rates, and pricing options."],
         "/settings": ["Settings", "Manage system configurations, WiFi access points, and quality of service."],
     }

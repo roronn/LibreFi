@@ -48,8 +48,17 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         .parse()
         .map_err(|_| "Portal IP must be a valid IPv4 address".to_string())?;
 
-    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() || ip == Ipv4Addr::BROADCAST {
-        return Err("Portal IP must be a usable LAN IPv4 address".to_string());
+    // The captive portal currently configures the LAN as /24, so .0 and .255
+    // are the network and broadcast addresses rather than usable host addresses.
+    let last_octet = ip.octets()[3];
+    if ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_multicast()
+        || ip == Ipv4Addr::BROADCAST
+        || last_octet == 0
+        || last_octet == 255
+    {
+        return Err("Portal IP must be a usable host address in the configured /24 LAN".to_string());
     }
 
     if config.portal_dns_port == 0 {
@@ -130,6 +139,16 @@ mod tests {
 
         config = NetworkConfig::default();
         config.portal_ip = "not-an-ip".to_string();
+        assert!(validate_network_config(&config).is_err());
+    }
+
+    #[test]
+    fn network_configuration_rejects_lan_network_and_broadcast_addresses() {
+        let mut config = NetworkConfig::default();
+        config.portal_ip = "192.168.1.0".to_string();
+        assert!(validate_network_config(&config).is_err());
+
+        config.portal_ip = "192.168.1.255".to_string();
         assert!(validate_network_config(&config).is_err());
     }
 

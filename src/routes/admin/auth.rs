@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use redb::{ReadableDatabase, ReadableTable};
-use super::LAN_SUBNET;
+use crate::utils::network_config::load_network_config;
 
 const SESSION_SECONDS: u64 = 12 * 60 * 60;
 const SESSION_COOKIE: &str = "librefi_admin_session";
@@ -19,7 +19,20 @@ fn now() -> u64 {
 }
 
 fn is_allowed_admin_ip(ip: &str) -> bool {
-    ip == "127.0.0.1" || ip == "::1" || ip.starts_with(LAN_SUBNET)
+    if ip == "127.0.0.1" || ip == "::1" {
+        return true;
+    }
+
+    let Ok(client_ip) = ip.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let Ok(portal_ip) = load_network_config().portal_ip.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+
+    let client = client_ip.octets();
+    let portal = portal_ip.octets();
+    client[..3] == portal[..3]
 }
 
 fn is_same_origin(req: &Request) -> bool {

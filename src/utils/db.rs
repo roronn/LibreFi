@@ -300,6 +300,9 @@ pub const CUSTOMERS_TABLE: TableDefinition<&str, &str> =
 // Multi-vendo registry and payment tables
 pub const VENDOS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("vendos");
 
+// Registered external access points are managed as installation inventory.
+pub const ACCESS_POINTS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("access_points");
+
 pub const VENDO_CREDENTIALS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_credentials");
 
@@ -344,6 +347,7 @@ pub fn init_db(db_path: &str) {
 
         // Multi-vendo tables
         let _ = write_txn.open_table(VENDOS_TABLE).unwrap();
+        let _ = write_txn.open_table(ACCESS_POINTS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_CREDENTIALS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use redb::{ReadableDatabase, ReadableTable};
-use crate::utils::network_config::load_network_config;
+use crate::utils::network_config::active_network_config;
 
 const SESSION_SECONDS: u64 = 12 * 60 * 60;
 const SESSION_COOKIE: &str = "librefi_admin_session";
@@ -26,7 +26,7 @@ fn is_allowed_admin_ip(ip: &str) -> bool {
     let Ok(client_ip) = ip.parse::<std::net::Ipv4Addr>() else {
         return false;
     };
-    let Ok(portal_ip) = load_network_config().portal_ip.parse::<std::net::Ipv4Addr>() else {
+    let Ok(portal_ip) = active_network_config().portal_ip.parse::<std::net::Ipv4Addr>() else {
         return false;
     };
 

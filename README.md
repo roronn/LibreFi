@@ -260,6 +260,20 @@ Open a browser from a device connected to the router's LAN and navigate to `http
 
 ---
 
+### OpenWrt Management (LuCI)
+
+LibreFi serves the captive portal and Admin panel on HTTP port **80**. When LibreFi starts on OpenWrt, it checks for the native `uhttpd` service and moves its HTTP listener to **8081** so LuCI does not conflict with LibreFi. The setting is saved in OpenWrt's `uhttpd` UCI configuration and only restarts `uhttpd` when a change is needed.
+
+Open LuCI at:
+
+```text
+http://10.0.0.1:8081/cgi-bin/luci/
+```
+
+This changes only LuCI's HTTP listener; it does not open LuCI to the WAN firewall or alter HTTPS settings. The Admin menu's **OpenWrt Management** link uses this address. If LuCI/uhttpd is not installed, LibreFi skips this step.
+
+---
+
 ## Step 4 — Admin Access
 
 The admin panel is at `http://10.0.0.1/admin` (or your router's LAN IP).

@@ -60,8 +60,11 @@ pub fn setup_captive_portal(
     lan_iface: &str,
     wan_iface: &str,
     portal_ip: &str,
+    lan_netmask: &str,
     portal_dns_port: &str,
+    upstream_dns: &[String],
 ) {
+    let upstream_dns_csv = upstream_dns.join(",");
     let sysupgrade_script = r#"
         if ! grep -q '/opt/librefi/data.redb' /etc/sysupgrade.conf 2>/dev/null; then
             echo '/opt/librefi/data.redb' >> /etc/sysupgrade.conf
@@ -73,14 +76,15 @@ pub fn setup_captive_portal(
         current_ip=$(uci -q get network.lan.ipaddr)
         current_mask=$(uci -q get network.lan.netmask)
         
-        if [ "$current_ip" != "{0}" ] || [ "$current_mask" != "255.255.255.0" ]; then
+        if [ "$current_ip" != "{0}" ] || [ "$current_mask" != "{1}" ]; then
             uci set network.lan.ipaddr='{0}'
-            uci set network.lan.netmask='255.255.255.0'
+            uci set network.lan.netmask='{1}'
             uci commit network
             /etc/init.d/network reload
         fi
         "#,
-        portal_ip
+        portal_ip,
+        lan_netmask
     );
     let _ = run_sh_cmd(&lan_ip_script, true);
 
@@ -133,7 +137,15 @@ pub fn setup_captive_portal(
         done
 
         uci -q delete dhcp.lan.dhcp_option
-        uci add_list dhcp.lan.dhcp_option='6,8.8.8.8,{1}'
+        uci add_list dhcp.lan.dhcp_option='6,{1}'
+        uci set dhcp.@dnsmasq[0].port='{0}'
+        uci -q delete dhcp.@dnsmasq[0].server
+        oldifs=$IFS
+        IFS=','
+        for dns in "{2}"; do
+            [ -n "$dns" ] && uci add_list dhcp.@dnsmasq[0].server="$dns"
+        done
+        IFS=$oldifs
         uci -q delete dhcp.@dnsmasq[0].address
 
         # Google / Android
@@ -173,10 +185,10 @@ pub fn setup_captive_portal(
         uci add_list dhcp.@dnsmasq[0].address='/conn1.samsung.com/{1}'
         uci add_list dhcp.@dnsmasq[0].address='/conn2.samsung.com/{1}'
 
-        uci commit dhcp
-        /etc/init.d/dnsmasq restart
+        uci commit dhcp || exit 1
+        /etc/init.d/dnsmasq restart || exit 1
         "#,
-        portal_dns_port, portal_ip
+        portal_dns_port, portal_ip, upstream_dns_csv
     );
     let _ = run_sh_cmd(&dnsmasq_script, true);
 
@@ -201,6 +213,8 @@ pub fn setup_captive_portal(
         (format!(r#"nft add rule inet librefi captive_mangle iifname "{}" meta mark set 99"#, lan_iface), false),
         
         (r#"nft add chain inet librefi captive_nat { type nat hook prerouting priority -100 \; }"#.to_string(), false),
+        (format!(r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "{}:{}""#, lan_iface, portal_ip, portal_dns_port), false),
+        (format!(r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "{}:{}""#, lan_iface, portal_ip, portal_dns_port), false),
         (format!(r#"nft add rule inet librefi captive_nat iifname "{}" meta mark 99 tcp dport 80 dnat ip to "{}""#, lan_iface, portal_ip), false),
         
         (r#"nft add chain inet librefi captive_forward { type filter hook forward priority 0 \; }"#.to_string(), false),

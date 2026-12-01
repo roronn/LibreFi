@@ -178,6 +178,7 @@ pub fn setup_captive_portal(
         uci set dhcp.lan.start='{3}'
         uci set dhcp.lan.limit='{4}'
         uci set dhcp.@dnsmasq[0].port='{0}'
+        uci set dhcp.@dnsmasq[0].noresolv='1'
         uci -q delete dhcp.@dnsmasq[0].server || true
         {2}
         uci -q delete dhcp.@dnsmasq[0].address || true

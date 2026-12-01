@@ -207,6 +207,51 @@ fn test_sales_monitoring_monthly_report() {
 
 
 #[test]
+fn test_external_access_point_registry_lifecycle() {
+    let base_url = format!("{BASE_URL}/api/admin/access-points");
+    let created = admin_post(&base_url, json!({
+        "name": format!("AP Test {}", rand::random::<u32>()),
+        "ip": "192.0.2.10",
+        "location": "Test room",
+        "enabled": true
+    })).expect("Failed to register external access point");
+    assert_eq!(created.status(), 201);
+    let created_json: Value = created.into_json().expect("Invalid access point registration response");
+    let ap_id = created_json["access_point"]["ap_id"].as_str()
+        .expect("Missing access point ID").to_string();
+
+    let list_payload = query_payload(json!({"action": "get"}));
+    let list_url = format!("{base_url}?payload={}", query_string(&list_payload));
+    let listed: Value = admin_get(&list_url).expect("Failed to list access points")
+        .into_json().expect("Invalid access point list");
+    assert!(listed["access_points"].as_array().unwrap()
+        .iter().any(|item| item["ap_id"] == ap_id && item["ip"] == "192.0.2.10"));
+
+    let duplicate = admin_post(&base_url, json!({
+        "name": "Duplicate AP",
+        "ip": "192.0.2.10",
+        "location": "",
+        "enabled": true
+    }));
+    assert!(matches!(duplicate, Err(ureq::Error::Status(409, _))));
+
+    let updated = admin_put(&base_url, json!({
+        "ap_id": ap_id,
+        "name": "Updated AP",
+        "ip": "192.0.2.11",
+        "location": "Second floor",
+        "enabled": false
+    })).expect("Failed to update access point");
+    assert_eq!(updated.status(), 200);
+
+    let deleted = admin_delete(&base_url, json!({"ap_id": ap_id}))
+        .expect("Failed to remove access point");
+    assert_eq!(deleted.status(), 200);
+    let deleted_json: Value = deleted.into_json().expect("Invalid access point deletion response");
+    assert_eq!(deleted_json["deleted"], true);
+}
+
+#[test]
 fn test_network_settings_validation_and_persistence() {
     let base_url = format!("{BASE_URL}/api/admin/network");
     let get_payload = query_payload(json!({"action": "get"}));

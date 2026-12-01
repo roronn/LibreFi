@@ -4,37 +4,61 @@ use crate::utils::db::{get_db, User, USERS_TABLE, CONFIG_TABLE};
 use redb::{ReadableDatabase, ReadableTable};
 use std::time::SystemTime;
 
-pub fn detect_wan_iface() -> String {
-    if let Ok(out) = Command::new("sh")
-        .arg("-c")
-        .arg("iw dev 2>/dev/null | awk '/Interface/{iface=$2} /type managed/{print iface}'")
-        .output()
-    {
-        let iface = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !iface.is_empty() {
-            let first = iface.lines().next().unwrap_or("").trim().to_string();
-            if !first.is_empty() {
-                return first;
-            }
+pub fn detect_wan_iface(lan_iface: &str) -> Result<String, String> {
+    let candidates = [
+        ("ubus", vec!["call", "network.interface.wan", "status"]),
+        ("uci", vec!["-q", "get", "network.wan.device"]),
+        ("uci", vec!["-q", "get", "network.wan.ifname"]),
+    ];
+
+    for (program, args) in candidates {
+        let Ok(output) = Command::new(program).args(args).output() else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
         }
-    }
-    for key in &["network.wan.ifname", "network.wan.device"] {
-        if let Ok(out) = Command::new("uci")
-            .arg("-q")
-            .arg("get")
-            .arg(key)
-            .output()
-        {
-            let iface = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !iface.is_empty() {
-                return iface;
-            }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let candidate = if program == "ubus" {
+            Command::new("sh")
+                .arg("-c")
+                .arg("jsonfilter -e '@.l3_device' 2>/dev/null")
+                .stdin(std::process::Stdio::piped())
+                .output()
+                .ok()
+                .map(|result| String::from_utf8_lossy(&result.stdout).trim().to_string())
+                .filter(|value| !value.is_empty())
+                .unwrap_or_default()
+        } else {
+            stdout.lines().next().unwrap_or("").trim().to_string()
+        };
+
+        if !candidate.is_empty() && candidate != lan_iface && interface_exists(&candidate) {
+            return Ok(candidate);
         }
     }
 
-    // Hardcoded fallback
-    eprintln!("[WARN] Could not detect WAN interface — defaulting to phy0-sta0");
-    "phy0-sta0".to_string()
+    if let Ok(output) = Command::new("sh")
+        .arg("-c")
+        .arg("ip -4 route show default 2>/dev/null | awk 'NR==1 {for (i=1; i<=NF; i++) if ($i==\"dev\") {print $(i+1); exit}}'")
+        .output()
+    {
+        let candidate = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !candidate.is_empty() && candidate != lan_iface && interface_exists(&candidate) {
+            return Ok(candidate);
+        }
+    }
+
+    Err("Unable to detect a WAN interface distinct from the configured LAN. Set the WAN interface explicitly in Admin > Settings.".to_string())
+}
+
+fn interface_exists(name: &str) -> bool {
+    Command::new("ip")
+        .args(["link", "show", "dev", name])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
 }
 
 pub fn run_sh_cmd(cmd: &str, ignore_errors: bool) -> Result<(), String> {

@@ -175,6 +175,32 @@ pub fn active_network_config() -> NetworkConfig {
         .unwrap_or_else(load_network_config)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NetworkApplyStatus {
+    pub status: String,
+    pub message: String,
+    pub updated_at: u64,
+}
+
+pub fn load_network_apply_status() -> Option<NetworkApplyStatus> {
+    let db = get_db();
+    let read_txn = db.begin_read().ok()?;
+    let table = read_txn.open_table(CONFIG_TABLE).ok()?;
+    let value = table.get("network_apply_status").ok()??;
+    serde_json::from_str(value.value()).ok()
+}
+
+pub fn save_network_apply_status(status: &NetworkApplyStatus) -> Result<(), String> {
+    let json = serde_json::to_string(status).map_err(|error| error.to_string())?;
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    {
+        let mut table = write_txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+        table.insert("network_apply_status", json.as_str()).map_err(|error| error.to_string())?;
+    }
+    write_txn.commit().map_err(|error| error.to_string())
+}
+
 pub fn save_network_config(config: &NetworkConfig) -> Result<(), String> {
     validate_network_config(config)?;
     let json = serde_json::to_string(config).map_err(|error| error.to_string())?;

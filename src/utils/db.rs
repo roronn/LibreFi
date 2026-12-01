@@ -323,12 +323,25 @@ pub const VENDO_SEQUENCES_TABLE: TableDefinition<&str, &str> =
 pub const VENDO_RESERVATIONS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_reservations");
 
+#[cfg(unix)]
+fn restrict_database_file_permissions(db_path: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn restrict_database_file_permissions(_db_path: &str) -> std::io::Result<()> {
+    Ok(())
+}
+
 pub fn init_db(db_path: &str) {
     if let Some(parent) = std::path::Path::new(db_path).parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent).expect("Failed to create database directory");
     }
 
     let db = Database::create(db_path).expect("Failed to create database");
+    restrict_database_file_permissions(db_path)
+        .expect("Failed to restrict database file permissions");
 
     let write_txn = db.begin_write().unwrap();
     {
@@ -3632,3 +3645,27 @@ mod session_logic_tests {
     }
 
 }
+
+#[cfg(test)]
+mod database_permission_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn database_file_permissions_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = std::env::temp_dir().join(format!(
+            "librefi-db-permissions-{}.redb",
+            generate_secure_id().expect("secure test filename")
+        ));
+        std::fs::write(&path, b"test").expect("create test database file");
+        restrict_database_file_permissions(path.to_str().unwrap())
+            .expect("restrict database file permissions");
+
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        std::fs::remove_file(path).expect("remove test database file");
+    }
+}
+

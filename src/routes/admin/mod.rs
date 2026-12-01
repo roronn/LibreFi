@@ -8,6 +8,7 @@ pub mod users;
 pub mod vouchers;
 pub mod vendos;
 pub mod wifi;
+pub mod network;
 
 use crate::network::server::Server;
 use dashboard::handle_dashboard;
@@ -19,6 +20,7 @@ use users::handle_users;
 use vouchers::handle_vouchers;
 use wifi::handle_wifi;
 use vendos::handle_vendos;
+use network::handle_network;
 
 pub const LAN_SUBNET: &str = "10.0.";
 
@@ -33,4 +35,5 @@ pub fn admin(server: &mut Server) {
     handle_sales_monitoring(server);
     handle_system_health(server);
     handle_vendos(server);
+    handle_network(server);
 }

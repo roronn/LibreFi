@@ -12,7 +12,7 @@ import {
     PlayIcon,
     Ticket
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { UserType } from ".././types/user";
 import { toast } from "#components/ui/toast";
 import {
@@ -24,33 +24,6 @@ import {
 function User() {
     const [user, setUser] = useState<UserType>();
     const [status, setStatus] = useState("--");
-
-    useEffect(() => {
-        const savedVoucher = localStorage.getItem("librefi_last_voucher") || "";
-        if (!savedVoucher) return;
-
-
-        void (async () => {
-            try {
-                const response = await fetch("/api/voucher/recovery-status", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ code: savedVoucher })
-                });
-
-                if (!response.ok) return;
-                const data = await response.json();
-                const recoveryStatus = typeof data.status === "string" ? data.status : "";
-
-                if (["invalid", "superseded"].includes(recoveryStatus)) {
-                    localStorage.removeItem("librefi_last_voucher");
-                }
-                // Keep the reminder for expired vouchers; it does not reactivate a session.
-            } catch {
-                // Keep showing the locally saved reminder if the status check is unavailable.
-            }
-        })();
-    }, []);
 
     const init = useCallback(async () => {
         let savedToken = localStorage.getItem("librefi_browser_token");
@@ -132,69 +105,9 @@ function User() {
         }
     }, []);
 
-    // React StrictMode can replay mount effects during development.
-    // Keep customer identity recovery and /api/init single-flight so two
-    // simultaneous attempts cannot both reuse a revoked IndexedDB key.
-    const initInFlight = useRef<Promise<void> | null>(null);
-
     useEffect(() => {
-        if (initInFlight.current) return;
-
-        const pending = init();
-        initInFlight.current = pending;
-        void pending.finally(() => {
-            if (initInFlight.current === pending) {
-                initInFlight.current = null;
-            }
-        });
+        init();
     }, [init]);
-
-    useEffect(() => {
-        const browserToken = user?.browser_token;
-        if (!browserToken || !/^[0-9a-fA-F]{64}$/.test(browserToken)) return;
-
-        let stopped = false;
-        let socket: WebSocket | null = null;
-        let reconnectTimer: number | null = null;
-        let heartbeatTimer: number | null = null;
-
-        const connect = () => {
-            if (stopped) return;
-
-            const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-            socket = new WebSocket(`${protocol}//${window.location.host}/ws/session`);
-
-            socket.onopen = () => {
-                if (!socket || socket.readyState !== WebSocket.OPEN) return;
-                socket.send(JSON.stringify({ type: "ACK", value: browserToken }));
-
-                heartbeatTimer = window.setInterval(() => {
-                    if (socket?.readyState === WebSocket.OPEN) {
-                        socket.send(JSON.stringify({ type: "ping" }));
-                    }
-                }, 20000);
-            };
-
-            socket.onclose = () => {
-                if (heartbeatTimer !== null) {
-                    window.clearInterval(heartbeatTimer);
-                    heartbeatTimer = null;
-                }
-                if (!stopped) reconnectTimer = window.setTimeout(connect, 2000);
-            };
-
-            socket.onerror = () => socket?.close();
-        };
-
-        connect();
-
-        return () => {
-            stopped = true;
-            if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-            if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
-            socket?.close();
-        };
-    }, [user?.browser_token]);
 
     useEffect(() => {
         (async () => {
@@ -408,7 +321,7 @@ function User() {
                     </div>
                 </nav>
                 <footer className="text-center mt-8 text-xs text-foreground/50">
-                    {'\u00A9'}2026 LibreFi by @nel003
+                    Ã‚Â©2026 LibreFi by @nel003
                 </footer>
             </main>
         </div>

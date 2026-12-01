@@ -1,5 +1,5 @@
 use crate::network::server::Server;
-use crate::utils::network_config::{load_network_config, save_network_config, NetworkConfig};
+use crate::utils::network_config::{load_network_config, load_network_apply_status, save_network_config, NetworkConfig};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -36,7 +36,9 @@ pub fn handle_network(server: &mut Server) {
         }
 
         res.status = 200;
-        res.body = serde_json::to_vec(&load_network_config()).unwrap_or_else(|_| b"{}".to_vec());
+        let mut response = serde_json::to_value(load_network_config()).unwrap_or_else(|_| json!({}));
+        response["apply_status"] = serde_json::to_value(load_network_apply_status()).unwrap_or(serde_json::Value::Null);
+        res.body = serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec());
         res.content_type = "application/json".to_string();
     });
 

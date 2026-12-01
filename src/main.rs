@@ -29,12 +29,17 @@ fn main() {
     #[cfg(not(windows))]
     {
         utils::db::init_db("/etc/librefi/data.redb");
-        let wan_iface = utils::setup_captive_portal::detect_wan_iface();
+        let network_config = utils::network_config::load_network_config();
+        let wan_iface = if network_config.wan_iface.is_empty() {
+            utils::setup_captive_portal::detect_wan_iface()
+        } else {
+            network_config.wan_iface.clone()
+        };
         utils::setup_captive_portal::setup_captive_portal(
-            "br-lan",
+            &network_config.lan_iface,
             &wan_iface,
-            "10.0.0.1",
-            "5353",
+            &network_config.portal_ip,
+            &network_config.portal_dns_port.to_string(),
         );
         utils::setup_captive_portal::authorize_active_users();
         utils::setup_captive_portal::restore_qos_settings();

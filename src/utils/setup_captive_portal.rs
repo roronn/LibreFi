@@ -107,8 +107,8 @@ pub fn setup_captive_portal(
         .join("\n");
     let sysupgrade_script = r#"
         set -e
-        if ! grep -q '/opt/librefi/data.redb' /etc/sysupgrade.conf 2>/dev/null; then
-            echo '/opt/librefi/data.redb' >> /etc/sysupgrade.conf
+        if ! grep -q '/etc/librefi/data.redb' /etc/sysupgrade.conf 2>/dev/null; then
+            echo '/etc/librefi/data.redb' >> /etc/sysupgrade.conf
         fi
     "#;
     run_sh_cmd(sysupgrade_script, false)?;

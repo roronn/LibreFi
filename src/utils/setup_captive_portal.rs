@@ -107,8 +107,8 @@ pub fn setup_captive_portal(
 
         # Remove unsafe legacy rules. Keep OpenWrt's normal trusted-LAN policy.
         for rule_name in Allow-LibreFi-Admin-WAN Allow-SSH-WAN Drop-SSH-LAN; do
-            for section in $(uci -q show firewall | sed -n "/\\.name='\$rule_name'/s/^firewall\\.\\([^\\.]*\\)\\.name=.*/\\1/p"); do
-                uci -q delete "firewall.\$section"
+            for section in $(uci -q show firewall | sed -n "/\\.name='$rule_name'/s/^firewall\\.\\([^\\.]*\\)\\.name=.*/\\1/p"); do
+                uci -q delete "firewall.$section"
                 needs_reload=1
             done
         done

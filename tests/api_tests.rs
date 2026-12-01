@@ -211,7 +211,7 @@ fn test_external_access_point_registry_lifecycle() {
     let base_url = format!("{BASE_URL}/api/admin/access-points");
     let created = admin_post(&base_url, json!({
         "name": format!("AP Test {}", rand::random::<u32>()),
-        "ip": "192.0.2.10",
+        "ip": "10.0.0.2",
         "location": "Test room",
         "enabled": true
     })).expect("Failed to register external access point");
@@ -225,11 +225,11 @@ fn test_external_access_point_registry_lifecycle() {
     let listed: Value = admin_get(&list_url).expect("Failed to list access points")
         .into_json().expect("Invalid access point list");
     assert!(listed["access_points"].as_array().unwrap()
-        .iter().any(|item| item["ap_id"] == ap_id && item["ip"] == "192.0.2.10"));
+        .iter().any(|item| item["ap_id"] == ap_id && item["ip"] == "10.0.0.2"));
 
     let duplicate = admin_post(&base_url, json!({
         "name": "Duplicate AP",
-        "ip": "192.0.2.10",
+        "ip": "10.0.0.2",
         "location": "",
         "enabled": true
     }));
@@ -238,7 +238,7 @@ fn test_external_access_point_registry_lifecycle() {
     let updated = admin_put(&base_url, json!({
         "ap_id": ap_id,
         "name": "Updated AP",
-        "ip": "192.0.2.11",
+        "ip": "10.0.0.3",
         "location": "Second floor",
         "enabled": false
     })).expect("Failed to update access point");

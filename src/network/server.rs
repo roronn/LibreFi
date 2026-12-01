@@ -341,7 +341,7 @@ fn handle_request(
     } else if is_cpd && !has_access {
         handled_cpd = true;
         res.status = 302;
-        let portal_ip = crate::utils::network_config::load_network_config().portal_ip;
+        let portal_ip = crate::utils::network_config::active_network_config().portal_ip;
         res.headers.insert(
             "Location".to_string(),
             format!("http://{}/", portal_ip),

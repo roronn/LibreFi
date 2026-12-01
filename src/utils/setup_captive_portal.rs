@@ -82,7 +82,17 @@ pub fn setup_captive_portal(
     lan_netmask: &str,
     portal_dns_port: &str,
     upstream_dns: &[String],
-) {
+) -> Result<(), String> {
+    if lan_iface == wan_iface {
+        return Err("LAN and WAN interfaces must be different".to_string());
+    }
+    if !interface_exists(lan_iface) {
+        return Err(format!("Configured LAN interface '{}' does not exist", lan_iface));
+    }
+    if !interface_exists(wan_iface) {
+        return Err(format!("Configured WAN interface '{}' does not exist", wan_iface));
+    }
+
     let upstream_dns_commands = upstream_dns
         .iter()
         .map(|dns| format!("uci add_list dhcp.@dnsmasq[0].server='{}'", dns))
@@ -93,7 +103,7 @@ pub fn setup_captive_portal(
             echo '/opt/librefi/data.redb' >> /etc/sysupgrade.conf
         fi
     "#;
-    let _ = run_sh_cmd(sysupgrade_script, true);
+    run_sh_cmd(sysupgrade_script, false)?;
     let lan_ip_script = format!(
         r#"
         current_ip=$(uci -q get network.lan.ipaddr)
@@ -109,7 +119,7 @@ pub fn setup_captive_portal(
         portal_ip,
         lan_netmask
     );
-    let _ = run_sh_cmd(&lan_ip_script, true);
+    run_sh_cmd(&lan_ip_script, false)?;
 
     // Keep LibreFi on port 80 and move OpenWrt LuCI's HTTP listener to 8081.
     // Only change uhttpd when LuCI/uhttpd is installed and the listener is not
@@ -127,7 +137,7 @@ pub fn setup_captive_portal(
             fi
         fi
     "#;
-    let _ = run_sh_cmd(luci_http_script, true);
+    run_sh_cmd(luci_http_script, false)?;
 
     let firewall_script = r#"
         needs_reload=0
@@ -145,7 +155,7 @@ pub fn setup_captive_portal(
             /etc/init.d/firewall reload || exit 1
         fi
     "#;
-    let _ = run_sh_cmd(firewall_script, true);
+    run_sh_cmd(firewall_script, false)?;
 
     let dnsmasq_script = format!(
         r#"
@@ -198,13 +208,12 @@ pub fn setup_captive_portal(
         "#,
         portal_dns_port, portal_ip, upstream_dns_commands
     );
-    let _ = run_sh_cmd(&dnsmasq_script, true);
+    run_sh_cmd(&dnsmasq_script, false)?;
 
     let is_nft = has_command("nft");
 
     if !is_nft {
-        eprintln!("nftables is not supported on this router. Captive portal will not be configured.");
-        return;
+        return Err("nftables is not supported on this router; captive portal was not configured".to_string());
     }
 
     let commands = vec![
@@ -239,9 +248,11 @@ pub fn setup_captive_portal(
     for (cmd, ignore_err) in commands {
         if let Err(e) = run_sh_cmd(&cmd, ignore_err) {
             crate::debug_eprintln!("Captive portal setup error: {}", e);
-            return;
+            return Err(e);
         }
     }
+
+    Ok(())
 }
 
 pub fn allow_mac(mac: &str) {

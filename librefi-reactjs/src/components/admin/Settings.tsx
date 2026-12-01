@@ -15,7 +15,8 @@ export default function AdminSettings() {
         ssid_5g: "", key_5g: "", disabled_5g: false, supports_5g: false
     });
     const [network, setNetwork] = useState({
-        lan_iface: "br-lan", portal_ip: "10.0.0.1", portal_dns_port: 5353, wan_iface: ""
+        lan_iface: "br-lan", portal_ip: "10.0.0.1", lan_netmask: "255.255.255.0",
+        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8", wan_iface: ""
     });
     const [loadingNetwork, setLoadingNetwork] = useState(false);
 
@@ -52,7 +53,9 @@ export default function AdminSettings() {
             setNetwork({
                 lan_iface: data.lan_iface || "br-lan",
                 portal_ip: data.portal_ip || "10.0.0.1",
+                lan_netmask: data.lan_netmask || "255.255.255.0",
                 portal_dns_port: data.portal_dns_port || 5353,
+                upstream_dns: Array.isArray(data.upstream_dns) ? data.upstream_dns.join(", ") : "1.1.1.1, 8.8.8.8",
                 wan_iface: data.wan_iface || ""
             });
         }
@@ -68,7 +71,10 @@ export default function AdminSettings() {
             const response = await fetch("/api/admin/network", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(network)
+                body: JSON.stringify({
+                    ...network,
+                    upstream_dns: network.upstream_dns.split(",").map(value => value.trim()).filter(Boolean)
+                })
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || "Failed to save network settings.");
@@ -153,8 +159,17 @@ export default function AdminSettings() {
                         <Input value={network.portal_ip} placeholder="10.0.0.1" onChange={e => setNetwork({ ...network, portal_ip: e.target.value })} />
                     </div>
                     <div className="space-y-1.5">
+                        <Label>LAN subnet mask</Label>
+                        <Input value={network.lan_netmask} placeholder="255.255.255.0" onChange={e => setNetwork({ ...network, lan_netmask: e.target.value })} />
+                    </div>
+                    <div className="space-y-1.5">
                         <Label>Portal DNS port</Label>
                         <Input type="number" min={1} max={65535} value={network.portal_dns_port} onChange={e => setNetwork({ ...network, portal_dns_port: Number(e.target.value) })} />
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label>Upstream DNS servers</Label>
+                        <Input value={network.upstream_dns} placeholder="1.1.1.1, 8.8.8.8" onChange={e => setNetwork({ ...network, upstream_dns: e.target.value })} />
+                        <p className="text-xs text-foreground/50">Enter 1–4 IPv4 addresses separated by commas.</p>
                     </div>
                     <div className="space-y-1.5">
                         <Label>WAN interface (optional)</Label>

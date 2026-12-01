@@ -102,6 +102,7 @@ pub fn setup_captive_portal(
         .collect::<Vec<_>>()
         .join("\n");
     let sysupgrade_script = r#"
+        set -e
         if ! grep -q '/opt/librefi/data.redb' /etc/sysupgrade.conf 2>/dev/null; then
             echo '/opt/librefi/data.redb' >> /etc/sysupgrade.conf
         fi
@@ -109,6 +110,7 @@ pub fn setup_captive_portal(
     run_sh_cmd(sysupgrade_script, false)?;
     let lan_ip_script = format!(
         r#"
+        set -e
         current_ip=$(uci -q get network.lan.ipaddr)
         current_mask=$(uci -q get network.lan.netmask)
         
@@ -128,6 +130,7 @@ pub fn setup_captive_portal(
     // Only change uhttpd when LuCI/uhttpd is installed and the listener is not
     // already configured, avoiding an unnecessary restart on every boot.
     let luci_http_script = r#"
+        set -e
         if uci -q get uhttpd.main >/dev/null 2>&1; then
             current=$(uci -q show uhttpd.main.listen_http 2>/dev/null)
             if ! echo "$current" | grep -q "listen_http='0.0.0.0:8081'" ||
@@ -143,6 +146,7 @@ pub fn setup_captive_portal(
     run_sh_cmd(luci_http_script, false)?;
 
     let firewall_script = r#"
+        set -e
         needs_reload=0
 
         # Remove unsafe legacy rules. Keep OpenWrt's normal trusted-LAN policy.
@@ -162,12 +166,13 @@ pub fn setup_captive_portal(
 
     let dnsmasq_script = format!(
         r#"
-        uci -q delete dhcp.lan.dhcp_option
+        set -e
+        uci -q delete dhcp.lan.dhcp_option || true
         uci add_list dhcp.lan.dhcp_option='6,{1}'
         uci set dhcp.@dnsmasq[0].port='{0}'
-        uci -q delete dhcp.@dnsmasq[0].server
+        uci -q delete dhcp.@dnsmasq[0].server || true
         {2}
-        uci -q delete dhcp.@dnsmasq[0].address
+        uci -q delete dhcp.@dnsmasq[0].address || true
 
         # Google / Android
         uci add_list dhcp.@dnsmasq[0].address='/connectivitycheck.gstatic.com/{1}'

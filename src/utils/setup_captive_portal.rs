@@ -84,6 +84,24 @@ pub fn setup_captive_portal(
     );
     let _ = run_sh_cmd(&lan_ip_script, true);
 
+    // Keep LibreFi on port 80 and move OpenWrt LuCI's HTTP listener to 8081.
+    // Only change uhttpd when LuCI/uhttpd is installed and the listener is not
+    // already configured, avoiding an unnecessary restart on every boot.
+    let luci_http_script = r#"
+        if uci -q get uhttpd.main >/dev/null 2>&1; then
+            current=$(uci -q show uhttpd.main.listen_http 2>/dev/null)
+            if ! echo "$current" | grep -q "listen_http='0.0.0.0:8081'" ||
+               ! echo "$current" | grep -Fq "listen_http='[::]:8081'"; then
+                uci -q delete uhttpd.main.listen_http
+                uci add_list uhttpd.main.listen_http='0.0.0.0:8081'
+                uci add_list uhttpd.main.listen_http='[::]:8081'
+                uci commit uhttpd
+                /etc/init.d/uhttpd restart
+            fi
+        fi
+    "#;
+    let _ = run_sh_cmd(luci_http_script, true);
+
     let firewall_script = r#"
         needs_reload=0
 

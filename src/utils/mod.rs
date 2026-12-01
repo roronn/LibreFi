@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod customer_identity;
 pub mod cmds;
 pub mod setup_captive_portal;
+pub mod network_config;
 
 #[macro_export]
 macro_rules! debug_println {

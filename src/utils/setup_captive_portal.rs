@@ -64,7 +64,11 @@ pub fn setup_captive_portal(
     portal_dns_port: &str,
     upstream_dns: &[String],
 ) {
-    let upstream_dns_csv = upstream_dns.join(",");
+    let upstream_dns_commands = upstream_dns
+        .iter()
+        .map(|dns| format!("uci add_list dhcp.@dnsmasq[0].server='{}'", dns))
+        .collect::<Vec<_>>()
+        .join("\n");
     let sysupgrade_script = r#"
         if ! grep -q '/opt/librefi/data.redb' /etc/sysupgrade.conf 2>/dev/null; then
             echo '/opt/librefi/data.redb' >> /etc/sysupgrade.conf
@@ -126,26 +130,11 @@ pub fn setup_captive_portal(
 
     let dnsmasq_script = format!(
         r#"
-        idx=0
-        while uci -q get dhcp.@dnsmasq[$idx] >/dev/null; do
-            port=$(uci -q get dhcp.@dnsmasq[$idx].port)
-            if [ "$port" = "{0}" ]; then
-                uci delete dhcp.@dnsmasq[$idx]
-            else
-                idx=$((idx+1))
-            fi
-        done
-
         uci -q delete dhcp.lan.dhcp_option
         uci add_list dhcp.lan.dhcp_option='6,{1}'
         uci set dhcp.@dnsmasq[0].port='{0}'
         uci -q delete dhcp.@dnsmasq[0].server
-        oldifs=$IFS
-        IFS=','
-        for dns in "{2}"; do
-            [ -n "$dns" ] && uci add_list dhcp.@dnsmasq[0].server="$dns"
-        done
-        IFS=$oldifs
+        {2}
         uci -q delete dhcp.@dnsmasq[0].address
 
         # Google / Android
@@ -188,7 +177,7 @@ pub fn setup_captive_portal(
         uci commit dhcp || exit 1
         /etc/init.d/dnsmasq restart || exit 1
         "#,
-        portal_dns_port, portal_ip, upstream_dns_csv
+        portal_dns_port, portal_ip, upstream_dns_commands
     );
     let _ = run_sh_cmd(&dnsmasq_script, true);
 

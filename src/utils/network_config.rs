@@ -194,7 +194,7 @@ mod tests {
         let legacy = r#"{"lan_iface":"br-lan","portal_ip":"10.0.0.1","portal_dns_port":5353,"wan_iface":""}"#;
         let config: NetworkConfig = serde_json::from_str(legacy).expect("legacy config should deserialize");
         assert_eq!(config.lan_netmask, "255.255.255.0");
-        assert_eq!(config.upstream_dns, vec!["1.1.1.1", "8.8.8.8"]);
+        assert_eq!(config.upstream_dns, vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]);
         assert!(validate_network_config(&config).is_ok());
     }
 

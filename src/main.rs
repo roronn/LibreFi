@@ -33,26 +33,41 @@ fn main() {
     {
         utils::db::init_db("/etc/librefi/data.redb");
         let network_config = utils::network_config::initialize_network_config();
-        let wan_iface = if network_config.wan_iface.is_empty() {
-            utils::setup_captive_portal::detect_wan_iface(&network_config.lan_iface)
-        } else {
-            Ok(network_config.wan_iface.clone())
-        };
+        let apply_result = (|| -> Result<(), String> {
+            let wan_iface = if network_config.wan_iface.is_empty() {
+                utils::setup_captive_portal::detect_wan_iface(&network_config.lan_iface)?
+            } else {
+                network_config.wan_iface.clone()
+            };
 
-        match wan_iface {
-            Ok(wan_iface) => {
-                if let Err(error) = utils::setup_captive_portal::setup_captive_portal(
-                    &network_config.lan_iface,
-                    &wan_iface,
-                    &network_config.portal_ip,
-                    &network_config.lan_netmask,
-                    &network_config.portal_dns_port.to_string(),
-                    &network_config.upstream_dns,
-                ) {
-                    eprintln!("Captive portal setup failed: {}", error);
+            utils::setup_captive_portal::setup_captive_portal(
+                &network_config.lan_iface,
+                &wan_iface,
+                &network_config.portal_ip,
+                &network_config.lan_netmask,
+                &network_config.portal_dns_port.to_string(),
+                &network_config.upstream_dns,
+            )
+        })();
+
+        let apply_status = match apply_result {
+            Ok(()) => utils::network_config::NetworkApplyStatus {
+                status: "applied".to_string(),
+                message: "LAN, WAN, DHCP, DNS, captive portal and firewall setup completed.".to_string(),
+                updated_at: utils::db::current_timestamp() as u64,
+            },
+            Err(error) => {
+                eprintln!("Captive portal setup failed; network settings were not fully applied: {}", error);
+                utils::network_config::NetworkApplyStatus {
+                    status: "failed".to_string(),
+                    message: error,
+                    updated_at: utils::db::current_timestamp() as u64,
                 }
             }
-            Err(error) => eprintln!("Captive portal setup skipped: {}", error),
+        };
+
+        if let Err(error) = utils::network_config::save_network_apply_status(&apply_status) {
+            eprintln!("Failed to persist network apply status: {}", error);
         }
         utils::setup_captive_portal::authorize_active_users();
         utils::setup_captive_portal::restore_qos_settings();

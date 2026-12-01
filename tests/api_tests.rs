@@ -260,6 +260,7 @@ fn test_network_settings_validation_and_persistence() {
         .expect("Failed to load existing network settings")
         .into_json()
         .expect("Invalid network settings response");
+    assert!(original.get("apply_status").is_some(), "Network response must expose startup apply status");
 
     let updated = json!({
         "lan_iface": "br-lan",
@@ -271,6 +272,9 @@ fn test_network_settings_validation_and_persistence() {
     });
     let saved = admin_post(&base_url, updated.clone()).expect("Failed to save valid network settings");
     assert_eq!(saved.status(), 200);
+    let saved_json: Value = saved.into_json().expect("Invalid network save response");
+    assert_eq!(saved_json["ok"], true);
+    assert_eq!(saved_json["apply"], "next_reboot");
 
     let persisted: Value = admin_get(&get_url)
         .expect("Failed to reload network settings")

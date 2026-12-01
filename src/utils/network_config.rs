@@ -117,7 +117,7 @@ pub fn calculate_dhcp_pool(portal_ip: &str, lan_netmask: &str) -> Result<(u32, u
         return Err("LAN subnet does not have enough addresses for DHCP clients".to_string());
     }
 
-    let preferred_start = if host_count >= 100 { 100 } else { 2 };
+    let preferred_start = if host_count >= 100 { 100 } else { 1 };
     let (start, available) = if gateway_offset >= preferred_start {
         let before_gateway = gateway_offset - preferred_start;
         let after_gateway = host_count.saturating_sub(gateway_offset);
@@ -255,6 +255,7 @@ mod tests {
         assert_eq!(calculate_dhcp_pool("10.0.0.1", "255.255.255.0").unwrap(), (100, 150));
         assert_eq!(calculate_dhcp_pool("10.0.0.1", "255.255.255.128").unwrap(), (100, 27));
         assert_eq!(calculate_dhcp_pool("10.0.0.1", "255.255.255.192").unwrap(), (2, 61));
+        assert_eq!(calculate_dhcp_pool("10.0.0.2", "255.255.255.252").unwrap(), (1, 1));
         assert_eq!(calculate_dhcp_pool("10.0.0.200", "255.255.255.0").unwrap(), (100, 100));
         assert_eq!(calculate_dhcp_pool("10.0.0.100", "255.255.255.0").unwrap(), (101, 150));
     }

@@ -72,6 +72,15 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
                                     <span className="grow">Toggle Theme</span>
                                     <Shuffle size="17" className="mt-px" />
                                 </button>
+                                <a
+                                    href="http://10.0.0.1/cgi-bin/luci/"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="w-full text-left p-3 flex gap-4 cursor-pointer hover:bg-primary/5 transition-colors duration-75"
+                                >
+                                    <Cog size="17" />
+                                    <span className="grow">OpenWrt Management</span>
+                                </a>
                             </div>
                         </PopoverContent>
                     </Popover>

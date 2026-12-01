@@ -92,6 +92,9 @@ pub fn setup_captive_portal(
     if !interface_exists(wan_iface) {
         return Err(format!("Configured WAN interface '{}' does not exist", wan_iface));
     }
+    if !has_command("nft") {
+        return Err("nftables is not supported on this router; captive portal was not configured".to_string());
+    }
 
     let upstream_dns_commands = upstream_dns
         .iter()
@@ -209,12 +212,6 @@ pub fn setup_captive_portal(
         portal_dns_port, portal_ip, upstream_dns_commands
     );
     run_sh_cmd(&dnsmasq_script, false)?;
-
-    let is_nft = has_command("nft");
-
-    if !is_nft {
-        return Err("nftables is not supported on this router; captive portal was not configured".to_string());
-    }
 
     let commands = vec![
         ("nft add table inet librefi".to_string(), true),

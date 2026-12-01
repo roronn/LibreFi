@@ -341,9 +341,10 @@ fn handle_request(
     } else if is_cpd && !has_access {
         handled_cpd = true;
         res.status = 302;
+        let portal_ip = crate::utils::network_config::load_network_config().portal_ip;
         res.headers.insert(
             "Location".to_string(),
-            "http://10.0.0.1/".to_string(),
+            format!("http://{}/", portal_ip),
         );
         res.body = b"Found".to_vec();
     } else if contents_res.is_none() {

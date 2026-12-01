@@ -2,6 +2,9 @@ use crate::utils::db::{CONFIG_TABLE, get_db};
 use redb::ReadableDatabase;
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
+use std::sync::OnceLock;
+
+static ACTIVE_NETWORK_CONFIG: OnceLock<NetworkConfig> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NetworkConfig {
@@ -78,6 +81,21 @@ pub fn load_network_config() -> NetworkConfig {
     }
 }
 
+// Capture the configuration selected at process startup. Admin edits remain pending
+// until the next reboot and cannot unexpectedly change the live admin subnet.
+pub fn initialize_network_config() -> NetworkConfig {
+    let config = load_network_config();
+    let _ = ACTIVE_NETWORK_CONFIG.set(config.clone());
+    config
+}
+
+pub fn active_network_config() -> NetworkConfig {
+    ACTIVE_NETWORK_CONFIG
+        .get()
+        .cloned()
+        .unwrap_or_else(load_network_config)
+}
+
 pub fn save_network_config(config: &NetworkConfig) -> Result<(), String> {
     validate_network_config(config)?;
     let json = serde_json::to_string(config).map_err(|error| error.to_string())?;
@@ -92,4 +110,33 @@ pub fn save_network_config(config: &NetworkConfig) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
     }
     write_txn.commit().map_err(|error| error.to_string())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_network_configuration_is_valid() {
+        assert!(validate_network_config(&NetworkConfig::default()).is_ok());
+    }
+
+    #[test]
+    fn network_configuration_rejects_invalid_interface_and_ip() {
+        let mut config = NetworkConfig::default();
+        config.lan_iface = "br-lan;reboot".to_string();
+        assert!(validate_network_config(&config).is_err());
+
+        config = NetworkConfig::default();
+        config.portal_ip = "not-an-ip".to_string();
+        assert!(validate_network_config(&config).is_err());
+    }
+
+    #[test]
+    fn network_configuration_rejects_zero_dns_port() {
+        let mut config = NetworkConfig::default();
+        config.portal_dns_port = 0;
+        assert!(validate_network_config(&config).is_err());
+    }
 }

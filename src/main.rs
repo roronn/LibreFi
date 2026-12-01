@@ -24,12 +24,15 @@ fn main() {
     let mut server = Server::new(80);
 
     #[cfg(windows)]
-    utils::db::init_db("librefi-test.redb");
+    {
+        utils::db::init_db("librefi-test.redb");
+        let _ = utils::network_config::initialize_network_config();
+    }
 
     #[cfg(not(windows))]
     {
         utils::db::init_db("/etc/librefi/data.redb");
-        let network_config = utils::network_config::load_network_config();
+        let network_config = utils::network_config::initialize_network_config();
         let wan_iface = if network_config.wan_iface.is_empty() {
             utils::setup_captive_portal::detect_wan_iface()
         } else {

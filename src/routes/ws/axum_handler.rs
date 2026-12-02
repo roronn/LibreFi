@@ -346,6 +346,11 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                             "type": status.0,
                             "lease_ms": status.1,
                             "reservation_session_id": status.2,
+                            "coin_value_per_pulse": get_vendo_reservation_for_vendo(&vendo_id)
+                                .ok()
+                                .flatten()
+                                .map(|reservation| reservation.coin_value_per_pulse)
+                                .unwrap_or(1),
                         }),
                     )
                     .await
@@ -444,11 +449,14 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                     continue;
                 }
 
-                if payment.amount == 0 || payment.pulse_count == 0 {
+                let expected_amount = payment
+                    .pulse_count
+                    .checked_mul(reservation.coin_value_per_pulse);
+                if payment.pulse_count == 0 || expected_amount != Some(payment.amount) {
                     let _ = send_payment_rejection(
                         &mut socket,
                         &session_key,
-                        "Payment amount and pulse count must both be nonzero",
+                        "Payment amount does not match the configured value per pulse",
                     )
                     .await;
                     continue;

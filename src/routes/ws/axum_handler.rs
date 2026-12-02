@@ -313,6 +313,40 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                     }
                 };
 
+                // The device polls this authenticated status message while connected.
+                // A reservation is the server-side authorization to accept coins.
+                // The device must enforce the short lease locally and close the
+                // acceptor if polling stops or the connection is lost.
+                let application: Value = match serde_json::from_str(&plaintext) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        reject_connection(&mut socket).await;
+                        break;
+                    }
+                };
+
+                if application["type"] == "STATUS" {
+                    let command = match get_vendo_reservation_for_vendo(&vendo_id) {
+                        Ok(Some(_)) => ("COIN_ACCEPTOR_OPEN", 3000_u64),
+                        Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64),
+                    };
+
+                    if send_encrypted_json(
+                        &mut socket,
+                        &session_key,
+                        json!({
+                            "type": command.0,
+                            "lease_ms": command.1,
+                        }),
+                    )
+                    .await
+                    .is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+
                 let payment: PaymentMessage = match serde_json::from_str::<PaymentMessage>(&plaintext) {
                     Ok(message) if message.msg_type == "PAYMENT" => message,
                     _ => {

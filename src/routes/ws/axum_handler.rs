@@ -1409,7 +1409,7 @@ mod auth_smoke_tests {
                 "type": "PAYMENT",
                 "event_id": event_id,
                 "sequence": 1,
-                "reservation_session_id": customer_session_id,
+                "reservation_session_id": session_id,
                 "amount": 10,
                 "pulse_count": 10,
                 "device_timestamp": 1,

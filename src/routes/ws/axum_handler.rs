@@ -339,9 +339,18 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                                 if reservation.closing { 0_u64 } else { 3000_u64 },
                                 reservation.session_id,
                                 reservation.coin_value_per_pulse,
+                                reservation.pulse_debounce_ms,
+                                reservation.pulse_batch_delay_ms,
                             )
                         }
-                        Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64, String::new(), 1_u32),
+                        Ok(None) | Err(_) => (
+                            "COIN_ACCEPTOR_CLOSE",
+                            0_u64,
+                            String::new(),
+                            1_u32,
+                            50_u32,
+                            200_u32,
+                        ),
                     };
 
                     if send_encrypted_json(
@@ -352,6 +361,8 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                             "lease_ms": status.1,
                             "reservation_session_id": status.2,
                             "coin_value_per_pulse": status.3,
+                            "pulse_debounce_ms": status.4,
+                            "pulse_batch_delay_ms": status.5,
                         }),
                     )
                     .await

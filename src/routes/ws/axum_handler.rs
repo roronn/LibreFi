@@ -334,9 +334,14 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                             } else {
                                 "COIN_ACCEPTOR_OPEN"
                             };
-                            (command, if reservation.closing { 0_u64 } else { 3000_u64 }, reservation.session_id)
+                            (
+                                command,
+                                if reservation.closing { 0_u64 } else { 3000_u64 },
+                                reservation.session_id,
+                                reservation.coin_value_per_pulse,
+                            )
                         }
-                        Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64, String::new()),
+                        Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64, String::new(), 1_u32),
                     };
 
                     if send_encrypted_json(
@@ -346,11 +351,7 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                             "type": status.0,
                             "lease_ms": status.1,
                             "reservation_session_id": status.2,
-                            "coin_value_per_pulse": get_vendo_reservation_for_vendo(&vendo_id)
-                                .ok()
-                                .flatten()
-                                .map(|reservation| reservation.coin_value_per_pulse)
-                                .unwrap_or(1),
+                            "coin_value_per_pulse": status.3,
                         }),
                     )
                     .await

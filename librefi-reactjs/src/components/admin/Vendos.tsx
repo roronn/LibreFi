@@ -12,6 +12,7 @@ type Vendo = {
     enabled: boolean;
     online: boolean;
     credential_active: boolean;
+    coin_value_per_pulse: number;
     created_at: number;
 };
 
@@ -147,6 +148,50 @@ export default function AdminVendos() {
         }
     }
 
+    async function updateCoinValue(vendo: Vendo) {
+        const entered = window.prompt(
+            `Whole-peso value for each pulse on "${vendo.name}" (1–1000):`,
+            String(vendo.coin_value_per_pulse)
+        );
+        if (entered === null) return;
+        const value = Number(entered);
+        if (!Number.isInteger(value) || value < 1 || value > 1000) {
+            toast.error("Invalid coin value", {
+                position: "top-center",
+                description: "Enter a whole-peso value from 1 to 1000.",
+            });
+            return;
+        }
+
+        setBusyId(vendo.vendo_id);
+        try {
+            const response = await fetch("/api/admin/vendos/coin-value", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({
+                    vendo_id: vendo.vendo_id,
+                    coin_value_per_pulse: value,
+                }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) {
+                throw new Error(data.error || `Request failed (HTTP ${response.status})`);
+            }
+            toast.success("Coin value updated", {
+                position: "top-center",
+                description: `₱${value} per pulse will apply to the next customer reservation. The current reservation keeps its existing value.`,
+            });
+            await loadVendos();
+        } catch (error) {
+            toast.error("Could not update coin value", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Network error.",
+            });
+        } finally {
+            setBusyId("");
+        }
+    }
+
     async function renameVendo(vendo: Vendo) {
         const nextName = window.prompt("Enter a new name for this vendo:", vendo.name);
         if (nextName === null || nextName.trim() === vendo.name) return;
@@ -270,6 +315,9 @@ export default function AdminVendos() {
                                     <div className="min-w-0">
                                         <h3 className="font-semibold break-words">{vendo.name}</h3>
                                         <p className="font-mono text-xs text-foreground/50 break-all">{vendo.vendo_id}</p>
+                                        <p className="mt-2 text-sm text-foreground/70">
+                                            Coin value: <strong>₱{vendo.coin_value_per_pulse} per pulse</strong>
+                                        </p>
                                         <div className="mt-2 flex flex-wrap gap-2 text-xs">
                                             <span className={vendo.online ? "rounded-full bg-emerald-500/10 px-2 py-1 text-emerald-600" : "rounded-full bg-foreground/5 px-2 py-1 text-foreground/60"}>
                                                 {vendo.online ? "Online" : "Offline"}
@@ -287,6 +335,14 @@ export default function AdminVendos() {
                                     </p>
                                 </div>
                                 <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busyId === vendo.vendo_id}
+                                        onClick={() => void updateCoinValue(vendo)}
+                                    >
+                                        Edit coin value
+                                    </Button>
                                     <Button
                                         size="sm"
                                         variant="outline"

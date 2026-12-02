@@ -47,6 +47,7 @@ struct PaymentMessage {
     msg_type: String,
     event_id: String,
     sequence: u64,
+    reservation_session_id: String,
     amount: u32,
     pulse_count: u32,
     device_timestamp: u64,
@@ -326,23 +327,75 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                 };
 
                 if application["type"] == "STATUS" {
-                    let command = match get_vendo_reservation_for_vendo(&vendo_id) {
-                        Ok(Some(_)) => ("COIN_ACCEPTOR_OPEN", 3000_u64),
-                        Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64),
+                    let status = match get_vendo_reservation_for_vendo(&vendo_id) {
+                        Ok(Some(reservation)) => {
+                            let command = if reservation.closing {
+                                "COIN_ACCEPTOR_CLOSE"
+                            } else {
+                                "COIN_ACCEPTOR_OPEN"
+                            };
+                            (command, if reservation.closing { 0_u64 } else { 3000_u64 }, reservation.session_id)
+                        }
+                        Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64, String::new()),
                     };
 
                     if send_encrypted_json(
                         &mut socket,
                         &session_key,
                         json!({
-                            "type": command.0,
-                            "lease_ms": command.1,
+                            "type": status.0,
+                            "lease_ms": status.1,
+                            "reservation_session_id": status.2,
                         }),
                     )
                     .await
                     .is_err()
                     {
                         break;
+                    }
+                    continue;
+                }
+
+                if application["type"] == "RESERVATION_DRAINED" {
+                    let reservation_session_id = application["reservation_session_id"]
+                        .as_str()
+                        .unwrap_or_default();
+                    match crate::utils::db::complete_vendo_reservation_drain(
+                        &vendo_id,
+                        reservation_session_id,
+                    ) {
+                        Ok(true) => {
+                            if send_encrypted_json(
+                                &mut socket,
+                                &session_key,
+                                json!({
+                                    "type": "RESERVATION_DRAINED_ACK",
+                                    "reservation_session_id": reservation_session_id,
+                                }),
+                            )
+                            .await
+                            .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Ok(false) => {
+                            let _ = send_payment_rejection(
+                                &mut socket,
+                                &session_key,
+                                "No matching closing reservation to drain",
+                            )
+                            .await;
+                        }
+                        Err(error) => {
+                            eprintln!("Reservation drain completion failed: {}", error);
+                            let _ = send_payment_rejection(
+                                &mut socket,
+                                &session_key,
+                                "Unable to complete reservation drain",
+                            )
+                            .await;
+                        }
                     }
                     continue;
                 }
@@ -378,17 +431,24 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                     }
                 };
 
-                // This acceptor is configured for exactly ₱1 per pulse.
-                // A ₱5 multicoin therefore arrives as five pulses and must be
-                // credited as ₱5; reject mismatched device reports.
-                if payment.amount == 0
-                    || payment.pulse_count == 0
-                    || payment.amount != payment.pulse_count
-                {
+                // A payment must remain bound to the exact reservation that
+                // existed when its pulses were collected. This also permits
+                // acknowledged pending payments while that reservation is closing.
+                if payment.reservation_session_id != reservation.session_id {
                     let _ = send_payment_rejection(
                         &mut socket,
                         &session_key,
-                        "Payment amount must equal the nonzero ₱1 pulse count",
+                        "Payment does not match the reserved customer session",
+                    )
+                    .await;
+                    continue;
+                }
+
+                if payment.amount == 0 || payment.pulse_count == 0 {
+                    let _ = send_payment_rejection(
+                        &mut socket,
+                        &session_key,
+                        "Payment amount and pulse count must both be nonzero",
                     )
                     .await;
                     continue;
@@ -659,6 +719,7 @@ mod auth_smoke_tests {
                         "type": "PAYMENT",
                         "event_id": event_id,
                         "sequence": 1,
+                        "reservation_session_id": session_id,
                         "amount": 10,
                         "pulse_count": 10,
                         "device_timestamp": 1,
@@ -702,6 +763,7 @@ mod auth_smoke_tests {
                         "type": "PAYMENT",
                         "event_id": event_id.clone(),
                         "sequence": 1,
+                        "reservation_session_id": session_id,
                         "amount": 10,
                         "pulse_count": 10,
                         "device_timestamp": 1,
@@ -744,6 +806,7 @@ mod auth_smoke_tests {
                         "type": "PAYMENT",
                         "event_id": next_event_id,
                         "sequence": 2,
+                        "reservation_session_id": session_id,
                         "amount": 10,
                         "pulse_count": 10,
                         "device_timestamp": 2,
@@ -956,6 +1019,7 @@ mod auth_smoke_tests {
                         "type": "PAYMENT",
                         "event_id": event_id,
                         "sequence": 1,
+                        "reservation_session_id": session_id,
                         "amount": 10,
                         "pulse_count": 10,
                         "device_timestamp": 1,
@@ -1345,6 +1409,7 @@ mod auth_smoke_tests {
                 "type": "PAYMENT",
                 "event_id": event_id,
                 "sequence": 1,
+                "reservation_session_id": customer_session_id,
                 "amount": 10,
                 "pulse_count": 10,
                 "device_timestamp": 1,

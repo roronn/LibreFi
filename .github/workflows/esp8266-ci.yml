@@ -1,0 +1,38 @@
+name: ESP8266 firmware compile
+
+on:
+  push:
+    branches:
+      - multivendo_monitoring
+    paths:
+      - "esp8266.ino"
+      - ".github/workflows/esp8266-ci.yml"
+  pull_request:
+    branches:
+      - multivendo_monitoring
+    paths:
+      - "esp8266.ino"
+      - ".github/workflows/esp8266-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  compile-esp8266:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP8266 platform and libraries
+        run: |
+          arduino-cli core update-index
+          arduino-cli core install esp8266:esp8266
+          arduino-cli lib install ArduinoJson WebSockets
+
+      - name: Compile ESP8266 firmware
+        run: |
+          mkdir -p /tmp/LibreFiVendo
+          cp esp8266.ino /tmp/LibreFiVendo/LibreFiVendo.ino
+          arduino-cli compile --warnings all --fqbn esp8266:esp8266:generic /tmp/LibreFiVendo

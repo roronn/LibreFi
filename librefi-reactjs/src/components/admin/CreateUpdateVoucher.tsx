@@ -17,6 +17,21 @@ import { useState } from "react";
 import { formatSeconds } from "#lib/utils";
 import { Button } from "../ui/button";
 
+function numericDurationPreview(days: string, hours: string, minutes: string) {
+    const totalSeconds =
+        (Number(days) || 0) * 86400 +
+        (Number(hours) || 0) * 3600 +
+        (Number(minutes) || 0) * 60;
+
+    if (!Number.isSafeInteger(totalSeconds) || totalSeconds <= 0) return null;
+
+    return (
+        <p className="text-xs text-muted-foreground">
+            Validity: {formatSeconds(totalSeconds, 0)}
+        </p>
+    );
+}
+
 type Voucher = {
     code: string;
     price: number;
@@ -32,7 +47,9 @@ export default function CreateEditVoucher({
     btn: React.ReactElement;
 }) {
     const [price, setPrice] = useState("20");
-    const [time, setTime] = useState("3600");
+    const [days, setDays] = useState("");
+    const [hours, setHours] = useState("");
+    const [minutes, setMinutes] = useState("");
     const [quantity, setQuantity] = useState("10");
     const [loading, setLoading] = useState(false);
     const [open, setOpen] = useState(false);
@@ -41,7 +58,12 @@ export default function CreateEditVoucher({
 
     async function generateBatch() {
         const numericPrice = Number(price);
-        const numericTime = Number(time);
+        const durationParts = [days, hours, minutes].map((value) =>
+            value.trim() === "" ? 0 : Number(value)
+        );
+        const [numericDays, numericHours, numericMinutes] = durationParts;
+        const numericTime =
+            numericDays * 86400 + numericHours * 3600 + numericMinutes * 60;
         const numericQuantity = Number(quantity);
 
         if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
@@ -52,9 +74,15 @@ export default function CreateEditVoucher({
             return;
         }
 
-        if (!Number.isInteger(numericTime) || numericTime <= 0) {
-            toast.error("Invalid time", {
-                description: "Enter a positive whole number of seconds.",
+        if (
+            durationParts.some((value) => !Number.isSafeInteger(value) || value < 0) ||
+            numericTime <= 0 ||
+            !Number.isSafeInteger(numericTime) ||
+            numericTime > 4_294_967_295
+        ) {
+            toast.error("Invalid validity", {
+                description:
+                    "Enter a positive whole-number duration in days, hours, or minutes. The combined duration is too large.",
                 position: "top-center",
             });
             return;
@@ -151,19 +179,40 @@ export default function CreateEditVoucher({
                         </div>
 
                         <div className="space-y-1.5">
-                            <Label>
-                                Time <span className="text-foreground/60">(seconds)</span>
-                            </Label>
-                            <Input
-                                type="number"
-                                min="1"
-                                step="1"
-                                value={time}
-                                onChange={(e) => setTime(e.target.value)}
-                            />
-                            <p className="text-xs text-muted-foreground">
-                                {formatSeconds(Number(time) || 0, 0)}
-                            </p>
+                            <Label>Voucher validity</Label>
+                            <div className="grid grid-cols-3 gap-2">
+                                <div className="space-y-1">
+                                    <Label className="text-xs text-muted-foreground">Days</Label>
+                                    <Input
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        value={days}
+                                        onChange={(e) => setDays(e.target.value)}
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label className="text-xs text-muted-foreground">Hours</Label>
+                                    <Input
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        value={hours}
+                                        onChange={(e) => setHours(e.target.value)}
+                                    />
+                                </div>
+                                <div className="space-y-1">
+                                    <Label className="text-xs text-muted-foreground">Minutes</Label>
+                                    <Input
+                                        type="number"
+                                        min="0"
+                                        step="1"
+                                        value={minutes}
+                                        onChange={(e) => setMinutes(e.target.value)}
+                                    />
+                                </div>
+                            </div>
+                            {numericDurationPreview(days, hours, minutes)}
                         </div>
 
                         <div className="space-y-1.5">

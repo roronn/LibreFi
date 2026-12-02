@@ -122,36 +122,41 @@ pub fn handle_wifi(server: &mut Server) {
         };
 
         let script = format!(
-            "while true; do\n\
-                 deleted=0\n\
-                 for iface in $(uci show wireless | grep '=wifi-iface' | cut -d'=' -f1); do\n\
-                     if [ \"$(uci -q get ${{iface}}.mode)\" = \"ap\" ]; then\n\
-                         uci delete ${{iface}}\n\
-                         deleted=1\n\
-                         break\n\
-                     fi\n\
-                 done\n\
-                 if [ \"$deleted\" -eq 0 ]; then break; fi\n\
+            "set -e\n\
+             radio_2g=''\n\
+             radio_5g=''\n\
+             for radio in $(uci show wireless | sed -n 's/^wireless\\.\\([^.=]*\\)=wifi-device$/\\1/p'); do\n\
+                 band=$(uci -q get wireless.$radio.band || true)\n\
+                 hwmode=$(uci -q get wireless.$radio.hwmode || true)\n\
+                 case \"$band:$hwmode\" in\n\
+                     2g:*|*:11b|*:11g|*:11bg|*:11ng) radio_2g=$radio ;;\n\
+                     5g:*|*:11a|*:11ac|*:11axa|*:11na) radio_5g=$radio ;;\n\
+                 esac\n\
              done\n\
-             \n\
-             uci set wireless.librefi_2g=wifi-iface\n\
-             uci set wireless.librefi_2g.device='radio0'\n\
-             uci set wireless.librefi_2g.mode='ap'\n\
-             uci set wireless.librefi_2g.network='lan'\n\
-             uci set wireless.librefi_2g.ssid='{ssid_2g}'\n\
-             {key_cmd_2g}\n\
-             uci set wireless.librefi_2g.encryption='{enc_2g}'\n\
-             uci set wireless.librefi_2g.disabled='{disabled_2g}'\n\
-             \n\
-             uci set wireless.librefi_5g=wifi-iface\n\
-             uci set wireless.librefi_5g.device='radio1'\n\
-             uci set wireless.librefi_5g.mode='ap'\n\
-             uci set wireless.librefi_5g.network='lan'\n\
-             uci set wireless.librefi_5g.ssid='{ssid_5g}'\n\
-             {key_cmd_5g}\n\
-             uci set wireless.librefi_5g.encryption='{enc_5g}'\n\
-             uci set wireless.librefi_5g.disabled='{disabled_5g}'\n\
-             \n\
+             if [ '{disabled_2g}' = '0' ] && [ -z \"$radio_2g\" ]; then echo 'No 2.4GHz radio detected' >&2; exit 1; fi\n\
+             if [ '{disabled_5g}' = '0' ] && [ -z \"$radio_5g\" ]; then echo 'No 5GHz radio detected' >&2; exit 1; fi\n\
+             uci -q delete wireless.librefi_2g || true\n\
+             uci -q delete wireless.librefi_5g || true\n\
+             if [ -n \"$radio_2g\" ]; then\n\
+                 uci set wireless.librefi_2g=wifi-iface\n\
+                 uci set wireless.librefi_2g.device=\"$radio_2g\"\n\
+                 uci set wireless.librefi_2g.mode='ap'\n\
+                 uci set wireless.librefi_2g.network='lan'\n\
+                 uci set wireless.librefi_2g.ssid='{ssid_2g}'\n\
+                 {key_cmd_2g}\n\
+                 uci set wireless.librefi_2g.encryption='{enc_2g}'\n\
+                 uci set wireless.librefi_2g.disabled='{disabled_2g}'\n\
+             fi\n\
+             if [ -n \"$radio_5g\" ]; then\n\
+                 uci set wireless.librefi_5g=wifi-iface\n\
+                 uci set wireless.librefi_5g.device=\"$radio_5g\"\n\
+                 uci set wireless.librefi_5g.mode='ap'\n\
+                 uci set wireless.librefi_5g.network='lan'\n\
+                 uci set wireless.librefi_5g.ssid='{ssid_5g}'\n\
+                 {key_cmd_5g}\n\
+                 uci set wireless.librefi_5g.encryption='{enc_5g}'\n\
+                 uci set wireless.librefi_5g.disabled='{disabled_5g}'\n\
+             fi\n\
              uci commit wireless\n\
              wifi reload",
             ssid_2g = payload.ssid_2g.replace("'", "'\\''"),

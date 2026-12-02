@@ -1,40 +1,26 @@
 use crate::utils::db::{
-    backfill_vendo_payment_dedup_index, get_db, VENDO_SALES_ARCHIVE_TABLE,
-    VENDO_TRANSACTIONS_TABLE, VendoTransaction,
+    backfill_vendo_payment_dedup_index_before, get_db, VENDO_PAYMENT_DEDUP_TABLE,
+    VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
+    VendoSequence, VendoTransaction,
 };
 use redb::ReadableTable;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 pub const SALES_DETAIL_RETENTION_SECONDS: u64 = 120 * 24 * 60 * 60;
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
 static LAST_SUCCESSFUL_RETENTION_DAY: OnceLock<Mutex<Option<u64>>> = OnceLock::new();
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ArchivedVendoSales {
-    pub coin_total: u64,
-    pub transactions: u64,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct DailySalesArchive {
-    pub day: u64,
-    pub coin_total: u64,
-    pub coin_transactions: u64,
-    pub per_vendo: BTreeMap<String, ArchivedVendoSales>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SalesRetentionResult {
-    pub archived_transactions: usize,
-    pub archived_days: usize,
+    pub deleted_transactions: usize,
+    pub deleted_fingerprints: usize,
+    pub deleted_archive_days: usize,
 }
 
-/// Archives credited coin transactions older than 120 days and removes their
-/// detailed rows in the same redb write transaction. Replay fingerprints are
-/// backfilled and committed first; if backfill fails, no detail is pruned.
-/// Voucher records are intentionally never deleted by this maintenance task.
+/// Deletes individual coin transaction details, their event fingerprints, and
+/// any legacy daily archive rows older than 120 days. The latest per-vendo
+/// sequence record is deliberately retained indefinitely.
 pub fn archive_and_prune_expired_coin_transactions(
     now: u64,
 ) -> Result<SalesRetentionResult, String> {
@@ -55,15 +41,17 @@ pub fn archive_and_prune_expired_coin_transactions(
 fn archive_and_prune_expired_coin_transactions_inner(
     now: u64,
 ) -> Result<SalesRetentionResult, String> {
-    // This must succeed before pruning: it permanently protects every legacy
-    // event ID against replay after its detailed transaction row is removed.
-    backfill_vendo_payment_dedup_index()?;
-
     let cutoff = now.saturating_sub(SALES_DETAIL_RETENTION_SECONDS);
-    let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
-    let mut grouped = BTreeMap::<u64, DailySalesArchive>::new();
-    let mut remove_keys = Vec::<String>::new();
 
+    // Backfill only recent transactions before pruning. If this fails, no
+    // transaction details or fingerprints are removed.
+    backfill_vendo_payment_dedup_index_before(cutoff)?;
+
+    let cutoff_local_day = cutoff.saturating_add(PH_OFFSET_SECONDS) / 86_400;
+    let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
+
+    let mut remove_transaction_keys = Vec::<String>::new();
+    let mut keep_fingerprint_keys = HashSet::<String>::new();
     {
         let transactions = write_txn
             .open_table(VENDO_TRANSACTIONS_TABLE)
@@ -72,94 +60,98 @@ fn archive_and_prune_expired_coin_transactions_inner(
             let (key, value) = entry.map_err(|e| e.to_string())?;
             let transaction: VendoTransaction =
                 serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-
-            if transaction.status != "credited" || transaction.received_at >= cutoff {
-                continue;
+            if transaction.received_at < cutoff {
+                remove_transaction_keys.push(key.value().to_string());
+            } else {
+                keep_fingerprint_keys.insert(key.value().to_string());
             }
-
-            let day = transaction.received_at.saturating_add(PH_OFFSET_SECONDS) / 86_400;
-            let daily = grouped.entry(day).or_insert_with(|| DailySalesArchive {
-                day,
-                ..DailySalesArchive::default()
-            });
-            daily.coin_total = daily.coin_total.saturating_add(transaction.amount as u64);
-            daily.coin_transactions = daily.coin_transactions.saturating_add(1);
-
-            let vendo = daily.per_vendo
-                .entry(transaction.vendo_id)
-                .or_insert_with(ArchivedVendoSales::default);
-            vendo.coin_total = vendo.coin_total.saturating_add(transaction.amount as u64);
-            vendo.transactions = vendo.transactions.saturating_add(1);
-
-            remove_keys.push(key.value().to_string());
         }
     }
 
-    let archived_days = grouped.len();
-    {
-        let mut archive = write_txn
-            .open_table(VENDO_SALES_ARCHIVE_TABLE)
-            .map_err(|e| e.to_string())?;
-
-        for (day, mut addition) in grouped {
-            if let Some(existing) = archive
-                .get(day)
-                .map_err(|e| e.to_string())?
-                .map(|value| value.value().to_string())
-            {
-                let previous: DailySalesArchive =
-                    serde_json::from_str(&existing).map_err(|e| e.to_string())?;
-                if previous.day != day {
-                    return Err("Sales archive day key mismatch".to_string());
-                }
-                addition.coin_total = addition.coin_total.saturating_add(previous.coin_total);
-                addition.coin_transactions = addition.coin_transactions.saturating_add(previous.coin_transactions);
-                for (vendo_id, previous_vendo) in previous.per_vendo {
-                    let current = addition.per_vendo
-                        .entry(vendo_id)
-                        .or_insert_with(ArchivedVendoSales::default);
-                    current.coin_total = current.coin_total.saturating_add(previous_vendo.coin_total);
-                    current.transactions = current.transactions.saturating_add(previous_vendo.transactions);
-                }
-            }
-
-            let json = serde_json::to_string(&addition).map_err(|e| e.to_string())?;
-            archive.insert(day, json.as_str()).map_err(|e| e.to_string())?;
-        }
-    }
-
-    if !remove_keys.is_empty() {
+    if !remove_transaction_keys.is_empty() {
         let mut transactions = write_txn
             .open_table(VENDO_TRANSACTIONS_TABLE)
             .map_err(|e| e.to_string())?;
-        for key in &remove_keys {
+        for key in &remove_transaction_keys {
             transactions.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
     }
 
+    // Keep fingerprints only while their matching detailed transaction remains.
+    // This also clears orphaned fingerprints left by the previous archive policy.
+    let mut fingerprint_keys_to_remove = Vec::<String>::new();
+    {
+        let dedup = write_txn
+            .open_table(VENDO_PAYMENT_DEDUP_TABLE)
+            .map_err(|e| e.to_string())?;
+        for entry in dedup.iter().map_err(|e| e.to_string())? {
+            let (key, _value) = entry.map_err(|e| e.to_string())?;
+            if !keep_fingerprint_keys.contains(key.value()) {
+                fingerprint_keys_to_remove.push(key.value().to_string());
+            }
+        }
+    }
+    let deleted_fingerprints = fingerprint_keys_to_remove.len();
+    if !fingerprint_keys_to_remove.is_empty() {
+        let mut dedup = write_txn
+            .open_table(VENDO_PAYMENT_DEDUP_TABLE)
+            .map_err(|e| e.to_string())?;
+        for key in &fingerprint_keys_to_remove {
+            dedup.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+
+    let mut archive_keys = Vec::<u64>::new();
+    {
+        let archive = write_txn
+            .open_table(VENDO_SALES_ARCHIVE_TABLE)
+            .map_err(|e| e.to_string())?;
+        for entry in archive.iter().map_err(|e| e.to_string())? {
+            let (key, _value) = entry.map_err(|e| e.to_string())?;
+            if key.value() < cutoff_local_day {
+                archive_keys.push(key.value());
+            }
+        }
+    }
+    if !archive_keys.is_empty() {
+        let mut archive = write_txn
+            .open_table(VENDO_SALES_ARCHIVE_TABLE)
+            .map_err(|e| e.to_string())?;
+        for day in &archive_keys {
+            archive.remove(*day).map_err(|e| e.to_string())?;
+        }
+    }
+
+    // Sequence state is deliberately untouched: one latest high-water record
+    // per vendo remains indefinitely, including after a vendo is deleted.
+    let _sequences = write_txn
+        .open_table(VENDO_SEQUENCES_TABLE)
+        .map_err(|e| e.to_string())?;
+    drop(_sequences);
+
     write_txn.commit().map_err(|e| e.to_string())?;
 
     Ok(SalesRetentionResult {
-        archived_transactions: remove_keys.len(),
-        archived_days,
+        deleted_transactions: remove_transaction_keys.len(),
+        deleted_fingerprints,
+        deleted_archive_days: archive_keys.len(),
     })
 }
 
-
 #[cfg(test)]
 mod tests {
-    use redb::{ReadableDatabase, ReadableTable};
     use super::{
-        archive_and_prune_expired_coin_transactions_inner, DailySalesArchive,
-        PH_OFFSET_SECONDS, SALES_DETAIL_RETENTION_SECONDS,
+        archive_and_prune_expired_coin_transactions_inner, SALES_DETAIL_RETENTION_SECONDS,
     };
     use crate::utils::db::{
         current_timestamp, generate_secure_id, get_db, VENDO_PAYMENT_DEDUP_TABLE,
-        VENDO_SALES_ARCHIVE_TABLE, VENDO_TRANSACTIONS_TABLE, VendoTransaction,
+        VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
+        VendoSequence, VendoTransaction,
     };
+    use redb::{ReadableDatabase, ReadableTable};
 
     #[test]
-    fn archives_old_coin_sales_once_and_keeps_recent_details_and_replay_protection() {
+    fn deletes_old_coin_details_and_fingerprints_but_keeps_recent_data_and_sequence() {
         crate::utils::db::init_test_db_once();
 
         let now = current_timestamp();
@@ -170,6 +162,8 @@ mod tests {
         let recent_key = format!("{}:{}{}", vendo_id.len(), vendo_id, recent_event_id);
         let old_received_at = now.saturating_sub(SALES_DETAIL_RETENTION_SECONDS + 86_400);
         let recent_received_at = now.saturating_sub(10 * 86_400);
+        let old_day = old_received_at.saturating_add(8 * 60 * 60) / 86_400;
+        let recent_day = recent_received_at.saturating_add(8 * 60 * 60) / 86_400;
 
         let old_transaction = VendoTransaction {
             vendo_id: vendo_id.clone(),
@@ -191,6 +185,12 @@ mod tests {
             received_at: recent_received_at,
             status: "credited".to_string(),
         };
+        let sequence = VendoSequence {
+            vendo_id: vendo_id.clone(),
+            sequence: 2,
+            event_id: "latest-event".to_string(),
+            received_at: now,
+        };
 
         {
             let write_txn = get_db().begin_write().unwrap();
@@ -201,14 +201,29 @@ mod tests {
                 transactions.insert(old_key.as_str(), old_json.as_str()).unwrap();
                 transactions.insert(recent_key.as_str(), recent_json.as_str()).unwrap();
             }
+            {
+                let mut dedup = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
+                dedup.insert(old_key.as_str(), "legacy-old-fingerprint").unwrap();
+                dedup.insert("orphaned-old-fingerprint", "orphaned").unwrap();
+            }
+            {
+                let mut archive = write_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
+                archive.insert(old_day, r#"{ "day": 1, "coin_total": 17 }"#).unwrap();
+                archive.insert(recent_day, r#"{ "day": 2, "coin_total": 9 }"#).unwrap();
+            }
+            {
+                let mut sequences = write_txn.open_table(VENDO_SEQUENCES_TABLE).unwrap();
+                let sequence_json = serde_json::to_string(&sequence).unwrap();
+                sequences.insert(vendo_id.as_str(), sequence_json.as_str()).unwrap();
+            }
             write_txn.commit().unwrap();
         }
 
         let first = archive_and_prune_expired_coin_transactions_inner(now).unwrap();
-        assert_eq!(first.archived_transactions, 1);
-        assert_eq!(first.archived_days, 1);
+        assert_eq!(first.deleted_transactions, 1);
+        assert_eq!(first.deleted_fingerprints, 2);
+        assert_eq!(first.deleted_archive_days, 1);
 
-        let old_day = old_received_at.saturating_add(PH_OFFSET_SECONDS) / 86_400;
         {
             let read_txn = get_db().begin_read().unwrap();
             let transactions = read_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
@@ -216,27 +231,22 @@ mod tests {
             assert!(transactions.get(recent_key.as_str()).unwrap().is_some());
 
             let dedup = read_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
-            assert!(dedup.get(old_key.as_str()).unwrap().is_some());
+            assert!(dedup.get(old_key.as_str()).unwrap().is_none());
+            assert!(dedup.get("orphaned-old-fingerprint").unwrap().is_none());
+            assert!(dedup.get(recent_key.as_str()).unwrap().is_some());
 
             let archive = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
-            let saved: DailySalesArchive = serde_json::from_str(
-                archive.get(old_day).unwrap().unwrap().value()
-            ).unwrap();
-            assert_eq!(saved.coin_total, 17);
-            assert_eq!(saved.coin_transactions, 1);
-            assert_eq!(saved.per_vendo.get(&vendo_id).unwrap().coin_total, 17);
-            assert_eq!(saved.per_vendo.get(&vendo_id).unwrap().transactions, 1);
+            assert!(archive.get(old_day).unwrap().is_none());
+            assert!(archive.get(recent_day).unwrap().is_some());
+
+            let sequences = read_txn.open_table(VENDO_SEQUENCES_TABLE).unwrap();
+            let saved: VendoSequence =
+                serde_json::from_str(sequences.get(vendo_id.as_str()).unwrap().unwrap().value())
+                    .unwrap();
+            assert_eq!(saved.sequence, 2);
         }
 
-        // Re-running maintenance must not add the same archived amount twice.
         let second = archive_and_prune_expired_coin_transactions_inner(now).unwrap();
-        assert_eq!(second.archived_transactions, 0);
-        let read_txn = get_db().begin_read().unwrap();
-        let archive = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
-        let saved: DailySalesArchive = serde_json::from_str(
-            archive.get(old_day).unwrap().unwrap().value()
-        ).unwrap();
-        assert_eq!(saved.coin_total, 17);
-        assert_eq!(saved.coin_transactions, 1);
+        assert_eq!(second, Default::default());
     }
 }

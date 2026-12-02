@@ -143,6 +143,8 @@ pub struct VendoReservation {
     pub session_id: String,
     pub mac: String,
     pub reserved_at: u64,
+    #[serde(default)]
+    pub closing: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -959,6 +961,7 @@ pub fn reserve_vendo_for_session(
             session_id: session_id.to_string(),
             mac: mac.to_string(),
             reserved_at: current_timestamp(),
+            closing: false,
         };
 
         {
@@ -1107,6 +1110,71 @@ pub fn release_vendo_reservation(
 
     Ok(!matching_vendo_ids.is_empty())
 }
+/// Mark a customer's reservation as closing. The acceptor must close immediately,
+/// but the reservation remains assigned until the authenticated vendo drains its
+/// durable pending-payment queue and confirms RESERVATION_DRAINED.
+pub fn mark_vendo_reservation_closing_for_session(session_id: &str) -> Result<bool, String> {
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let mut reservations = write_txn
+        .open_table(VENDO_RESERVATIONS_TABLE)
+        .map_err(|error| error.to_string())?;
+    let mut matching = Vec::new();
+
+    for entry in reservations.iter().map_err(|error| error.to_string())? {
+        let (key, value) = entry.map_err(|error| error.to_string())?;
+        let mut reservation: VendoReservation =
+            serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        if reservation.session_id == session_id {
+            reservation.closing = true;
+            matching.push((key.value().to_string(), reservation));
+        }
+    }
+
+    for (vendo_id, reservation) in &matching {
+        let encoded = serde_json::to_string(reservation).map_err(|error| error.to_string())?;
+        reservations
+            .insert(vendo_id.as_str(), encoded.as_str())
+            .map_err(|error| error.to_string())?;
+    }
+
+    drop(reservations);
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(!matching.is_empty())
+}
+
+/// Release only the matching closing reservation after the device confirms
+/// that every durable payment event for that reservation has been acknowledged.
+pub fn complete_vendo_reservation_drain(
+    vendo_id: &str,
+    session_id: &str,
+) -> Result<bool, String> {
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let mut reservations = write_txn
+        .open_table(VENDO_RESERVATIONS_TABLE)
+        .map_err(|error| error.to_string())?;
+
+    let matches = match reservations.get(vendo_id).map_err(|error| error.to_string())? {
+        Some(value) => {
+            let reservation: VendoReservation =
+                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            reservation.session_id == session_id && reservation.closing
+        }
+        None => false,
+    };
+
+    if matches {
+        reservations
+            .remove(vendo_id)
+            .map_err(|error| error.to_string())?;
+    }
+
+    drop(reservations);
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(matches)
+}
+
 /// Release a reservation using the authenticated customer session ID.
 pub fn release_vendo_reservation_for_session(session_id: &str) -> Result<bool, String> {
     release_vendo_reservation(session_id, "")

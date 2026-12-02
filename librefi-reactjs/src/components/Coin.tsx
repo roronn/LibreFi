@@ -302,7 +302,6 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
             setIsOpen(false);
             setTotalCoins(0);
             setVendoOptions([]);
-            setAssignedVendoName("");
             setIsChoosingVendo(false);
             setIsSelectingVendo(false);
 

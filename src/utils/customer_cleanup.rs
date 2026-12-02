@@ -25,6 +25,31 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     let cutoff = now.saturating_sub(USED_SESSION_RETENTION_SECONDS);
     let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
 
+    // A recently redeemed (or legacy undated) recovery voucher protects its
+    // linked session even if the session's accounting timestamp is old.
+    let recovery_protected_session_ids = {
+        let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        vouchers
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (_key, value) = entry.map_err(|e| e.to_string())?;
+                let voucher: Voucher =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                let still_recoverable = voucher.used
+                    && voucher.redeemed_at.is_none_or(|redeemed_at| redeemed_at > cutoff);
+                Ok(if still_recoverable {
+                    voucher.session_id.clone()
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<std::collections::HashSet<_>>()
+    };
+
     let stale_session_ids = {
         let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
         sessions
@@ -36,7 +61,8 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
                     serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
                 let inactive_for_four_months = session.last_accounted_at <= cutoff;
                 let connected_and_running = session.wifi_connected && !session.paused;
-                Ok(if inactive_for_four_months && !connected_and_running {
+                let recovery_protected = recovery_protected_session_ids.contains(key.value());
+                Ok(if inactive_for_four_months && !connected_and_running && !recovery_protected {
                     Some(key.value().to_string())
                 } else {
                     None

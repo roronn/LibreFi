@@ -1,0 +1,213 @@
+use crate::utils::db::{
+    get_db, Customer, Session, Voucher, VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE,
+    BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
+    VendoReservation,
+};
+use redb::ReadableTable;
+
+pub const USED_SESSION_RETENTION_SECONDS: u64 = 4 * 30 * 24 * 60 * 60;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CustomerCleanupResult {
+    pub deleted_sessions: usize,
+    pub deleted_used_vouchers: usize,
+    pub deleted_browser_tokens: usize,
+    pub deleted_device_links: usize,
+    pub deleted_customers: usize,
+    pub deleted_reservations: usize,
+}
+
+/// Removes used vouchers and their session identity records after four months
+/// without activity. A currently connected, non-paused session is protected;
+/// paused sessions age from their last recorded activity and are eligible too.
+/// Sales aggregates are deliberately not touched.
+pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult, String> {
+    let cutoff = now.saturating_sub(USED_SESSION_RETENTION_SECONDS);
+    let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
+
+    let stale_session_ids = {
+        let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        sessions
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                let session: Session =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                let inactive_for_four_months = session.last_accounted_at <= cutoff;
+                let connected_and_running = session.wifi_connected && !session.paused;
+                Ok(if inactive_for_four_months && !connected_and_running {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    let stale_ids: std::collections::HashSet<String> =
+        stale_session_ids.iter().cloned().collect();
+
+    let voucher_keys = {
+        let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        vouchers
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                let voucher: Voucher =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                let linked_to_stale_session = voucher
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|session_id| stale_ids.contains(session_id));
+                let old_unlinked_redemption = voucher.used
+                    && voucher.session_id.is_none()
+                    && voucher.redeemed_at.is_some_and(|redeemed_at| redeemed_at <= cutoff);
+                Ok(if voucher.used && (linked_to_stale_session || old_unlinked_redemption) {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    let browser_token_keys = {
+        let tokens = write_txn.open_table(BROWSER_TOKENS_TABLE).map_err(|e| e.to_string())?;
+        tokens
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                Ok(if stale_ids.contains(value.value()) {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    let device_keys = {
+        let devices = write_txn.open_table(DEVICE_SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        devices
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                Ok(if stale_ids.contains(value.value()) {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    let customer_keys = {
+        let customers = write_txn.open_table(CUSTOMERS_TABLE).map_err(|e| e.to_string())?;
+        customers
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                let customer: Customer =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                Ok(if stale_ids.contains(&customer.active_session_id) {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    let reservation_keys = {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|e| e.to_string())?;
+        reservations
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                let reservation: VendoReservation =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                Ok(if stale_ids.contains(&reservation.session_id) {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    {
+        let mut sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        for key in &stale_session_ids {
+            sessions.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
+        let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        for key in &voucher_keys {
+            vouchers.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
+        let mut tokens = write_txn.open_table(BROWSER_TOKENS_TABLE).map_err(|e| e.to_string())?;
+        for key in &browser_token_keys {
+            tokens.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
+        let mut devices = write_txn.open_table(DEVICE_SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        for key in &device_keys {
+            devices.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
+        let mut customers = write_txn.open_table(CUSTOMERS_TABLE).map_err(|e| e.to_string())?;
+        for key in &customer_keys {
+            customers.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
+        let mut reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|e| e.to_string())?;
+        for key in &reservation_keys {
+            reservations.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+
+    write_txn.commit().map_err(|e| e.to_string())?;
+
+    Ok(CustomerCleanupResult {
+        deleted_sessions: stale_session_ids.len(),
+        deleted_used_vouchers: voucher_keys.len(),
+        deleted_browser_tokens: browser_token_keys.len(),
+        deleted_device_links: device_keys.len(),
+        deleted_customers: customer_keys.len(),
+        deleted_reservations: reservation_keys.len(),
+    })
+}

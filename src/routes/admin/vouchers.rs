@@ -68,7 +68,7 @@ fn voucher_is_deletable(existing_json: &str) -> Result<bool, ()> {
         .map_err(|_| ())
 }
 
-const USED_VOUCHER_LIST_RETENTION_SECONDS: u64 = 90 * 24 * 60 * 60;
+const USED_VOUCHER_LIST_RETENTION_SECONDS: u64 = 120 * 24 * 60 * 60;
 
 fn voucher_is_visible_in_admin_list(voucher: &Voucher, now: u64) -> bool {
     if !voucher.used {
@@ -122,7 +122,7 @@ mod deletion_safeguard_tests {
     }
 
     #[test]
-    fn used_voucher_is_hidden_at_90_day_cutoff() {
+    fn used_voucher_is_hidden_at_four_month_cutoff() {
         let now = 2_000_000_000;
         let voucher: crate::utils::db::Voucher = serde_json::from_str(&format!(
             r#"{{"code":"abc123","price":10.0,"time":3600,"used":true,"redeemed_at":{}}}"#,

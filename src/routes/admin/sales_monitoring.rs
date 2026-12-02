@@ -277,6 +277,8 @@ pub fn handle_sales_monitoring(server: &mut Server) {
         let total_today = coin_today + voucher_today;
         let total_month = coin_month + voucher_month;
 
+        let transaction_count = transactions.len();
+
         res.status = 200;
         res.body = serde_json::json!({
             "ok": true,
@@ -298,7 +300,7 @@ pub fn handle_sales_monitoring(server: &mut Server) {
             "per_vendo": vendo_sales,
             "highest_earning_vendo": highest_earning_vendo,
             "transactions": transactions,
-            "transaction_limit": transactions.len()
+            "transaction_limit": transaction_count
         }).to_string().into_bytes();
         res.content_type = "application/json".to_string();
     });

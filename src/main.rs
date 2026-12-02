@@ -35,7 +35,7 @@ fn start_weekly_cleanup_scheduler() {
         };
         let seconds_until_tuesday = days_until_tuesday
             .saturating_mul(SECONDS_PER_DAY)
-            .saturating_add(SECONDS_PER_DAY.saturating_sub(seconds_today));
+            .saturating_sub(seconds_today);
 
         std::thread::sleep(std::time::Duration::from_secs(seconds_until_tuesday));
 

@@ -7,6 +7,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const WIFI_GRACE_SECONDS: u64 = 7 * 60;
 
+pub fn configured_wifi_grace_seconds() -> u64 {
+    let Ok(txn) = get_db().begin_read() else { return WIFI_GRACE_SECONDS; };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return WIFI_GRACE_SECONDS; };
+    table.get("wifi_grace_seconds").ok().flatten()
+        .and_then(|value| value.value().parse::<u64>().ok())
+        .filter(|seconds| (60..=3600).contains(seconds))
+        .unwrap_or(WIFI_GRACE_SECONDS)
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct User {
     pub name: String,
@@ -64,7 +73,7 @@ impl Session {
         let charge_until = if self.wifi_connected {
             now
         } else if let Some(disconnected_at) = self.disconnected_at {
-            now.min(disconnected_at.saturating_add(WIFI_GRACE_SECONDS))
+            now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
         } else {
             self.last_accounted_at
         };
@@ -2539,9 +2548,9 @@ pub fn redeem_voucher_for_customer_session(
             .disconnected_at
             .ok_or_else(|| "Voucher recovery is not yet eligible".to_string())?;
         if session.wifi_connected
-            || now.saturating_sub(disconnected_at) < WIFI_GRACE_SECONDS
+            || now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
         {
-            return Err("Voucher recovery is available after the seven-minute disconnect grace period".to_string());
+            return Err("Voucher recovery is available after the configured Wi-Fi disconnect grace period".to_string());
         }
 
         // The original voucher authorizes one recovery transfer. Revoke every

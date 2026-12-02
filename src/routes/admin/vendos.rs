@@ -3,6 +3,7 @@ use crate::utils::db::{
     delete_vendo, get_vendo_auth_verifier, list_vendos, register_vendo, rename_vendo,
     revoke_vendo_credential, rotate_vendo_credential, set_vendo_enabled,
     get_vendo_coin_value_per_pulse, set_vendo_coin_value_per_pulse,
+    get_vendo_coin_settings, set_vendo_coin_settings, VendoCoinSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,14 @@ struct SetCoinValuePayload {
 }
 
 #[derive(Deserialize)]
+struct SetCoinSettingsPayload {
+    vendo_id: String,
+    coin_value_per_pulse: u32,
+    pulse_debounce_ms: u32,
+    pulse_batch_delay_ms: u32,
+}
+
+#[derive(Deserialize)]
 struct RenameVendoPayload {
     vendo_id: String,
     name: String,
@@ -44,6 +53,8 @@ struct AdminVendo {
     online: bool,
     credential_active: bool,
     coin_value_per_pulse: u32,
+    pulse_debounce_ms: u32,
+    pulse_batch_delay_ms: u32,
     created_at: u64,
 }
 
@@ -117,8 +128,8 @@ pub fn handle_vendos(server: &mut Server) {
                 }
             };
 
-            let coin_value_per_pulse = match get_vendo_coin_value_per_pulse(&vendo.vendo_id) {
-                Ok(value) => value,
+            let coin_settings = match get_vendo_coin_settings(&vendo.vendo_id) {
+                Ok(settings) => settings,
                 Err(error) => {
                     json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
                     return;
@@ -131,7 +142,9 @@ pub fn handle_vendos(server: &mut Server) {
                 name: vendo.name,
                 enabled: vendo.enabled,
                 credential_active,
-                coin_value_per_pulse,
+                coin_value_per_pulse: coin_settings.coin_value_per_pulse,
+                pulse_debounce_ms: coin_settings.pulse_debounce_ms,
+                pulse_batch_delay_ms: coin_settings.pulse_batch_delay_ms,
                 created_at: vendo.created_at,
             });
         }
@@ -231,6 +244,35 @@ pub fn handle_vendos(server: &mut Server) {
                     "ok": true,
                     "vendo_id": payload.vendo_id,
                     "coin_value_per_pulse": value,
+                    "applies": "next_reservation",
+                }));
+            }
+            Err(error) => {
+                let status = if error == "Vendo not found" { 404 } else { 400 };
+                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+            }
+        }
+    });
+
+    // Update coin denomination and pulse timing for future reservations.
+    server.put("/api/admin/vendos/coin-settings", |req, res| {
+        let Some(payload) = parse_payload::<SetCoinSettingsPayload>(req, res) else {
+            return;
+        };
+
+        let settings = VendoCoinSettings {
+            coin_value_per_pulse: payload.coin_value_per_pulse,
+            pulse_debounce_ms: payload.pulse_debounce_ms,
+            pulse_batch_delay_ms: payload.pulse_batch_delay_ms,
+        };
+        match set_vendo_coin_settings(&payload.vendo_id, settings) {
+            Ok(saved) => {
+                json_response(res, 200, serde_json::json!({
+                    "ok": true,
+                    "vendo_id": payload.vendo_id,
+                    "coin_value_per_pulse": saved.coin_value_per_pulse,
+                    "pulse_debounce_ms": saved.pulse_debounce_ms,
+                    "pulse_batch_delay_ms": saved.pulse_batch_delay_ms,
                     "applies": "next_reservation",
                 }));
             }

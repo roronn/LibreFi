@@ -81,14 +81,6 @@ pub fn handle_wifi(server: &mut Server) {
             }
         }
 
-        let db = get_db();
-        let write_txn = db.begin_write().unwrap();
-        {
-            let mut table = write_txn.open_table(CONFIG_TABLE).unwrap();
-            table.insert("wifi", json.as_str()).unwrap();
-        }
-        write_txn.commit().unwrap();
-
         let disabled_2g_str = if payload.disabled_2g { "1" } else { "0" };
         let disabled_5g_str = if payload.disabled_5g { "1" } else { "0" };
 
@@ -177,7 +169,10 @@ pub fn handle_wifi(server: &mut Server) {
             Ok(output) => {
                 if !output.status.success() {
                     let err = String::from_utf8_lossy(&output.stderr);
-                    crate::debug_println!("-> Wifi script stderr (may be ignored): {}", err);
+                    res.status = 500;
+                    res.body = serde_json::to_vec(&serde_json::json!({"error": format!("Failed to apply Wi-Fi settings: {}", err.trim())})).unwrap();
+                    res.content_type = String::from("application/json");
+                    return;
                 }
             }
             Err(e) => {
@@ -187,6 +182,14 @@ pub fn handle_wifi(server: &mut Server) {
                 return;
             }
         }
+
+        let db = get_db();
+        let write_txn = db.begin_write().unwrap();
+        {
+            let mut table = write_txn.open_table(CONFIG_TABLE).unwrap();
+            table.insert("wifi", json.as_str()).unwrap();
+        }
+        write_txn.commit().unwrap();
 
         crate::debug_println!("-> WiFi configuration updated successfully");
 

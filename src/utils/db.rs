@@ -138,6 +138,32 @@ pub struct Vendo {
     pub created_at: u64,
 }
 fn default_coin_value_per_pulse() -> u32 { 1 }
+fn default_pulse_debounce_ms() -> u32 { 50 }
+fn default_pulse_batch_delay_ms() -> u32 { 200 }
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct VendoCoinSettings {
+    #[serde(default = "default_coin_value_per_pulse")]
+    pub coin_value_per_pulse: u32,
+    #[serde(default = "default_pulse_debounce_ms")]
+    pub pulse_debounce_ms: u32,
+    #[serde(default = "default_pulse_batch_delay_ms")]
+    pub pulse_batch_delay_ms: u32,
+    #[serde(default = "default_pulse_debounce_ms")]
+    pub pulse_debounce_ms: u32,
+    #[serde(default = "default_pulse_batch_delay_ms")]
+    pub pulse_batch_delay_ms: u32,
+}
+
+impl Default for VendoCoinSettings {
+    fn default() -> Self {
+        Self {
+            coin_value_per_pulse: 1,
+            pulse_debounce_ms: 50,
+            pulse_batch_delay_ms: 200,
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct VendoReservation {
@@ -963,16 +989,27 @@ pub fn reserve_vendo_for_session(
             }
         }
 
-        let coin_value_per_pulse = {
+        let coin_settings = {
             let coin_config = write_txn
                 .open_table(VENDO_COIN_CONFIG_TABLE)
                 .map_err(|error| error.to_string())?;
             match coin_config.get(vendo_id).map_err(|error| error.to_string())? {
-                Some(value) => value
-                    .value()
-                    .parse::<u32>()
-                    .map_err(|error| format!("Invalid vendo coin value setting: {error}"))?,
-                None => 1,
+                Some(value) => {
+                    let encoded = value.value();
+                    match serde_json::from_str::<VendoCoinSettings>(encoded) {
+                        Ok(settings) => settings,
+                        Err(_) => {
+                            let legacy_value = encoded
+                                .parse::<u32>()
+                                .map_err(|error| format!("Invalid vendo coin settings: {error}"))?;
+                            VendoCoinSettings {
+                                coin_value_per_pulse: legacy_value,
+                                ..VendoCoinSettings::default()
+                            }
+                        }
+                    }
+                }
+                None => VendoCoinSettings::default(),
             }
         };
 
@@ -982,7 +1019,9 @@ pub fn reserve_vendo_for_session(
             mac: mac.to_string(),
             reserved_at: current_timestamp(),
             closing: false,
-            coin_value_per_pulse,
+            coin_value_per_pulse: coin_settings.coin_value_per_pulse,
+            pulse_debounce_ms: coin_settings.pulse_debounce_ms,
+            pulse_batch_delay_ms: coin_settings.pulse_batch_delay_ms,
         };
 
         {
@@ -1034,28 +1073,51 @@ pub fn reserve_vendo_for_customer_session(
     reserve_vendo_for_session(vendo_id, session_id, "")
 }
 
-/// Returns the configured whole-peso value of one coin-acceptor pulse.
-pub fn get_vendo_coin_value_per_pulse(vendo_id: &str) -> Result<u32, String> {
+/// Read the per-vendo coin and pulse timing settings. Older numeric-only
+/// records are migrated in memory with the default timing values.
+pub fn get_vendo_coin_settings(vendo_id: &str) -> Result<VendoCoinSettings, String> {
     let db = get_db();
     let read_txn = db.begin_read().map_err(|error| error.to_string())?;
     let settings = read_txn
         .open_table(VENDO_COIN_CONFIG_TABLE)
         .map_err(|error| error.to_string())?;
     match settings.get(vendo_id).map_err(|error| error.to_string())? {
-        Some(value) => value
-            .value()
-            .parse::<u32>()
-            .map_err(|error| format!("Invalid vendo coin value setting: {error}")),
-        None => Ok(1),
+        Some(value) => {
+            let encoded = value.value();
+            match serde_json::from_str::<VendoCoinSettings>(encoded) {
+                Ok(settings) => Ok(settings),
+                Err(_) => {
+                    let legacy_value = encoded
+                        .parse::<u32>()
+                        .map_err(|error| format!("Invalid vendo coin settings: {error}"))?;
+                    Ok(VendoCoinSettings {
+                        coin_value_per_pulse: legacy_value,
+                        ..VendoCoinSettings::default()
+                    })
+                }
+            }
+        }
+        None => Ok(VendoCoinSettings::default()),
     }
 }
 
-/// Set the whole-peso value represented by each pulse (1..=1000).
-/// Existing reservations retain their captured value; the new value applies
-/// to the next customer reservation.
-pub fn set_vendo_coin_value_per_pulse(vendo_id: &str, value: u32) -> Result<u32, String> {
-    if !(1..=1000).contains(&value) {
+pub fn get_vendo_coin_value_per_pulse(vendo_id: &str) -> Result<u32, String> {
+    Ok(get_vendo_coin_settings(vendo_id)?.coin_value_per_pulse)
+}
+
+/// Save all pulse settings. Values are captured into each new reservation.
+pub fn set_vendo_coin_settings(
+    vendo_id: &str,
+    settings: VendoCoinSettings,
+) -> Result<VendoCoinSettings, String> {
+    if !(1..=1000).contains(&settings.coin_value_per_pulse) {
         return Err("Coin value per pulse must be between ₱1 and ₱1000".to_string());
+    }
+    if !(10..=500).contains(&settings.pulse_debounce_ms) {
+        return Err("Pulse debounce must be between 10 and 500 ms".to_string());
+    }
+    if !(50..=1000).contains(&settings.pulse_batch_delay_ms) {
+        return Err("Pulse batching delay must be between 50 and 1000 ms".to_string());
     }
 
     let db = get_db();
@@ -1068,16 +1130,22 @@ pub fn set_vendo_coin_value_per_pulse(vendo_id: &str, value: u32) -> Result<u32,
             return Err("Vendo not found".to_string());
         }
     }
-    let mut settings = write_txn
+    let mut table = write_txn
         .open_table(VENDO_COIN_CONFIG_TABLE)
         .map_err(|error| error.to_string())?;
-    let encoded = value.to_string();
-    settings
+    let encoded = serde_json::to_string(&settings).map_err(|error| error.to_string())?;
+    table
         .insert(vendo_id, encoded.as_str())
         .map_err(|error| error.to_string())?;
-    drop(settings);
+    drop(table);
     write_txn.commit().map_err(|error| error.to_string())?;
-    Ok(value)
+    Ok(settings)
+}
+
+pub fn set_vendo_coin_value_per_pulse(vendo_id: &str, value: u32) -> Result<u32, String> {
+    let mut settings = get_vendo_coin_settings(vendo_id)?;
+    settings.coin_value_per_pulse = value;
+    Ok(set_vendo_coin_settings(vendo_id, settings)?.coin_value_per_pulse)
 }
 
 pub fn set_vendo_enabled(vendo_id: &str, enabled: bool) -> Result<Vendo, String> {
@@ -3165,6 +3233,8 @@ mod session_logic_tests {
                     reserved_at: now,
                     closing: false,
                     coin_value_per_pulse: 1,
+                    pulse_debounce_ms: 50,
+                    pulse_batch_delay_ms: 200,
                 };
 
                 let reservation_json = serde_json::to_string(&reservation).unwrap();
@@ -3421,6 +3491,8 @@ mod session_logic_tests {
                     reserved_at: now,
                     closing: false,
                     coin_value_per_pulse: 1,
+                    pulse_debounce_ms: 50,
+                    pulse_batch_delay_ms: 200,
                 };
 
                 let reservation_json = serde_json::to_string(&reservation).unwrap();

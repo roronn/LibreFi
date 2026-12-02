@@ -233,7 +233,7 @@ function AdminSalesMonitoring() {
                 </section>
 
                 <section className="rounded-2xl border border-border overflow-hidden">
-                    <div className="p-4 border-b border-border flex items-center gap-2"><Coins size={17} /><div><h2 className="font-semibold">Recent transactions</h2><p className="text-xs text-muted-foreground mt-1">Latest {report.transaction_limit} records at most.</p></div></div>
+                    <div className="p-4 border-b border-border flex items-center gap-2"><Coins size={17} /><div><h2 className="font-semibold">Recent transactions</h2><p className="text-xs text-muted-foreground mt-1">All records within the 120-day retention period.</p></div></div>
                     <div className="h-[288px] overflow-auto">
                         <table className="w-full min-w-[760px] table-fixed text-sm">
                             <thead className="sticky top-0 z-10 bg-background text-muted-foreground"><tr><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Date & time</th><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Source / vendo</th><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Transaction ID</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Amount</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Status</th></tr></thead>

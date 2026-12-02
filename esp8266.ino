@@ -553,9 +553,15 @@ void sendPendingPayment() {
 }
 
 void sendReservationDrained() {
+  uint32_t bufferedPulses = 0;
+  noInterrupts();
+  bufferedPulses = pulseBuffer;
+  interrupts();
+
   if (!storageHealthy || !authenticated || !serverReservationKnown ||
       !deviceState.reservationClosing || deviceState.pending ||
-      deviceState.queuedPulseCount != 0 ||
+      deviceState.queuedPulseCount != 0 || uncommittedPulseCount != 0 ||
+      bufferedPulses != 0 ||
       strlen(deviceState.reservationSessionId) == 0) return;
 
   const uint32_t now = millis();

@@ -149,6 +149,16 @@ fn update_password_and_revoke_sessions(encoded: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Explicit local-console recovery command. Changes only the Admin password hash
+/// and removes Admin sessions; customer, voucher, vendo and sales data are untouched.
+pub fn reset_admin_password(password: &str) -> Result<(), String> {
+    if !valid_password(password) {
+        return Err("Password must be 12 to 128 characters".to_string());
+    }
+    let encoded = password_hash(password)?;
+    update_password_and_revoke_sessions(&encoded)
+}
+
 #[derive(Deserialize)]
 struct PasswordPayload { password: String }
 #[derive(Deserialize)]

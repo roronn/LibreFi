@@ -30,9 +30,11 @@ fn is_allowed_admin_ip(ip: &str) -> bool {
         return false;
     };
 
-    let client = client_ip.octets();
-    let portal = portal_ip.octets();
-    client[..3] == portal[..3]
+    let Ok(netmask) = active_network_config().lan_netmask.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let mask = u32::from(netmask);
+    (u32::from(client_ip) & mask) == (u32::from(portal_ip) & mask)
 }
 
 fn is_same_origin(req: &Request) -> bool {

@@ -527,7 +527,7 @@ void processPulseBatch() {
 }
 
 void sendPendingPayment() {
-  if (!authenticated || !serverReservationKnown ||
+  if (!storageHealthy || !authenticated || !serverReservationKnown ||
       !deviceState.pending || strlen(deviceState.reservationSessionId) == 0) return;
 
   const uint32_t now = millis();
@@ -553,7 +553,7 @@ void sendPendingPayment() {
 }
 
 void sendReservationDrained() {
-  if (!authenticated || !serverReservationKnown ||
+  if (!storageHealthy || !authenticated || !serverReservationKnown ||
       !deviceState.reservationClosing || deviceState.pending ||
       deviceState.queuedPulseCount != 0 ||
       strlen(deviceState.reservationSessionId) == 0) return;

@@ -8,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const WIFI_GRACE_SECONDS: u64 = 7 * 60;
 
 pub fn configured_wifi_grace_seconds() -> u64 {
-    let Ok(txn) = get_db().begin_read() else { return WIFI_GRACE_SECONDS; };
+    let Some(db) = DB.get() else { return WIFI_GRACE_SECONDS; };
+    let Ok(txn) = db.begin_read() else { return WIFI_GRACE_SECONDS; };
     let Ok(table) = txn.open_table(CONFIG_TABLE) else { return WIFI_GRACE_SECONDS; };
     table.get("wifi_grace_seconds").ok().flatten()
         .and_then(|value| value.value().parse::<u64>().ok())

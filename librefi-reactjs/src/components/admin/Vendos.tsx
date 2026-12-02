@@ -13,6 +13,8 @@ type Vendo = {
     online: boolean;
     credential_active: boolean;
     coin_value_per_pulse: number;
+    pulse_debounce_ms: number;
+    pulse_batch_delay_ms: number;
     created_at: number;
 };
 
@@ -148,42 +150,59 @@ export default function AdminVendos() {
         }
     }
 
-    async function updateCoinValue(vendo: Vendo) {
-        const entered = window.prompt(
-            `Whole-peso value for each pulse on "${vendo.name}" (1–1000):`,
+    async function updatePulseSettings(vendo: Vendo) {
+        const coinValueText = window.prompt(
+            `Whole-peso value represented by each pulse on "${vendo.name}" (1–1000):`,
             String(vendo.coin_value_per_pulse)
         );
-        if (entered === null) return;
-        const value = Number(entered);
-        if (!Number.isInteger(value) || value < 1 || value > 1000) {
-            toast.error("Invalid coin value", {
+        if (coinValueText === null) return;
+        const debounceText = window.prompt(
+            "Pulse debounce in milliseconds (10–500):",
+            String(vendo.pulse_debounce_ms)
+        );
+        if (debounceText === null) return;
+        const batchText = window.prompt(
+            "Pulse batching delay in milliseconds (50–1000):",
+            String(vendo.pulse_batch_delay_ms)
+        );
+        if (batchText === null) return;
+
+        const coinValue = Number(coinValueText);
+        const debounce = Number(debounceText);
+        const batchDelay = Number(batchText);
+        if (!Number.isInteger(coinValue) || coinValue < 1 || coinValue > 1000 ||
+            !Number.isInteger(debounce) || debounce < 10 || debounce > 500 ||
+            !Number.isInteger(batchDelay) || batchDelay < 50 || batchDelay > 1000) {
+            toast.error("Invalid pulse settings", {
                 position: "top-center",
-                description: "Enter a whole-peso value from 1 to 1000.",
+                description: "Use whole numbers within the displayed ranges.",
             });
             return;
         }
 
         setBusyId(vendo.vendo_id);
         try {
-            const response = await fetch("/api/admin/vendos/coin-value", {
+            const response = await fetch("/api/admin/vendos/coin-settings", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: adminPayload({
                     vendo_id: vendo.vendo_id,
-                    coin_value_per_pulse: value,
+                    coin_value_per_pulse: coinValue,
+                    pulse_debounce_ms: debounce,
+                    pulse_batch_delay_ms: batchDelay,
                 }),
             });
             const data = await response.json();
             if (!response.ok || !data.ok) {
                 throw new Error(data.error || `Request failed (HTTP ${response.status})`);
             }
-            toast.success("Coin value updated", {
+            toast.success("Pulse settings updated", {
                 position: "top-center",
-                description: `₱${value} per pulse will apply to the next customer reservation. The current reservation keeps its existing value.`,
+                description: `₱${coinValue} per pulse, ${debounce} ms debounce, and ${batchDelay} ms batching delay will apply to the next customer reservation.`,
             });
             await loadVendos();
         } catch (error) {
-            toast.error("Could not update coin value", {
+            toast.error("Could not update pulse settings", {
                 position: "top-center",
                 description: error instanceof Error ? error.message : "Network error.",
             });
@@ -316,7 +335,7 @@ export default function AdminVendos() {
                                         <h3 className="font-semibold break-words">{vendo.name}</h3>
                                         <p className="font-mono text-xs text-foreground/50 break-all">{vendo.vendo_id}</p>
                                         <p className="mt-2 text-sm text-foreground/70">
-                                            Coin value: <strong>₱{vendo.coin_value_per_pulse} per pulse</strong>
+                                            ₱{vendo.coin_value_per_pulse} per pulse · {vendo.pulse_debounce_ms} ms debounce · {vendo.pulse_batch_delay_ms} ms batching
                                         </p>
                                         <div className="mt-2 flex flex-wrap gap-2 text-xs">
                                             <span className={vendo.online ? "rounded-full bg-emerald-500/10 px-2 py-1 text-emerald-600" : "rounded-full bg-foreground/5 px-2 py-1 text-foreground/60"}>
@@ -339,9 +358,9 @@ export default function AdminVendos() {
                                         size="sm"
                                         variant="outline"
                                         disabled={busyId === vendo.vendo_id}
-                                        onClick={() => void updateCoinValue(vendo)}
+                                        onClick={() => void updatePulseSettings(vendo)}
                                     >
-                                        Edit coin value
+                                        Edit pulse settings
                                     </Button>
                                     <Button
                                         size="sm"

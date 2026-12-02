@@ -1,79 +1,175 @@
 #if defined(ESP8266)
 #include <ESP8266WiFi.h>
 #include <bearssl/bearssl.h>
+#include <EEPROM.h>
 #elif defined(ESP32)
 #include <WiFi.h>
 #include <esp_random.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/gcm.h>
+#include <mbedtls/md.h>
+#include <mbedtls/sha256.h>
+#include <EEPROM.h>
 #else
 #error "This sketch supports ESP8266 or ESP32 boards."
 #endif
 
 #include <ArduinoJson.h>
-#include <Ticker.h>
 #include <WebSocketsClient.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
-// ==================== CONFIGURATION ====================
+// ==================== DEVICE CONFIGURATION ====================
+// Copy the vendo ID and one-time credential from Admin > Registered vendos.
+// Never reuse another vendo's credential.
 const char *WIFI_SSID = "LibreFi2.4G";
 const char *WIFI_PASS = "";
-
-// Router WebSocket Server (Default OpenFi gateway)
 const char *WS_HOST = "10.0.0.1";
 const uint16_t WS_PORT = 80;
-const char *WS_PATH = "/ws";
+const char *WS_PATH = "/ws/vendo";
+const char *VENDO_ID = "PASTE_VENDO_ID_HERE";
+const char *VENDO_CREDENTIAL = "PASTE_ONE_TIME_VENDO_CREDENTIAL_HERE";
+// =============================================================
 
-// Secret key matching ADMIN_SECRET_KEY in src/routes/admin.rs
-const char *ADMIN_SECRET_KEY = "9707e9a85d07e6e792417d6a3e68b71f";
-// =======================================================
-
-// Hardware Pins
+// Existing hardware wiring; do not change.
 #define COIN_PIN 4
 #define SLOT_PIN 14
 #define LED_PIN 15
 
-// Timing Configurations
-const unsigned long DEBOUNCE_TIME_MS = 50;
-const unsigned long CREDIT_DELAY_MS = 200;
-const unsigned long BLINK_INTERVAL_MS = 100;
-const unsigned long LED_BLINK_INTERVAL = 1000;
+// Preserve the approved timing.
+static const uint32_t DEBOUNCE_TIME_MS = 50;
+static const uint32_t CREDIT_DELAY_MS = 200;
+static const uint32_t STATUS_INTERVAL_MS = 1000;
+static const uint32_t PAYMENT_RETRY_MS = 1500;
+static const uint32_t ACCEPTOR_LEASE_MAX_MS = 3000;
 
-Ticker creditTicker;
-WebSocketsClient webSocket;
+static const uint32_t EEPROM_BYTES = 512;
+static const uint32_t STATE_MAGIC = 0x4C465632; // "LFV2"
+static const uint16_t STATE_VERSION = 1;
 
-volatile unsigned long lastPulseTime = 0;
-unsigned long lastBlinkTime = 0;
-unsigned long lastLEDToggleTime = 0;
-unsigned long lastHeartbeatTime =
-    0; // Heartbeat keeps server's ws.read() from blocking
-volatile int pulseCount = 0;
+struct __attribute__((packed)) DeviceState {
+  uint32_t magic;
+  uint16_t version;
+  uint64_t nextSequence;
+  uint8_t pending;
+  uint8_t reservationClosing;
+  uint16_t reserved;
+  uint32_t coinValuePerPulse;
+  uint32_t pendingPulseCount;
+  uint32_t pendingAmount;
+  uint64_t pendingSequence;
+  uint64_t pendingTimestamp;
+  uint32_t queuedPulseCount;
+  char reservationSessionId[129];
+  char pendingEventId[80];
+  uint32_t checksum;
+};
 
+DeviceState deviceState;
+bool storageHealthy = false;
+bool authenticated = false;
+bool authSent = false;
+bool acceptorEnabled = false;
 bool sessionActive = false;
-int sessionTimeLeft = 0;
-unsigned long lastTimerTick = 0;
-
-bool hasNewCredit = false;
-bool isReady = false;
-bool hasPulse = false;
-bool isNotified = false;
-
-// NEW: Variable to track the LED state in software
+bool serverReservationKnown = false;
+bool forceBatch = false;
+uint32_t acceptorLeaseDeadline = 0;
+uint32_t lastStatusSent = 0;
+uint32_t lastPaymentSent = 0;
+uint32_t lastDrainSent = 0;
+uint32_t lastPulseBatchAt = 0;
+uint32_t lastLedToggleAt = 0;
 bool ledState = false;
+String deviceTag;
 
-// ==================== BASE64 HELPER ====================
+volatile uint32_t pulseBuffer = 0;
+volatile uint32_t lastAcceptedPulseMs = 0;
+WebSocketsClient webSocket;
+uint8_t verifier[32];
+uint8_t sessionKey[32];
+uint8_t authChallenge[32];
+
+// -------------------- Persistent state --------------------
+uint32_t stateChecksum(const DeviceState &state) {
+  const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&state);
+  uint32_t crc = 0xFFFFFFFF;
+  for (size_t i = 0; i < offsetof(DeviceState, checksum); ++i) {
+    crc ^= bytes[i];
+    for (uint8_t bit = 0; bit < 8; ++bit) {
+      crc = (crc >> 1) ^ (0xEDB88320UL & (-(int32_t)(crc & 1)));
+    }
+  }
+  return ~crc;
+}
+
+bool saveState() {
+  if (!storageHealthy) return false;
+  deviceState.magic = STATE_MAGIC;
+  deviceState.version = STATE_VERSION;
+  deviceState.checksum = stateChecksum(deviceState);
+  EEPROM.put(0, deviceState);
+  if (!EEPROM.commit()) {
+    storageHealthy = false;
+    digitalWrite(SLOT_PIN, LOW);
+    acceptorEnabled = false;
+    sessionActive = false;
+    Serial.println("[STORE] EEPROM commit failed; acceptor locked closed.");
+    return false;
+  }
+  return true;
+}
+
+bool loadState() {
+  bool erased = true;
+  for (size_t i = 0; i < sizeof(DeviceState); ++i) {
+    if (EEPROM.read(i) != 0xFF) {
+      erased = false;
+      break;
+    }
+  }
+
+  if (erased) {
+    memset(&deviceState, 0, sizeof(deviceState));
+    deviceState.magic = STATE_MAGIC;
+    deviceState.version = STATE_VERSION;
+    deviceState.nextSequence = 1;
+    deviceState.coinValuePerPulse = 1;
+    storageHealthy = true;
+    return saveState();
+  }
+
+  EEPROM.get(0, deviceState);
+  if (deviceState.magic != STATE_MAGIC ||
+      deviceState.version != STATE_VERSION ||
+      deviceState.nextSequence == 0 ||
+      deviceState.coinValuePerPulse == 0 ||
+      deviceState.coinValuePerPulse > 1000 ||
+      deviceState.checksum != stateChecksum(deviceState) ||
+      deviceState.reservationSessionId[sizeof(deviceState.reservationSessionId) - 1] != '\0' ||
+      deviceState.pendingEventId[sizeof(deviceState.pendingEventId) - 1] != '\0') {
+    storageHealthy = false;
+    Serial.println("[STORE] State is invalid/corrupt; refusing to reset payment sequence.");
+    return false;
+  }
+
+  storageHealthy = true;
+  return true;
+}
+
+// -------------------- Base64 --------------------
 #if defined(ESP8266)
 static const char B64_CHARS[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 String base64Encode(const uint8_t *data, size_t len) {
-  String out = "";
+  String out;
   out.reserve(((len + 2) / 3) * 4);
   for (size_t i = 0; i < len; i += 3) {
-    uint32_t octet_a = data[i];
-    uint32_t octet_b = (i + 1 < len) ? data[i + 1] : 0;
-    uint32_t octet_c = (i + 2 < len) ? data[i + 2] : 0;
-    uint32_t triple = (octet_a << 16) + (octet_b << 8) + octet_c;
-
+    uint32_t a = data[i];
+    uint32_t b = (i + 1 < len) ? data[i + 1] : 0;
+    uint32_t c = (i + 2 < len) ? data[i + 2] : 0;
+    uint32_t triple = (a << 16) | (b << 8) | c;
     out += B64_CHARS[(triple >> 18) & 0x3F];
     out += B64_CHARS[(triple >> 12) & 0x3F];
     out += (i + 1 < len) ? B64_CHARS[(triple >> 6) & 0x3F] : '=';
@@ -81,227 +177,581 @@ String base64Encode(const uint8_t *data, size_t len) {
   }
   return out;
 }
+
+int base64Value(char ch) {
+  if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+  if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+  if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+  if (ch == '+') return 62;
+  if (ch == '/') return 63;
+  return -1;
+}
+
+bool base64Decode(const String &input, uint8_t **output, size_t *outputLen) {
+  size_t capacity = (input.length() * 3) / 4 + 4;
+  uint8_t *buffer = static_cast<uint8_t *>(malloc(capacity));
+  if (!buffer) return false;
+  uint32_t accumulator = 0;
+  int bits = 0;
+  size_t used = 0;
+  for (size_t i = 0; i < input.length(); ++i) {
+    char ch = input[i];
+    if (ch == '=') break;
+    int value = base64Value(ch);
+    if (value < 0) {
+      if (ch == '\r' || ch == '\n' || ch == ' ' || ch == '\t') continue;
+      free(buffer);
+      return false;
+    }
+    accumulator = (accumulator << 6) | (uint32_t)value;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (used >= capacity) {
+        free(buffer);
+        return false;
+      }
+      buffer[used++] = (uint8_t)((accumulator >> bits) & 0xFF);
+    }
+  }
+  *output = buffer;
+  *outputLen = used;
+  return true;
+}
+#else
+String base64Encode(const uint8_t *data, size_t len) {
+  size_t required = 0;
+  mbedtls_base64_encode(nullptr, 0, &required, data, len);
+  unsigned char *buffer = static_cast<unsigned char *>(malloc(required + 1));
+  if (!buffer) return "";
+  if (mbedtls_base64_encode(buffer, required + 1, &required, data, len) != 0) {
+    free(buffer);
+    return "";
+  }
+  buffer[required] = 0;
+  String result(reinterpret_cast<char *>(buffer));
+  free(buffer);
+  return result;
+}
+
+bool base64Decode(const String &input, uint8_t **output, size_t *outputLen) {
+  size_t required = 0;
+  if (mbedtls_base64_decode(nullptr, 0, &required,
+                            reinterpret_cast<const unsigned char *>(input.c_str()),
+                            input.length()) != MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL &&
+      required == 0) return false;
+  uint8_t *buffer = static_cast<uint8_t *>(malloc(required + 1));
+  if (!buffer) return false;
+  if (mbedtls_base64_decode(buffer, required + 1, outputLen,
+                            reinterpret_cast<const unsigned char *>(input.c_str()),
+                            input.length()) != 0) {
+    free(buffer);
+    return false;
+  }
+  *output = buffer;
+  return true;
+}
 #endif
 
-// ==================== ENCRYPTION ====================
-// Encrypts payload with AES-256-GCM using [12-byte IV] + [Ciphertext] +
-// [16-byte Tag]
-String encryptPayload(const char *secretKey, const char *jsonPayload) {
-  uint8_t key[32] = {0};
-  size_t keyLen = strlen(secretKey);
-  if (keyLen > 32)
-    keyLen = 32;
-  memcpy(key, secretKey, keyLen);
+// -------------------- SHA-256 and HMAC-SHA256 --------------------
+bool sha256Bytes(const uint8_t *input, size_t length, uint8_t output[32]) {
+#if defined(ESP8266)
+  br_sha256_context ctx;
+  br_sha256_init(&ctx);
+  br_sha256_update(&ctx, input, length);
+  br_sha256_out(&ctx, output);
+  return true;
+#else
+  return mbedtls_sha256_ret(input, length, output, 0) == 0;
+#endif
+}
 
-  size_t plainLen = strlen(jsonPayload);
+bool hmacSha256(const uint8_t key[32], const uint8_t *data, size_t length,
+                uint8_t output[32]) {
+#if defined(ESP8266)
+  br_hmac_key_context keyContext;
+  br_hmac_context context;
+  br_hmac_key_init(&keyContext, &br_sha256_vtable, key, 32);
+  br_hmac_init(&context, &keyContext, 32);
+  br_hmac_update(&context, data, length);
+  return br_hmac_out(&context, output) == 32;
+#else
+  const mbedtls_md_info_t *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  return info && mbedtls_md_hmac(info, key, 32, data, length, output) == 0;
+#endif
+}
 
-#if defined(ESP32)
-  uint8_t iv[12];
-  for (int i = 0; i < 12; i++) {
-    iv[i] = (uint8_t)esp_random();
-  }
+bool makeAuthMaterial(const char *domain, const uint8_t challenge[32],
+                      uint8_t output[32]) {
+  const size_t idLength = strlen(VENDO_ID);
+  if (idLength > 128) return false;
+  uint8_t message[24 + 4 + 128 + 32];
+  size_t offset = 0;
+  const size_t domainLength = strlen(domain);
+  memcpy(message + offset, domain, domainLength);
+  offset += domainLength;
+  uint32_t length = (uint32_t)idLength;
+  message[offset++] = (uint8_t)(length >> 24);
+  message[offset++] = (uint8_t)(length >> 16);
+  message[offset++] = (uint8_t)(length >> 8);
+  message[offset++] = (uint8_t)length;
+  memcpy(message + offset, VENDO_ID, idLength);
+  offset += idLength;
+  memcpy(message + offset, challenge, 32);
+  offset += 32;
+  return hmacSha256(verifier, message, offset, output);
+}
 
-  uint8_t ciphertext[plainLen];
+// -------------------- AES-256-GCM --------------------
+// The server envelope is Base64([12-byte nonce][ciphertext][16-byte tag]).
+bool encryptPayload(const String &plain, String &encoded) {
+  const size_t plainLength = plain.length();
+  uint8_t *combined = static_cast<uint8_t *>(malloc(12 + plainLength + 16));
+  if (!combined) return false;
+  uint8_t *ciphertext = combined + 12;
   uint8_t tag[16];
-
+  uint8_t *iv = combined;
+#if defined(ESP8266)
+  for (int i = 0; i < 12; ++i) iv[i] = (uint8_t)os_random();
+  br_gcm_context gcm;
+  br_aes_ct_ctr_keys aes;
+  br_aes_ct_ctr_init(&aes, sessionKey, sizeof(sessionKey));
+  br_gcm_init(&gcm, &aes.vtable, br_ghash_ctmul32);
+  br_gcm_reset(&gcm, iv, 12);
+  br_gcm_flip(&gcm);
+  memcpy(ciphertext, plain.c_str(), plainLength);
+  br_gcm_run(&gcm, 1, ciphertext, plainLength);
+  br_gcm_get_tag(&gcm, tag);
+#else
+  for (int i = 0; i < 12; ++i) iv[i] = (uint8_t)esp_random();
   mbedtls_gcm_context gcm;
   mbedtls_gcm_init(&gcm);
-  if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key, 256) != 0) {
-    mbedtls_gcm_free(&gcm);
-    return "";
-  }
-
-  if (mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, plainLen, iv, 12,
-                                NULL, 0, (const unsigned char *)jsonPayload,
+  if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, sessionKey, 256) != 0 ||
+      mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, plainLength,
+                                iv, 12, nullptr, 0,
+                                reinterpret_cast<const unsigned char *>(plain.c_str()),
                                 ciphertext, 16, tag) != 0) {
     mbedtls_gcm_free(&gcm);
-    return "";
+    free(combined);
+    return false;
   }
   mbedtls_gcm_free(&gcm);
-
-  size_t combinedLen = 12 + plainLen + 16;
-  uint8_t combined[combinedLen];
-  memcpy(combined, iv, 12);
-  memcpy(combined + 12, ciphertext, plainLen);
-  memcpy(combined + 12 + plainLen, tag, 16);
-
-  size_t dlen = 0;
-  mbedtls_base64_encode(NULL, 0, &dlen, combined, combinedLen);
-  unsigned char b64[dlen + 1];
-  if (mbedtls_base64_encode(b64, sizeof(b64), &dlen, combined, combinedLen) !=
-      0) {
-    return "";
-  }
-  b64[dlen] = '\0';
-  return String((char *)b64);
-
-#elif defined(ESP8266)
-  uint8_t iv[12];
-  for (int i = 0; i < 12; i++) {
-    iv[i] = (uint8_t)os_random();
-  }
-
-  uint8_t ciphertext[plainLen];
-  memcpy(ciphertext, jsonPayload, plainLen);
-  uint8_t tag[16];
-
-  br_gcm_context gc;
-  br_aes_ct_ctr_keys bc;
-  br_aes_ct_ctr_init(&bc, key, 32);
-  br_gcm_init(&gc, &bc.vtable, br_ghash_ctmul32);
-  br_gcm_reset(&gc, iv, 12);
-  br_gcm_run(&gc, 1, ciphertext, plainLen);
-  br_gcm_get_tag(&gc, tag);
-
-  size_t combinedLen = 12 + plainLen + 16;
-  uint8_t combined[combinedLen];
-  memcpy(combined, iv, 12);
-  memcpy(combined + 12, ciphertext, plainLen);
-  memcpy(combined + 12 + plainLen, tag, 16);
-
-  return base64Encode(combined, combinedLen);
-#else
-  return "";
 #endif
+  memcpy(combined + 12 + plainLength, tag, 16);
+  encoded = base64Encode(combined, 12 + plainLength + 16);
+  free(combined);
+  return encoded.length() > 0;
 }
 
-void registerCoinslot() {
-  String b64 = encryptPayload(ADMIN_SECRET_KEY, "{\"type\":\"COINSLOT\"}");
-  if (b64.length() == 0) {
-    // Verified fallback for default ADMIN_SECRET_KEY ("arns_super_pogi_4ever")
-    b64 =
-        "MjNT6dyGSMyDQ4OCK/AthH23luO5w+dUach2X6v63AT1VQDOa0azGJLt/GnbP5nc6vc=";
-    Serial.println("[WS] Using pre-computed registration token");
+bool decryptPayload(const uint8_t *input, size_t inputLength, String &plain) {
+  if (inputLength < 28) return false;
+  const size_t cipherLength = inputLength - 28;
+  uint8_t *buffer = static_cast<uint8_t *>(malloc(cipherLength + 1));
+  if (!buffer) return false;
+  memcpy(buffer, input + 12, cipherLength);
+  const uint8_t *iv = input;
+  const uint8_t *tag = input + 12 + cipherLength;
+  bool valid = false;
+#if defined(ESP8266)
+  br_gcm_context gcm;
+  br_aes_ct_ctr_keys aes;
+  br_aes_ct_ctr_init(&aes, sessionKey, sizeof(sessionKey));
+  br_gcm_init(&gcm, &aes.vtable, br_ghash_ctmul32);
+  br_gcm_reset(&gcm, iv, 12);
+  br_gcm_flip(&gcm);
+  br_gcm_run(&gcm, 0, buffer, cipherLength);
+  valid = br_gcm_check_tag(&gcm, tag) == 1;
+#else
+  mbedtls_gcm_context gcm;
+  mbedtls_gcm_init(&gcm);
+  if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, sessionKey, 256) == 0) {
+    valid = mbedtls_gcm_auth_decrypt(&gcm, cipherLength, iv, 12, nullptr, 0,
+                                     tag, 16, input + 12, buffer) == 0;
   }
-  String regMsg = "{\"payload\":\"" + b64 + "\"}";
-  webSocket.sendTXT(regMsg);
-  Serial.println("[WS] Sent registration: " + regMsg);
+  mbedtls_gcm_free(&gcm);
+#endif
+  if (!valid) {
+    free(buffer);
+    return false;
+  }
+  buffer[cipherLength] = 0;
+  plain = String(reinterpret_cast<char *>(buffer));
+  free(buffer);
+  return true;
 }
 
-// Encrypt json and send as {"payload":"<base64>"} so the server
-// can verify every message originates from an authenticated device.
-void sendEncrypted(const String &json) {
-  String b64 = encryptPayload(ADMIN_SECRET_KEY, json.c_str());
-  if (b64.length() == 0) {
-    Serial.println("[ENC] Encryption failed — message dropped: " + json);
+// -------------------- Protocol framing --------------------
+bool sendEncryptedJson(const String &plain) {
+  if (!authenticated || !webSocket.isConnected()) return false;
+  String payload;
+  if (!encryptPayload(plain, payload)) return false;
+  JsonDocument envelope;
+  envelope["type"] = "ENCRYPTED";
+  envelope["payload"] = payload;
+  String wire;
+  serializeJson(envelope, wire);
+  return webSocket.sendTXT(wire);
+}
+
+void sendStatus() {
+  sendEncryptedJson("{\"type\":\"STATUS\"}");
+}
+
+void sendHello() {
+  JsonDocument hello;
+  hello["type"] = "HELLO";
+  hello["vendo_id"] = VENDO_ID;
+  String wire;
+  serializeJson(hello, wire);
+  webSocket.sendTXT(wire);
+}
+
+bool sendAuth(const uint8_t challenge[32]) {
+  uint8_t proof[32];
+  if (!makeAuthMaterial("LibreFi/vendo-auth/v1", challenge, proof)) return false;
+  JsonDocument auth;
+  auth["type"] = "AUTH";
+  auth["proof"] = base64Encode(proof, sizeof(proof));
+  String wire;
+  serializeJson(auth, wire);
+  if (!webSocket.sendTXT(wire)) return false;
+  if (!makeAuthMaterial("LibreFi/vendo-session/v1", challenge, sessionKey)) return false;
+  authSent = true;
+  return true;
+}
+
+// -------------------- Acceptor and durable payment queue --------------------
+void closeAcceptorNow() {
+  acceptorEnabled = false;
+  digitalWrite(SLOT_PIN, LOW); // Approved polarity: LOW = inhibit/closed.
+  sessionActive = false;
+  forceBatch = true;
+}
+
+void openAcceptorForLease(uint32_t leaseMs) {
+  if (!storageHealthy || !serverReservationKnown ||
+      strlen(deviceState.reservationSessionId) == 0 ||
+      leaseMs == 0) {
+    closeAcceptorNow();
     return;
   }
-  String msg = "{\"payload\":\"" + b64 + "\"}";
-  webSocket.sendTXT(msg);
-  Serial.println("[WS] Sent (enc): " + json);
+  if (leaseMs > ACCEPTOR_LEASE_MAX_MS) leaseMs = ACCEPTOR_LEASE_MAX_MS;
+  acceptorLeaseDeadline = millis() + leaseMs;
+  acceptorEnabled = true;
+  sessionActive = true;
+  digitalWrite(SLOT_PIN, HIGH); // Approved polarity: HIGH = accept/open.
 }
 
-// ==================== INTERRUPT & TIMERS ====================
 void IRAM_ATTR onCoinInterrupt() {
-  static unsigned long lastInterruptTime = 0;
-  unsigned long currentTime = millis();
+  if (!acceptorEnabled) return;
+  const uint32_t now = millis();
+  if ((uint32_t)(now - lastAcceptedPulseMs) < DEBOUNCE_TIME_MS) return;
+  lastAcceptedPulseMs = now;
+  if (pulseBuffer < UINT32_MAX) pulseBuffer++;
+}
 
-  hasPulse = true;
+void failClosed(const char *reason) {
+  closeAcceptorNow();
+  storageHealthy = false;
+  Serial.print("[SAFE] ");
+  Serial.println(reason);
+}
 
-  if ((currentTime - lastInterruptTime) >= DEBOUNCE_TIME_MS) {
-    pulseCount++;
-    creditTicker.detach();
-    creditTicker.once_ms(CREDIT_DELAY_MS, sendCredit);
-    lastInterruptTime = currentTime;
+bool createPendingEventFromQueue() {
+  if (deviceState.pending || deviceState.queuedPulseCount == 0) return true;
+  if (strlen(deviceState.reservationSessionId) == 0 ||
+      deviceState.nextSequence == 0 ||
+      deviceState.nextSequence == UINT64_MAX) return false;
+
+  const uint64_t amount =
+      (uint64_t)deviceState.queuedPulseCount * deviceState.coinValuePerPulse;
+  if (amount == 0 || amount > UINT32_MAX) return false;
+
+  deviceState.pending = 1;
+  deviceState.pendingPulseCount = deviceState.queuedPulseCount;
+  deviceState.pendingAmount = (uint32_t)amount;
+  deviceState.pendingSequence = deviceState.nextSequence;
+  deviceState.pendingTimestamp = millis();
+  deviceState.queuedPulseCount = 0;
+
+  String eventId = deviceTag + "-" + String((unsigned long long)deviceState.pendingSequence);
+  if (eventId.length() >= sizeof(deviceState.pendingEventId)) return false;
+  memset(deviceState.pendingEventId, 0, sizeof(deviceState.pendingEventId));
+  eventId.toCharArray(deviceState.pendingEventId, sizeof(deviceState.pendingEventId));
+  return saveState();
+}
+
+void processPulseBatch() {
+  uint32_t received = 0;
+  noInterrupts();
+  received = pulseBuffer;
+  pulseBuffer = 0;
+  interrupts();
+
+  const uint32_t now = millis();
+  if (received > 0) {
+    if (strlen(deviceState.reservationSessionId) == 0) {
+      failClosed("Received coin pulses without a reservation ID.");
+      return;
+    }
+    if (UINT32_MAX - deviceState.queuedPulseCount < received) {
+      failClosed("Pulse queue overflow.");
+      return;
+    }
+    deviceState.queuedPulseCount += received;
+    lastPulseBatchAt = now;
+    if (!saveState()) return;
+  }
+
+  if (deviceState.queuedPulseCount > 0 &&
+      (forceBatch || (uint32_t)(now - lastPulseBatchAt) >= CREDIT_DELAY_MS)) {
+    forceBatch = false;
+    if (!createPendingEventFromQueue()) {
+      failClosed("Could not create or persist a payment event.");
+    }
   }
 }
 
-void sendCredit() { hasNewCredit = true; }
+void sendPendingPayment() {
+  if (!authenticated || !serverReservationKnown ||
+      !deviceState.pending || strlen(deviceState.reservationSessionId) == 0) return;
 
-// ==================== LED & BUZZER ====================
-void handleLED() {
-  unsigned long currentMillis = millis();
+  const uint32_t now = millis();
+  if ((uint32_t)(now - lastPaymentSent) < PAYMENT_RETRY_MS) return;
 
-  if (!isReady) {
-    // Blinking while waiting for connection/registration
-    if (currentMillis - lastLEDToggleTime >= LED_BLINK_INTERVAL) {
-      ledState = !ledState;
-      digitalWrite(LED_PIN, ledState);
-      lastLEDToggleTime = currentMillis;
-    }
-  } else {
-    if (sessionActive) {
-      if (millis() - lastBlinkTime >= BLINK_INTERVAL_MS) {
-        ledState = !ledState;
-        digitalWrite(LED_PIN, ledState);
-        lastBlinkTime = currentMillis;
-      }
-    } else {
-      ledState = true;
-      digitalWrite(LED_PIN, HIGH);
-    }
+  JsonDocument payment;
+  payment["type"] = "PAYMENT";
+  payment["event_id"] = deviceState.pendingEventId;
+  payment["sequence"] = deviceState.pendingSequence;
+  payment["reservation_session_id"] = deviceState.reservationSessionId;
+  payment["amount"] = deviceState.pendingAmount;
+  payment["pulse_count"] = deviceState.pendingPulseCount;
+  payment["device_timestamp"] = deviceState.pendingTimestamp;
+  String plain;
+  serializeJson(payment, plain);
+  if (sendEncryptedJson(plain)) {
+    lastPaymentSent = now;
+    Serial.printf("[PAYMENT] Sent event %s (%lu pulses, amount %lu)\n",
+                  deviceState.pendingEventId,
+                  (unsigned long)deviceState.pendingPulseCount,
+                  (unsigned long)deviceState.pendingAmount);
   }
 }
 
-void processData(const char *jsonStr) {
-  JsonDocument doc;
-  DeserializationError error = deserializeJson(doc, jsonStr);
+void sendReservationDrained() {
+  if (!authenticated || !serverReservationKnown ||
+      !deviceState.reservationClosing || deviceState.pending ||
+      deviceState.queuedPulseCount != 0 ||
+      strlen(deviceState.reservationSessionId) == 0) return;
 
-  if (error) {
-    Serial.print("[JSON] Parse error: ");
-    Serial.println(error.c_str());
+  const uint32_t now = millis();
+  if ((uint32_t)(now - lastDrainSent) < PAYMENT_RETRY_MS) return;
+
+  JsonDocument drained;
+  drained["type"] = "RESERVATION_DRAINED";
+  drained["reservation_session_id"] = deviceState.reservationSessionId;
+  String plain;
+  serializeJson(drained, plain);
+  if (sendEncryptedJson(plain)) lastDrainSent = now;
+}
+
+void handlePaymentAck(const JsonDocument &doc) {
+  const char *eventId = doc["event_id"] | "";
+  if (!deviceState.pending || strcmp(eventId, deviceState.pendingEventId) != 0) return;
+
+  // Keep the event until the ACK state is durably committed. If commit fails,
+  // the old event will be retried after reboot and deduplicated by the server.
+  deviceState.pending = 0;
+  deviceState.pendingPulseCount = 0;
+  deviceState.pendingAmount = 0;
+  deviceState.pendingSequence = 0;
+  deviceState.pendingTimestamp = 0;
+  memset(deviceState.pendingEventId, 0, sizeof(deviceState.pendingEventId));
+  if (deviceState.nextSequence == UINT64_MAX) {
+    failClosed("Payment sequence exhausted.");
+    return;
+  }
+  deviceState.nextSequence++;
+  if (!saveState()) return;
+
+  lastPaymentSent = 0;
+  if (deviceState.queuedPulseCount > 0) {
+    if (!createPendingEventFromQueue()) {
+      failClosed("Could not persist the next queued payment.");
+      return;
+    }
+  }
+  sendPendingPayment();
+  sendReservationDrained();
+}
+
+void handleReservationStatus(const JsonDocument &doc) {
+  const char *serverSession = doc["reservation_session_id"] | "";
+  const uint32_t configuredCoinValue = doc["coin_value_per_pulse"] | 1;
+  const bool openCommand = doc["type"] == "COIN_ACCEPTOR_OPEN";
+  const bool closingCommand = doc["type"] == "COIN_ACCEPTOR_CLOSE";
+
+  serverReservationKnown = true;
+  if (strlen(serverSession) == 0) {
+    closeAcceptorNow();
+    serverReservationKnown = false;
     return;
   }
 
-  if (doc["type"] == "status" && doc["value"] == "ok") {
-    isReady = true;
-    Serial.println("[STATUS] Registration confirmed — coinslot ready!");
+  const bool hasQueuedPayments =
+      deviceState.pending || deviceState.queuedPulseCount > 0;
+  const bool sameReservation =
+      strcmp(deviceState.reservationSessionId, serverSession) == 0;
+
+  if (!sameReservation && hasQueuedPayments) {
+    closeAcceptorNow();
+    serverReservationKnown = false;
+    Serial.println("[SAFE] Server reservation differs from persisted pending payment.");
+    return;
   }
 
-  if (doc["type"] == "ACK") {
-    sessionActive = true;
-    sessionTimeLeft = 30;
-    lastTimerTick = millis();
-    digitalWrite(SLOT_PIN, HIGH);
-    sendEncrypted("{\"type\":\"ACK_SUCCESS\"}");
-    Serial.println("[ACK] Ping from server — started 30s session, slot opened "
-                   "(encrypted)");
+  if (!sameReservation) {
+    memset(deviceState.reservationSessionId, 0, sizeof(deviceState.reservationSessionId));
+    strncpy(deviceState.reservationSessionId, serverSession,
+            sizeof(deviceState.reservationSessionId) - 1);
   }
 
-  if (doc["type"] == "cmd" && doc["value"] == "open") {
-    sendEncrypted("{\"type\":\"res\",\"value\":\"open\"}");
-    sessionActive = true; // Added this so handleLED() knows the slot is open
-    digitalWrite(SLOT_PIN, HIGH);
-    Serial.println("[CMD] Coin slot opened");
+  if (configuredCoinValue == 0 || configuredCoinValue > 1000) {
+    failClosed("Server supplied an invalid coin value per pulse.");
+    return;
   }
 
-  if (doc["type"] == "cmd" && doc["value"] == "close") {
-    sendEncrypted("{\"type\":\"res\",\"value\":\"close\"}");
-    digitalWrite(SLOT_PIN, LOW);
-    sessionActive = false;
-    sessionTimeLeft = 0;
-    if (pulseCount > 0) {
-      hasNewCredit = true;
-    }
+  if (!hasQueuedPayments) {
+    deviceState.coinValuePerPulse = configuredCoinValue;
+  }
+  deviceState.reservationClosing = closingCommand ? 1 : 0;
+  if (!saveState()) return;
 
-    Serial.println("[CMD] Coin slot closed from user DONE command");
+  if (closingCommand) {
+    closeAcceptorNow();
+    processPulseBatch();
+    sendPendingPayment();
+    sendReservationDrained();
+  } else if (openCommand) {
+    openAcceptorForLease(doc["lease_ms"] | 0);
+  } else {
+    closeAcceptorNow();
   }
 }
 
+void processApplicationMessage(const String &plain) {
+  JsonDocument doc;
+  if (deserializeJson(doc, plain)) {
+    Serial.println("[JSON] Invalid decrypted application message.");
+    return;
+  }
+
+  const char *type = doc["type"] | "";
+  if (strcmp(type, "COIN_ACCEPTOR_OPEN") == 0 ||
+      strcmp(type, "COIN_ACCEPTOR_CLOSE") == 0) {
+    handleReservationStatus(doc);
+  } else if (strcmp(type, "PAYMENT_ACCEPTED") == 0 ||
+             strcmp(type, "PAYMENT_DUPLICATE") == 0) {
+    handlePaymentAck(doc);
+  } else if (strcmp(type, "PAYMENT_REJECTED") == 0) {
+    Serial.printf("[PAYMENT] Server rejected pending event; retaining it: %s\n",
+                  doc["reason"] | "unspecified reason");
+    lastPaymentSent = millis();
+  } else if (strcmp(type, "RESERVATION_DRAINED_ACK") == 0) {
+    const char *sessionId = doc["reservation_session_id"] | "";
+    if (strcmp(sessionId, deviceState.reservationSessionId) == 0 &&
+        !deviceState.pending && deviceState.queuedPulseCount == 0) {
+      memset(deviceState.reservationSessionId, 0, sizeof(deviceState.reservationSessionId));
+      deviceState.reservationClosing = 0;
+      serverReservationKnown = false;
+      if (!saveState()) return;
+      Serial.println("[RESERVATION] Pending payments drained; reservation released.");
+    }
+  }
+}
+
+void processWebSocketText(const String &message) {
+  JsonDocument doc;
+  if (deserializeJson(doc, message)) return;
+  const char *type = doc["type"] | "";
+
+  if (!authenticated) {
+    if (strcmp(type, "CHALLENGE") == 0 && !authSent) {
+      const String challengeText = doc["challenge"] | "";
+      uint8_t *decoded = nullptr;
+      size_t decodedLength = 0;
+      if (!base64Decode(challengeText, &decoded, &decodedLength) || decodedLength != 32) {
+        if (decoded) free(decoded);
+        Serial.println("[AUTH] Invalid challenge.");
+        return;
+      }
+      memcpy(authChallenge, decoded, 32);
+      free(decoded);
+      if (!sendAuth(authChallenge)) {
+        Serial.println("[AUTH] Could not create/send authentication proof.");
+        return;
+      }
+      Serial.println("[AUTH] Proof sent.");
+      return;
+    }
+
+    if (strcmp(type, "AUTH_OK") == 0 && authSent) {
+      authenticated = true;
+      lastStatusSent = 0;
+      Serial.println("[AUTH] Authenticated with /ws/vendo.");
+      sendStatus();
+      lastStatusSent = millis();
+    }
+    return;
+  }
+
+  if (strcmp(type, "ENCRYPTED") != 0) return;
+  const String payload = doc["payload"] | "";
+  uint8_t *decoded = nullptr;
+  size_t decodedLength = 0;
+  if (!base64Decode(payload, &decoded, &decodedLength)) return;
+
+  String plain;
+  const bool valid = decryptPayload(decoded, decodedLength, plain);
+  free(decoded);
+  if (!valid) {
+    Serial.println("[ENC] Rejected invalid AES-GCM frame.");
+    return;
+  }
+  processApplicationMessage(plain);
+}
+
+// -------------------- WebSocket lifecycle --------------------
 void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
   switch (type) {
   case WStype_DISCONNECTED:
-    Serial.println("[WS] Disconnected from router WebSocket server.");
-    isReady = false;
+    Serial.println("[WS] Disconnected; closing coin acceptor.");
+    authenticated = false;
+    authSent = false;
+    serverReservationKnown = false;
+    closeAcceptorNow();
     break;
 
   case WStype_CONNECTED:
-    Serial.printf("[WS] Connected to: %s\n", payload);
-    isReady = false;
-    registerCoinslot();
+    Serial.println("[WS] Connected to authenticated vendo endpoint.");
+    authenticated = false;
+    authSent = false;
+    serverReservationKnown = false;
+    closeAcceptorNow();
+    sendHello();
     break;
 
-  case WStype_TEXT:
-    Serial.printf("[WS] Received: %s\n", payload);
-    processData((char *)payload);
+  case WStype_TEXT: {
+    String message;
+    message.reserve(length + 1);
+    for (size_t i = 0; i < length; ++i) message += (char)payload[i];
+    processWebSocketText(message);
     break;
-
-  case WStype_BIN:
-    Serial.printf("[WS] Received binary length: %u\n", length);
-    break;
+  }
 
   case WStype_ERROR:
-    Serial.println("[WS] Error occurred");
+    Serial.println("[WS] Error; coin acceptor remains closed.");
+    closeAcceptorNow();
     break;
 
   default:
@@ -309,99 +759,98 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
   }
 }
 
-// ==================== SETUP & LOOP ====================
+// -------------------- Arduino setup and main loop --------------------
+void handleLed() {
+  const uint32_t now = millis();
+  if (!authenticated) {
+    if ((uint32_t)(now - lastLedToggleAt) >= 1000) {
+      ledState = !ledState;
+      digitalWrite(LED_PIN, ledState ? HIGH : LOW);
+      lastLedToggleAt = now;
+    }
+  } else {
+    digitalWrite(LED_PIN, sessionActive ? HIGH : LOW);
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   delay(100);
-  Serial.println("\n--- LibreFi Coinslot Starting ---");
+  Serial.println("\n--- LibreFi Authenticated Vendo Starting ---");
 
   pinMode(COIN_PIN, INPUT_PULLUP);
-  pinMode(LED_PIN, OUTPUT);
   pinMode(SLOT_PIN, OUTPUT);
-
+  pinMode(LED_PIN, OUTPUT);
   digitalWrite(SLOT_PIN, LOW);
   digitalWrite(LED_PIN, LOW);
 
-  // Connect to WiFi
-  WiFi.mode(WIFI_STA);
+  EEPROM.begin(EEPROM_BYTES);
+  if (!loadState()) {
+    digitalWrite(SLOT_PIN, LOW);
+    acceptorEnabled = false;
+  }
+
 #if defined(ESP8266)
-  WiFi.setOutputPower(20.5);
+  deviceTag = String(ESP.getChipId(), HEX);
 #elif defined(ESP32)
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
-#else
+  deviceTag = String((uint32_t)(ESP.getEfuseMac() >> 32), HEX) +
+              String((uint32_t)ESP.getEfuseMac(), HEX);
 #endif
 
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.print("[WiFi] Connecting to ");
-  Serial.print(WIFI_SSID);
+  if (String(VENDO_ID).startsWith("PASTE_") ||
+      String(VENDO_CREDENTIAL).startsWith("PASTE_") ||
+      strlen(VENDO_ID) == 0 || strlen(VENDO_CREDENTIAL) == 0) {
+    Serial.println("[CONFIG] Set VENDO_ID and VENDO_CREDENTIAL from Admin before use.");
+    storageHealthy = false;
+    return;
+  }
 
-  // FIXED: Using ledState boolean here as well
+  if (!sha256Bytes(reinterpret_cast<const uint8_t *>(VENDO_CREDENTIAL),
+                   strlen(VENDO_CREDENTIAL), verifier)) {
+    failClosed("Could not hash the vendo credential.");
+    return;
+  }
+
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  Serial.print("[WiFi] Connecting");
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
-    ledState = !ledState;
-    digitalWrite(LED_PIN, ledState);
+    handleLed();
   }
-
-  Serial.println("\n[WiFi] Connected! IP: " + WiFi.localIP().toString());
+  Serial.println();
+  Serial.print("[WiFi] Connected: ");
+  Serial.println(WiFi.localIP());
 
   attachInterrupt(digitalPinToInterrupt(COIN_PIN), onCoinInterrupt, FALLING);
 
-  // Connect WebSocket to router
-  Serial.printf("[WS] Connecting to ws://%s:%d%s\n", WS_HOST, WS_PORT, WS_PATH);
   webSocket.begin(WS_HOST, WS_PORT, WS_PATH);
   webSocket.onEvent(webSocketEvent);
   webSocket.setReconnectInterval(3000);
+  Serial.printf("[WS] Connecting to ws://%s:%u%s\n", WS_HOST, WS_PORT, WS_PATH);
 }
 
 void loop() {
   webSocket.loop();
 
-  if (webSocket.isConnected() && isReady) {
-    // Heartbeat ping every 2000ms — keeps the server's blocking ws.read()
-    // cycling so it can check the relay channel between reads.
-    if (millis() - lastHeartbeatTime >= 2000) {
-      sendEncrypted("{\"type\":\"ping\"}");
-      lastHeartbeatTime = millis();
-    }
+  processPulseBatch();
 
-    // Hardware Session Timer
-    if (sessionActive) {
-      if (millis() - lastTimerTick >= 1000) {
-        lastTimerTick = millis();
-        sessionTimeLeft--;
-        String timerMsg =
-            "{\"type\":\"timer\",\"value\":" + String(sessionTimeLeft) + "}";
-        sendEncrypted(timerMsg);
-
-        if (sessionTimeLeft <= 0) {
-          sessionActive = false;
-          digitalWrite(SLOT_PIN, LOW); // Timeout, safely close the slot
-          Serial.println("[TIMER] Session timeout, slot closed.");
-        }
-      }
-    }
-
-    // Notify on initial pulse detection
-    if (hasPulse && !isNotified) {
-      sendEncrypted("{\"type\":\"notify\",\"value\":\"true\"}");
-      isNotified = true;
-      if (sessionActive) {
-        sessionTimeLeft = 30; // Reset timer on coin drop
-      }
-    }
-
-    // Send accumulated coin pulses (encrypted — prevents spoofing)
-    if (hasNewCredit) {
-      String coinMsg =
-          "{\"type\":\"coin\",\"value\":" + String(pulseCount) + "}";
-      sendEncrypted(coinMsg);
-      pulseCount = 0;
-      hasPulse = false;
-      isNotified = false;
-      hasNewCredit = false;
-    }
+  const uint32_t now = millis();
+  if (acceptorEnabled &&
+      (int32_t)(now - acceptorLeaseDeadline) >= 0) {
+    Serial.println("[LEASE] Status lease expired; closing coin acceptor.");
+    closeAcceptorNow();
   }
 
-  handleLED();
+  if (authenticated && webSocket.isConnected()) {
+    if ((uint32_t)(now - lastStatusSent) >= STATUS_INTERVAL_MS) {
+      sendStatus();
+      lastStatusSent = now;
+    }
+    sendPendingPayment();
+    sendReservationDrained();
+  }
+
+  handleLed();
 }

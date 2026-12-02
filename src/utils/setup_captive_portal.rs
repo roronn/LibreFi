@@ -1,6 +1,6 @@
 use std::process::Command;
 use crate::utils::cmds::has_command;
-use crate::utils::network_config::calculate_dhcp_pool;
+use crate::utils::network_config::{calculate_dhcp_pool_with_limit, load_network_config};
 use crate::utils::db::{get_db, User, USERS_TABLE, CONFIG_TABLE};
 use redb::{ReadableDatabase, ReadableTable};
 use std::time::SystemTime;
@@ -209,7 +209,8 @@ fn setup_captive_portal_inner(
         return Err("nftables is not supported on this router; captive portal was not configured".to_string());
     }
 
-    let (dhcp_start, dhcp_limit) = calculate_dhcp_pool(portal_ip, lan_netmask)?;
+    let max_dhcp_clients = load_network_config().max_dhcp_clients;
+    let (dhcp_start, dhcp_limit) = calculate_dhcp_pool_with_limit(portal_ip, lan_netmask, max_dhcp_clients)?;
     let upstream_dns_commands = upstream_dns
         .iter()
         .map(|dns| format!("uci add_list dhcp.@dnsmasq[0].server='{}'", dns))

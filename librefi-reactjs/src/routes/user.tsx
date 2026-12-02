@@ -23,7 +23,7 @@ import {
 
 function User() {
     const [user, setUser] = useState<UserType>();
-    const [status, setStatus] = useState("--");
+    const [status, setStatus] = useState("--");\n    const [selectedVendoName, setSelectedVendoName] = useState(\n        () => localStorage.getItem("librefi_selected_vendo_name") || ""\n    );\n\n    const handleVendoAssigned = useCallback((name: string) => {\n        setSelectedVendoName(name);\n        localStorage.setItem("librefi_selected_vendo_name", name);\n    }, []);
 
     const init = useCallback(async () => {
         let savedToken = localStorage.getItem("librefi_browser_token");
@@ -192,6 +192,11 @@ function User() {
                 <h1 className="text-2xl font-extrabold tracking-tight">
                     <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>p</span><span className="ml-1">PisoWifi</span>
                 </h1>
+                {selectedVendoName && (
+                    <p className="mt-1 text-2xl font-extrabold tracking-tight">
+                        {selectedVendoName}
+                    </p>
+                )}
 
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground/70">
                         {status === "Testing" ? (
@@ -218,7 +223,7 @@ function User() {
                 </section>
 
                 <div className="mt-6">
-                    <Coin onClose={init}>
+                    <Coin onClose={init} onVendoAssigned={handleVendoAssigned}>
                         <Button
                             className="w-full h-14 rounded-xl text-base font-bold tracking-wide shadow-sm"
                         >

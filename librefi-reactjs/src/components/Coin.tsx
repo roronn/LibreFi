@@ -32,7 +32,6 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
     const [recoveryStatus, setRecoveryStatus] = useState<boolean | null>(null);
     const [isCheckingRecovery, setIsCheckingRecovery] = useState(false);
     const [vendoOptions, setVendoOptions] = useState<Array<{ vendo_id: string; name: string }>>([]);
-    const [assignedVendoName, setAssignedVendoName] = useState("");
     const [isChoosingVendo, setIsChoosingVendo] = useState(false);
     const [isSelectingVendo, setIsSelectingVendo] = useState(false);
     const wsRef = useRef<WebSocket | null>(null);
@@ -58,7 +57,6 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
         }
         setTotalCoins(0);
         setVendoOptions([]);
-        setAssignedVendoName("");
         setIsChoosingVendo(false);
         setIsSelectingVendo(false);
         onClose?.();
@@ -172,7 +170,6 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
                     clearTimeout(timeoutId);
                     toast.dismiss(loadingToast);
                     setVendoOptions(options);
-                    setAssignedVendoName("");
                     setIsSelectingVendo(false);
                     setIsChoosingVendo(true);
                     setIsOpen(true);
@@ -186,7 +183,6 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
                     setIsSelectingVendo(false);
                     setVendoOptions([]);
                     const vendoName = typeof data.vendo_name === "string" ? data.vendo_name : "";
-                    setAssignedVendoName(vendoName);
                     if (vendoName) onVendoAssigned?.(vendoName);
                     setIsOpen(true);
 

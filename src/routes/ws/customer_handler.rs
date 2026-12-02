@@ -9,7 +9,7 @@ use tokio::time::{timeout, Duration};
 use crate::utils::db::{
     find_session_by_browser_token, get_session, get_vendo,
     get_vendo_reservation_for_session, list_available_vendos,
-    release_vendo_reservation_for_session, reserve_vendo_for_customer_session,
+    mark_vendo_reservation_closing_for_session, reserve_vendo_for_customer_session,
     set_session_wifi_connected, Vendo,
 };
 
@@ -325,7 +325,7 @@ async fn handle_customer_socket(mut socket: WebSocket) {
                         }
                     }
                     Ok(message) if message.msg_type == "RELEASE_VENDO" => {
-                        match release_vendo_reservation_for_session(&session_id) {
+                        match mark_vendo_reservation_closing_for_session(&session_id) {
                             Ok(_) => {
                                 if send_json(&mut socket, json!({
                                     "type": "VENDO_RELEASED",
@@ -344,7 +344,7 @@ async fn handle_customer_socket(mut socket: WebSocket) {
                         }
                     }
                     Ok(message) if message.msg_type == "DONE" => {
-                        let _ = release_vendo_reservation_for_session(&session_id);
+                        let _ = mark_vendo_reservation_closing_for_session(&session_id);
                         let _ = socket.send(Message::Close(None)).await;
                         break;
                     }

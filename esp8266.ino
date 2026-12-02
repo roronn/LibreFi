@@ -38,15 +38,15 @@ const char *VENDO_CREDENTIAL = "PASTE_ONE_TIME_VENDO_CREDENTIAL_HERE";
 #define LED_PIN 15
 
 // Preserve the approved timing.
-static const uint32_t DEBOUNCE_TIME_MS = 50;
-static const uint32_t CREDIT_DELAY_MS = 200;
+static const uint32_t DEFAULT_DEBOUNCE_TIME_MS = 50;
+static const uint32_t DEFAULT_CREDIT_DELAY_MS = 200;
 static const uint32_t STATUS_INTERVAL_MS = 1000;
 static const uint32_t PAYMENT_RETRY_MS = 1500;
 static const uint32_t ACCEPTOR_LEASE_MAX_MS = 3000;
 
 static const uint32_t EEPROM_BYTES = 512;
 static const uint32_t STATE_MAGIC = 0x4C465632; // "LFV2"
-static const uint16_t STATE_VERSION = 1;
+static const uint16_t STATE_VERSION = 2;
 
 struct __attribute__((packed)) DeviceState {
   uint32_t magic;
@@ -56,6 +56,8 @@ struct __attribute__((packed)) DeviceState {
   uint8_t reservationClosing;
   uint16_t reserved;
   uint32_t coinValuePerPulse;
+  uint32_t pulseDebounceMs;
+  uint32_t pulseBatchDelayMs;
   uint32_t pendingPulseCount;
   uint32_t pendingAmount;
   uint64_t pendingSequence;
@@ -79,6 +81,8 @@ uint32_t lastStatusSent = 0;
 uint32_t lastPaymentSent = 0;
 uint32_t lastDrainSent = 0;
 uint32_t lastPulseBatchAt = 0;
+volatile uint32_t configuredDebounceMs = DEFAULT_DEBOUNCE_TIME_MS;
+uint32_t configuredBatchDelayMs = DEFAULT_CREDIT_DELAY_MS;
 uint32_t lastLedToggleAt = 0;
 bool ledState = false;
 String deviceTag;
@@ -136,6 +140,8 @@ bool loadState() {
     deviceState.version = STATE_VERSION;
     deviceState.nextSequence = 1;
     deviceState.coinValuePerPulse = 1;
+    deviceState.pulseDebounceMs = DEFAULT_DEBOUNCE_TIME_MS;
+    deviceState.pulseBatchDelayMs = DEFAULT_CREDIT_DELAY_MS;
     storageHealthy = true;
     return saveState();
   }
@@ -146,6 +152,8 @@ bool loadState() {
       deviceState.nextSequence == 0 ||
       deviceState.coinValuePerPulse == 0 ||
       deviceState.coinValuePerPulse > 1000 ||
+      deviceState.pulseDebounceMs < 10 || deviceState.pulseDebounceMs > 500 ||
+      deviceState.pulseBatchDelayMs < 50 || deviceState.pulseBatchDelayMs > 1000 ||
       deviceState.checksum != stateChecksum(deviceState) ||
       deviceState.reservationSessionId[sizeof(deviceState.reservationSessionId) - 1] != '\0' ||
       deviceState.pendingEventId[sizeof(deviceState.pendingEventId) - 1] != '\0') {
@@ -154,6 +162,8 @@ bool loadState() {
     return false;
   }
 
+  configuredDebounceMs = deviceState.pulseDebounceMs;
+  configuredBatchDelayMs = deviceState.pulseBatchDelayMs;
   storageHealthy = true;
   return true;
 }
@@ -446,7 +456,7 @@ void openAcceptorForLease(uint32_t leaseMs) {
 void IRAM_ATTR onCoinInterrupt() {
   if (!acceptorEnabled) return;
   const uint32_t now = millis();
-  if ((uint32_t)(now - lastAcceptedPulseMs) < DEBOUNCE_TIME_MS) return;
+  if ((uint32_t)(now - lastAcceptedPulseMs) < configuredDebounceMs) return;
   lastAcceptedPulseMs = now;
   if (pulseBuffer < UINT32_MAX) pulseBuffer++;
 }
@@ -503,7 +513,7 @@ void processPulseBatch() {
   }
 
   if (uncommittedPulseCount > 0 &&
-      (forceBatch || (uint32_t)(now - lastPulseBatchAt) >= CREDIT_DELAY_MS)) {
+      (forceBatch || (uint32_t)(now - lastPulseBatchAt) >= configuredBatchDelayMs)) {
     if (strlen(deviceState.reservationSessionId) == 0) {
       failClosed("Received coin pulses without a reservation ID.");
       return;
@@ -608,6 +618,8 @@ void handlePaymentAck(const JsonDocument &doc) {
 void handleReservationStatus(const JsonDocument &doc) {
   const char *serverSession = doc["reservation_session_id"] | "";
   const uint32_t configuredCoinValue = doc["coin_value_per_pulse"] | 1;
+  const uint32_t configuredDebounce = doc["pulse_debounce_ms"] | DEFAULT_DEBOUNCE_TIME_MS;
+  const uint32_t configuredBatchDelay = doc["pulse_batch_delay_ms"] | DEFAULT_CREDIT_DELAY_MS;
   const bool openCommand = doc["type"] == "COIN_ACCEPTOR_OPEN";
   const bool closingCommand = doc["type"] == "COIN_ACCEPTOR_CLOSE";
 
@@ -636,16 +648,22 @@ void handleReservationStatus(const JsonDocument &doc) {
             sizeof(deviceState.reservationSessionId) - 1);
   }
 
-  if (configuredCoinValue == 0 || configuredCoinValue > 1000) {
-    failClosed("Server supplied an invalid coin value per pulse.");
+  if (configuredCoinValue == 0 || configuredCoinValue > 1000 ||
+      configuredDebounce < 10 || configuredDebounce > 500 ||
+      configuredBatchDelay < 50 || configuredBatchDelay > 1000) {
+    failClosed("Server supplied invalid coin pulse settings.");
     return;
   }
 
   if (!hasQueuedPayments) {
     deviceState.coinValuePerPulse = configuredCoinValue;
+    deviceState.pulseDebounceMs = configuredDebounce;
+    deviceState.pulseBatchDelayMs = configuredBatchDelay;
   }
   deviceState.reservationClosing = closingCommand ? 1 : 0;
   if (!saveState()) return;
+  configuredDebounceMs = deviceState.pulseDebounceMs;
+  configuredBatchDelayMs = deviceState.pulseBatchDelayMs;
 
   if (closingCommand) {
     closeAcceptorNow();

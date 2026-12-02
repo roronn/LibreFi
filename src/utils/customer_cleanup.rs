@@ -17,10 +17,10 @@ pub struct CustomerCleanupResult {
     pub deleted_reservations: usize,
 }
 
-/// Removes used vouchers and their session identity records after four months
-/// without activity. A currently connected, non-paused session is protected;
-/// paused sessions age from their last recorded activity and are eligible too.
-/// Sales aggregates are deliberately not touched.
+/// Removes inactive session identity records and used vouchers after 120 days.
+/// A voucher is deleted only when its own redemption timestamp is at least 120
+/// days old and its linked session is stale, missing, or no longer linked.
+/// Active connected non-paused sessions and unused vouchers are protected.
 pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult, String> {
     let cutoff = now.saturating_sub(USED_SESSION_RETENTION_SECONDS);
     let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
@@ -50,6 +50,17 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
 
     let stale_ids: std::collections::HashSet<String> =
         stale_session_ids.iter().cloned().collect();
+    let existing_session_ids = {
+        let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        sessions
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, _value) = entry.map_err(|e| e.to_string())?;
+                Ok(key.value().to_string())
+            })
+            .collect::<Result<std::collections::HashSet<_>, String>>()?
+    };
 
     let voucher_keys = {
         let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
@@ -64,10 +75,16 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
                     .session_id
                     .as_ref()
                     .is_some_and(|session_id| stale_ids.contains(session_id));
-                let old_unlinked_redemption = voucher.used
-                    && voucher.session_id.is_none()
+                let linked_session_missing = voucher
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|session_id| !existing_session_ids.contains(session_id));
+                let old_redemption = voucher.used
                     && voucher.redeemed_at.is_some_and(|redeemed_at| redeemed_at <= cutoff);
-                Ok(if voucher.used && (linked_to_stale_session || old_unlinked_redemption) {
+                let session_no_longer_needed = linked_to_stale_session
+                    || linked_session_missing
+                    || voucher.session_id.is_none();
+                Ok(if old_redemption && session_no_longer_needed {
                     Some(key.value().to_string())
                 } else {
                     None

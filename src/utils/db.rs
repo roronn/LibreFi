@@ -231,6 +231,11 @@ fn vendo_payment_fingerprint(event: &VendoPaymentEvent) -> Result<String, String
 /// Backfills permanent replay-protection fingerprints for existing detailed
 /// payment records. Run this successfully before pruning any old transactions.
 pub fn backfill_vendo_payment_dedup_index() -> Result<usize, String> {
+    let cutoff = current_timestamp().saturating_sub(120 * 24 * 60 * 60);
+    backfill_vendo_payment_dedup_index_before(cutoff)
+}
+
+pub fn backfill_vendo_payment_dedup_index_before(cutoff: u64) -> Result<usize, String> {
     let write_txn = get_db().begin_write().map_err(|error| error.to_string())?;
     let mut entries = Vec::<(String, String)>::new();
 
@@ -253,6 +258,11 @@ pub fn backfill_vendo_payment_dedup_index() -> Result<usize, String> {
             );
             if key.value() != expected_key {
                 return Err("Vendo transaction key does not match its payment event".to_string());
+            }
+            // Only backfill fingerprints for detailed transactions still inside
+            // the 120-day retention window. Older entries are pruned with their rows.
+            if transaction.received_at < cutoff {
+                continue;
             }
 
             let event = VendoPaymentEvent {
@@ -341,8 +351,9 @@ pub const VENDO_CREDENTIALS_TABLE: TableDefinition<&str, &str> =
 pub const VENDO_TRANSACTIONS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_transactions");
 
-// Permanent compact index of accepted payment event fingerprints. This table
-// survives detailed transaction-history pruning and prevents payment replay.
+// Compact index of accepted payment fingerprints, retained with detailed
+// transaction rows for 120 days. The latest per-vendo sequence is retained
+// separately and indefinitely as the replay/ordering high-water mark.
 pub const VENDO_PAYMENT_DEDUP_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_payment_dedup");
 
@@ -1481,11 +1492,6 @@ pub fn delete_vendo(vendo_id: &str) -> Result<(), String> {
         let mut reservations = write_txn.open_table(VENDO_RESERVATIONS_TABLE).map_err(|error| error.to_string())?;
         reservations.remove(vendo_id).map_err(|error| error.to_string())?;
     }
-    {
-        let mut sequences = write_txn.open_table(VENDO_SEQUENCES_TABLE).map_err(|error| error.to_string())?;
-        sequences.remove(vendo_id).map_err(|error| error.to_string())?;
-    }
-
     write_txn.commit().map_err(|error| error.to_string())
 }
 

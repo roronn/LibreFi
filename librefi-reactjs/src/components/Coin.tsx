@@ -24,7 +24,7 @@ function Progress({ timeLeft, totalCoins }: { timeLeft: number; totalCoins: numb
     </>)
 }
 
-function Coin({ children, onClose }: { children: ReactElement, onClose?: () => void }) {
+function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, onClose?: () => void, onVendoAssigned?: (name: string) => void }) {
     const [isOpen, setIsOpen] = useState(false);
     const [timeLeft, setTimeLeft] = useState(30);
     const [totalCoins, setTotalCoins] = useState(0);
@@ -185,7 +185,7 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                     setIsChoosingVendo(false);
                     setIsSelectingVendo(false);
                     setVendoOptions([]);
-                    setAssignedVendoName(typeof data.vendo_name === "string" ? data.vendo_name : "");
+                    const vendoName = typeof data.vendo_name === "string" ? data.vendo_name : "";\n                    setAssignedVendoName(vendoName);\n                    if (vendoName) onVendoAssigned?.(vendoName);
                     setIsOpen(true);
 
                     // Reassignments after payment keep the current timer and heartbeat.
@@ -331,11 +331,6 @@ function Coin({ children, onClose }: { children: ReactElement, onClose?: () => v
                             : "Click done after inserting coins."}
                     </DialogDescription>
                 </DialogHeader>
-                {!isChoosingVendo && assignedVendoName && (
-                    <p className="text-center text-sm text-muted-foreground">
-                        Connected to: <span className="font-medium text-foreground">{assignedVendoName}</span>
-                    </p>
-                )}
                 {isChoosingVendo ? (
                     <div className="flex flex-col gap-2">
                         {vendoOptions.map(vendo => (

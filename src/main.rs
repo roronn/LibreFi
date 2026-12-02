@@ -18,20 +18,49 @@ use crate::routes::{
 
 fn main() {
     #[cfg(windows)]
+    utils::db::init_db("librefi-test.redb");
+
+    #[cfg(not(windows))]
+    utils::db::init_db("/etc/librefi/data.redb");
+
+    if std::env::args().any(|arg| arg == "--reset-admin-password") {
+        let password = match rpassword::prompt_password("New Admin password (12-128 characters): ") {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Unable to read password: {error}");
+                std::process::exit(1);
+            }
+        };
+        let confirmation = match rpassword::prompt_password("Confirm new Admin password: ") {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Unable to read password confirmation: {error}");
+                std::process::exit(1);
+            }
+        };
+        if password != confirmation {
+            eprintln!("Passwords do not match. No database changes were made.");
+            std::process::exit(1);
+        }
+        if let Err(error) = routes::admin::auth::reset_admin_password(&password) {
+            eprintln!("{error}. No database changes were made.");
+            std::process::exit(1);
+        }
+        println!("Admin password reset successfully. All existing Admin sessions were revoked.");
+        return;
+    }
+
+    #[cfg(windows)]
+    let _ = utils::network_config::initialize_network_config();
+
+    #[cfg(windows)]
     let mut server = Server::new(8080);
 
     #[cfg(not(windows))]
     let mut server = Server::new(80);
 
-    #[cfg(windows)]
-    {
-        utils::db::init_db("librefi-test.redb");
-        let _ = utils::network_config::initialize_network_config();
-    }
-
     #[cfg(not(windows))]
     {
-        utils::db::init_db("/etc/librefi/data.redb");
         let network_config = utils::network_config::initialize_network_config();
         let apply_result = (|| -> Result<(), String> {
             let wan_iface = if network_config.wan_iface.is_empty() {

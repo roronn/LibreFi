@@ -23,7 +23,15 @@ import {
 
 function User() {
     const [user, setUser] = useState<UserType>();
-    const [status, setStatus] = useState("--");\n    const [selectedVendoName, setSelectedVendoName] = useState(\n        () => localStorage.getItem("librefi_selected_vendo_name") || ""\n    );\n\n    const handleVendoAssigned = useCallback((name: string) => {\n        setSelectedVendoName(name);\n        localStorage.setItem("librefi_selected_vendo_name", name);\n    }, []);
+    const [status, setStatus] = useState("--");
+    const [selectedVendoName, setSelectedVendoName] = useState(
+        () => localStorage.getItem("librefi_selected_vendo_name") || ""
+    );
+
+    const handleVendoAssigned = useCallback((name: string) => {
+        setSelectedVendoName(name);
+        localStorage.setItem("librefi_selected_vendo_name", name);
+    }, []);
 
     const init = useCallback(async () => {
         let savedToken = localStorage.getItem("librefi_browser_token");

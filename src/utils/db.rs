@@ -149,10 +149,6 @@ pub struct VendoCoinSettings {
     pub pulse_debounce_ms: u32,
     #[serde(default = "default_pulse_batch_delay_ms")]
     pub pulse_batch_delay_ms: u32,
-    #[serde(default = "default_pulse_debounce_ms")]
-    pub pulse_debounce_ms: u32,
-    #[serde(default = "default_pulse_batch_delay_ms")]
-    pub pulse_batch_delay_ms: u32,
 }
 
 impl Default for VendoCoinSettings {
@@ -175,6 +171,10 @@ pub struct VendoReservation {
     pub closing: bool,
     #[serde(default = "default_coin_value_per_pulse")]
     pub coin_value_per_pulse: u32,
+    #[serde(default = "default_pulse_debounce_ms")]
+    pub pulse_debounce_ms: u32,
+    #[serde(default = "default_pulse_batch_delay_ms")]
+    pub pulse_batch_delay_ms: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

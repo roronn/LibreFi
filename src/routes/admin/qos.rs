@@ -1,5 +1,6 @@
 use crate::network::server::Server;
 use crate::utils::db::{CONFIG_TABLE, get_db};
+use crate::utils::network_config::active_network_config;
 use redb::ReadableDatabase;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,10 @@ pub struct QosPayload {
 }
 
 pub fn apply_qos(payload: &QosPayload) -> Result<(), String> {
+    let lan_iface = active_network_config().lan_iface;
+    if lan_iface.is_empty() || lan_iface.len() > 15 || !lan_iface.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) {
+        return Err("Configured LAN interface name is invalid".to_string());
+    }
     let dl_kbps = (payload.download * 125.0).round() as u32;
     let ul_kbps = (payload.upload * 125.0).round() as u32;
     let dl_global_kbps = (payload.global_download * 125.0).round() as u32;
@@ -29,7 +34,7 @@ chain forward_qos_ingress {{
     type filter hook forward priority filter - 1; policy accept;
 EOF
 
-ip -o -f inet addr show | awk '/br-lan/ {{print $2, $4}}' | while read -r iface subnet; do
+ip -o -f inet addr show dev '{4}' | awk '{{print $2, $4}}' | while read -r iface subnet; do
     dl_kbps={0}
     dl_global={2}
     if [ "$dl_kbps" -gt 0 ]; then
@@ -76,7 +81,7 @@ if command -v uci >/dev/null 2>&1; then
     fi
 fi
 "#,
-        dl_kbps, ul_kbps, dl_global_kbps, ul_global_kbps
+        dl_kbps, ul_kbps, dl_global_kbps, ul_global_kbps, lan_iface
     );
 
     match std::process::Command::new("sh")

@@ -934,7 +934,6 @@ mod auth_smoke_tests {
         });
         let url = format!("ws://{address}");
 
-        let worker_session_id = session_id.clone();
         let worker_result = tokio::task::spawn_blocking(move || {
             // Authenticate and hold all ten vendo WebSockets open.
             let mut vendo_clients = Vec::with_capacity(VENDO_COUNT);
@@ -1318,6 +1317,7 @@ mod auth_smoke_tests {
         });
         let url = format!("ws://{address}");
 
+        let worker_session_id = session_id.clone();
         let worker_result = tokio::task::spawn_blocking(move || {
             // Bring both vendos online so the customer receives a choice.
             let mut vendo_clients = Vec::new();

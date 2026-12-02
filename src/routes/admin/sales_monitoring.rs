@@ -2,14 +2,14 @@ use super::auth::parse_admin_payload;
 use crate::network::server::Server;
 use crate::utils::db::{
     get_db, Vendo, VendoTransaction, Voucher, VENDOS_TABLE, VENDO_TRANSACTIONS_TABLE,
-    VENDO_SALES_ARCHIVE_TABLE, VOUCHERS_TABLE,
+    VOUCHERS_TABLE,
 };
 use redb::{ReadableDatabase, ReadableTable};
-use crate::utils::sales_retention::{archive_and_prune_expired_coin_transactions, DailySalesArchive};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
+const SALES_RETENTION_SECONDS: u64 = 120 * 24 * 60 * 60;
 const HISTORY_LIMIT: usize = 50;
 
 #[derive(Serialize, Default, Clone)]
@@ -119,6 +119,8 @@ pub fn handle_sales_monitoring(server: &mut Server) {
         let today_days = (local_now / 86_400) as i64;
         let today = civil_from_days(today_days);
         let selected_start = days_from_civil(today.year, today.month, 1);
+        let cutoff = now.saturating_sub(SALES_RETENTION_SECONDS);
+        let history_start_day = (cutoff.saturating_add(PH_OFFSET_SECONDS) / 86_400) as i64;
         let current_month_index = today.year * 12 + today.month as i64 - 1;
         let mut monthly_sales = BTreeMap::<i64, MonthlyTotal>::new();
         for month_index in (current_month_index - 3)..=current_month_index {
@@ -130,11 +132,6 @@ pub fn handle_sales_monitoring(server: &mut Server) {
             });
         }
 
-        // Run bounded retention maintenance on dashboard refresh as well as startup.
-        // Failure is logged and leaves detailed records intact for this report.
-        if let Err(error) = archive_and_prune_expired_coin_transactions(now) {
-            eprintln!("Sales retention maintenance failed; preserving detailed records: {}", error);
-        }
         let month_start = days_from_civil(today.year, today.month, 1);
 
         let db = get_db();
@@ -176,43 +173,17 @@ pub fn handle_sales_monitoring(server: &mut Server) {
         let mut voucher_month = 0.0;
         let mut coin_selected = 0.0;
         let mut voucher_selected = 0.0;
-        let mut archived_coin_total = 0.0;
-        let mut archived_coin_transactions = 0u64;
-        let mut coin_all_time = 0.0;
-        let mut voucher_all_time = 0.0;
         let mut history = Vec::<(u64, HistoryItem)>::new();
-
-
-        // Load compact historical coin aggregates. These cover only dates whose
-        // detailed coin rows were atomically archived and pruned.
-        if let Ok(table) = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE) {
-            if let Ok(iter) = table.iter() {
-                for entry in iter {
-                    let Ok((key, value)) = entry else { continue };
-                    let Ok(archive) = serde_json::from_str::<DailySalesArchive>(value.value()) else { continue };
-                    if archive.day != key.value() { continue; }
-                    archived_coin_total += archive.coin_total as f64;
-                    archived_coin_transactions = archived_coin_transactions.saturating_add(archive.coin_transactions);
-                    let archived_date = civil_from_days(archive.day as i64);
-                    let archived_month_index = archived_date.year * 12 + archived_date.month as i64 - 1;
-                    if let Some(month) = monthly_sales.get_mut(&archived_month_index) {
-                        month.coin += archive.coin_total as f64;
-                        month.total += archive.coin_total as f64;
-                    }
-                }
-            }
-        }
 
         if let Ok(table) = read_txn.open_table(VENDO_TRANSACTIONS_TABLE) {
             if let Ok(iter) = table.iter() {
                 for entry in iter {
                     let Ok((_, value)) = entry else { continue };
                     let Ok(transaction) = serde_json::from_str::<VendoTransaction>(value.value()) else { continue };
-                    if transaction.status != "credited" { continue; }
+                    if transaction.status != "credited" || transaction.received_at < cutoff { continue; }
                     let day = transaction.received_at.saturating_add(PH_OFFSET_SECONDS) / 86_400;
                     let day = day as i64;
                     let amount = transaction.amount as f64;
-                    coin_all_time += amount;
                     if day == today_days { coin_today += amount; }
                     if day >= month_start && day <= today_days { coin_month += amount; }
                     let date = civil_from_days(day);
@@ -230,6 +201,8 @@ pub fn handle_sales_monitoring(server: &mut Server) {
                             total.total_sales += amount;
                             total.transactions += 1;
                         }
+                    }
+                    if day >= history_start_day && day <= today_days {
                         let name = vendo_names.get(&transaction.vendo_id).cloned().unwrap_or_else(|| "Unknown vendo".to_string());
                         history.push((transaction.received_at, HistoryItem {
                             transaction_id: format!("coin:{}:{}", transaction.vendo_id, transaction.event_id),
@@ -250,10 +223,10 @@ pub fn handle_sales_monitoring(server: &mut Server) {
                     let Ok((key, value)) = entry else { continue };
                     let Ok(voucher) = serde_json::from_str::<Voucher>(value.value()) else { continue };
                     let Some(redeemed_at) = voucher.redeemed_at else { continue };
+                    if redeemed_at < cutoff { continue; }
                     if !voucher.used || !voucher.price.is_finite() || voucher.price <= 0.0 { continue; }
                     let day = (redeemed_at.saturating_add(PH_OFFSET_SECONDS) / 86_400) as i64;
                     let amount = voucher.price;
-                    voucher_all_time += amount;
                     if day == today_days { voucher_today += amount; }
                     if day >= month_start && day <= today_days { voucher_month += amount; }
                     let date = civil_from_days(day);
@@ -266,6 +239,8 @@ pub fn handle_sales_monitoring(server: &mut Server) {
                         let daily_total = daily.entry(day).or_insert_with(|| DailyTotal { date: date_string(day), ..DailyTotal::default() });
                         daily_total.voucher += amount;
                         daily_total.total += amount;
+                    }
+                    if day >= history_start_day && day <= today_days {
                         history.push((redeemed_at, HistoryItem {
                             transaction_id: format!("voucher:{}", key.value()),
                             date_time: date_time_string(redeemed_at),
@@ -317,12 +292,7 @@ pub fn handle_sales_monitoring(server: &mut Server) {
                 "coin_today": coin_today,
                 "voucher_today": voucher_today,
                 "coin_month": coin_month,
-                "voucher_month": voucher_month,
-                "archived_coin": archived_coin_total,
-                "archived_coin_transactions": archived_coin_transactions,
-                "all_time_coin": archived_coin_total + coin_all_time,
-                "all_time_voucher": voucher_all_time,
-                "all_time_total": archived_coin_total + coin_all_time + voucher_all_time
+                "voucher_month": voucher_month
             },
             "monthly_sales": monthly_sales.into_values().collect::<Vec<_>>(),
             "daily_sales": daily_sales,

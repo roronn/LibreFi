@@ -137,6 +137,8 @@ pub struct Vendo {
     pub enabled: bool,
     pub created_at: u64,
 }
+fn default_coin_value_per_pulse() -> u32 { 1 }
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct VendoReservation {
     pub vendo_id: String,
@@ -145,6 +147,8 @@ pub struct VendoReservation {
     pub reserved_at: u64,
     #[serde(default)]
     pub closing: bool,
+    #[serde(default = "default_coin_value_per_pulse")]
+    pub coin_value_per_pulse: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -324,6 +328,8 @@ pub const VENDO_SEQUENCES_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_sequences");
 pub const VENDO_RESERVATIONS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_reservations");
+pub const VENDO_COIN_CONFIG_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("vendo_coin_config");
 
 #[cfg(unix)]
 fn restrict_database_file_permissions(db_path: &str) -> std::io::Result<()> {
@@ -369,6 +375,7 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_SEQUENCES_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
+        let _ = write_txn.open_table(VENDO_COIN_CONFIG_TABLE).unwrap();
     }
     write_txn.commit().unwrap();
 
@@ -956,12 +963,26 @@ pub fn reserve_vendo_for_session(
             }
         }
 
+        let coin_value_per_pulse = {
+            let coin_config = write_txn
+                .open_table(VENDO_COIN_CONFIG_TABLE)
+                .map_err(|error| error.to_string())?;
+            match coin_config.get(vendo_id).map_err(|error| error.to_string())? {
+                Some(value) => value
+                    .value()
+                    .parse::<u32>()
+                    .map_err(|error| format!("Invalid vendo coin value setting: {error}"))?,
+                None => 1,
+            }
+        };
+
         let reservation = VendoReservation {
             vendo_id: vendo_id.to_string(),
             session_id: session_id.to_string(),
             mac: mac.to_string(),
             reserved_at: current_timestamp(),
             closing: false,
+            coin_value_per_pulse,
         };
 
         {
@@ -1011,6 +1032,52 @@ pub fn reserve_vendo_for_customer_session(
     session_id: &str,
 ) -> Result<VendoReservation, String> {
     reserve_vendo_for_session(vendo_id, session_id, "")
+}
+
+/// Returns the configured whole-peso value of one coin-acceptor pulse.
+pub fn get_vendo_coin_value_per_pulse(vendo_id: &str) -> Result<u32, String> {
+    let db = get_db();
+    let read_txn = db.begin_read().map_err(|error| error.to_string())?;
+    let settings = read_txn
+        .open_table(VENDO_COIN_CONFIG_TABLE)
+        .map_err(|error| error.to_string())?;
+    match settings.get(vendo_id).map_err(|error| error.to_string())? {
+        Some(value) => value
+            .value()
+            .parse::<u32>()
+            .map_err(|error| format!("Invalid vendo coin value setting: {error}")),
+        None => Ok(1),
+    }
+}
+
+/// Set the whole-peso value represented by each pulse (1..=1000).
+/// Existing reservations retain their captured value; the new value applies
+/// to the next customer reservation.
+pub fn set_vendo_coin_value_per_pulse(vendo_id: &str, value: u32) -> Result<u32, String> {
+    if !(1..=1000).contains(&value) {
+        return Err("Coin value per pulse must be between ₱1 and ₱1000".to_string());
+    }
+
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    {
+        let vendos = write_txn
+            .open_table(VENDOS_TABLE)
+            .map_err(|error| error.to_string())?;
+        if vendos.get(vendo_id).map_err(|error| error.to_string())?.is_none() {
+            return Err("Vendo not found".to_string());
+        }
+    }
+    let mut settings = write_txn
+        .open_table(VENDO_COIN_CONFIG_TABLE)
+        .map_err(|error| error.to_string())?;
+    let encoded = value.to_string();
+    settings
+        .insert(vendo_id, encoded.as_str())
+        .map_err(|error| error.to_string())?;
+    drop(settings);
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(value)
 }
 
 pub fn set_vendo_enabled(vendo_id: &str, enabled: bool) -> Result<Vendo, String> {
@@ -3096,6 +3163,8 @@ mod session_logic_tests {
                     session_id: "test-vendo-payment-session".into(),
                     mac: "test-vendo-payment-mac".into(),
                     reserved_at: now,
+                    closing: false,
+                    coin_value_per_pulse: 1,
                 };
 
                 let reservation_json = serde_json::to_string(&reservation).unwrap();
@@ -3350,6 +3419,8 @@ mod session_logic_tests {
                     session_id: "test-second-vendo-session".into(),
                     mac: "test-second-vendo-mac".into(),
                     reserved_at: now,
+                    closing: false,
+                    coin_value_per_pulse: 1,
                 };
 
                 let reservation_json = serde_json::to_string(&reservation).unwrap();

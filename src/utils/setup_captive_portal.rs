@@ -227,7 +227,7 @@ fn setup_captive_portal_inner(
         set -e
         current_ip=$(uci -q get network.lan.ipaddr)
         current_mask=$(uci -q get network.lan.netmask)
-        
+
         if [ "$current_ip" != "{0}" ] || [ "$current_mask" != "{1}" ]; then
             uci set network.lan.ipaddr='{0}'
             uci set network.lan.netmask='{1}'
@@ -343,23 +343,23 @@ fn setup_captive_portal_inner(
         ("nft delete chain inet librefi captive_mangle_post".to_string(), true),
         ("nft delete chain inet librefi captive_nat_post".to_string(), true),
         (r#"nft add set inet librefi allowed_macs { type ether_addr\; flags timeout\; }"#.to_string(), true),
-        
+
         (r#"nft add chain inet librefi captive_mangle { type filter hook prerouting priority -150 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_mangle iifname "{}" ether saddr @allowed_macs return"#, lan_iface), false),
         (format!(r#"nft add rule inet librefi captive_mangle iifname "{}" meta mark set 99"#, lan_iface), false),
-        
+
         (r#"nft add chain inet librefi captive_nat { type nat hook prerouting priority -100 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "{}:{}""#, lan_iface, portal_ip, portal_dns_port), false),
         (format!(r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "{}:{}""#, lan_iface, portal_ip, portal_dns_port), false),
         (format!(r#"nft add rule inet librefi captive_nat iifname "{}" meta mark 99 tcp dport 80 dnat ip to "{}""#, lan_iface, portal_ip), false),
-        
+
         (r#"nft add chain inet librefi captive_forward { type filter hook forward priority 0 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_forward iifname "{}" meta mark 99 drop"#, lan_iface), false),
         (format!(r#"nft add rule inet librefi captive_forward iifname "{}" ct state established,related accept"#, lan_iface), false),
-        
+
         (r#"nft add chain inet librefi captive_mangle_post { type filter hook postrouting priority -150 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_mangle_post oifname "{}" ip ttl set 1"#, lan_iface), false),
-        
+
         (r#"nft add chain inet librefi captive_nat_post { type nat hook postrouting priority 100 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_nat_post oifname "{}" masquerade"#, wan_iface), false),
     ];
@@ -388,7 +388,7 @@ pub fn allow_mac(mac: &str) {
                         .as_secs() as u32;
 
                     if user.paused || user.expires_on <= now {
-                        return; 
+                        return;
                     }
                     timeout = Some(user.expires_on - now);
                 }

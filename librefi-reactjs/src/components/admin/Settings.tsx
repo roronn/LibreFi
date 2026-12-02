@@ -230,8 +230,8 @@ export default function AdminSettings() {
                 </div>
                 <div className="max-w-sm space-y-1.5">
                     <Label>Wi-Fi disconnect grace period (seconds)</Label>
-                    <Input type="number" min={60} max={3600} step={60} value={wifiGraceSeconds} onChange={e => setWifiGraceSeconds(Math.max(60, Math.min(3600, Number(e.target.value) || 60)))} />
-                    <p className="text-xs text-foreground/50">Allowed range: 60–3600 seconds (1–60 minutes).</p>
+                    <Input type="number" min={420} max={3600} step={60} value={wifiGraceSeconds} onChange={e => setWifiGraceSeconds(Math.max(420, Math.min(3600, Number(e.target.value) || 420)))} />
+                    <p className="text-xs text-foreground/50">Allowed range: 420–3600 seconds (7–60 minutes).</p>
                 </div>
                 <div className="flex justify-end"><Button disabled={loadingSessionSettings} onClick={saveSessionSettings}>{loadingSessionSettings ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Session Settings</Button></div>
             </div>

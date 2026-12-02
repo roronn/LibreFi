@@ -36,6 +36,17 @@ pub fn unregister_customer_connection(session_id: &str, connection_id: u64) -> b
     false
 }
 
+/// Returns whether at least one customer browser WebSocket is actively connected
+/// for this session. A reservation without a live Insert Coin modal must not
+/// authorize the physical coin acceptor.
+pub fn has_customer_connection(session_id: &str) -> bool {
+    CUSTOMER_CONNECTIONS
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .is_some_and(|connections| !connections.is_empty())
+}
+
 /// Sends a payment/session event to every connected tab for this session.
 pub fn notify_customer_session(session_id: &str, message: serde_json::Value) {
     let mut connections = CUSTOMER_CONNECTIONS.lock().unwrap();
@@ -181,6 +192,19 @@ pub fn list_online_vendo_ids() -> Vec<String> {
 #[cfg(test)]
 mod vendo_connection_tests {
     use super::*;
+
+    #[test]
+    fn customer_connection_presence_tracks_live_browser_sockets() {
+        let session_id = format!("customer-presence-{}", NEXT_CUSTOMER_CONNECTION_ID.fetch_add(1, Ordering::Relaxed));
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        assert!(!has_customer_connection(&session_id));
+
+        let (first, _) = register_customer_connection(&session_id, tx);
+        assert!(has_customer_connection(&session_id));
+
+        assert!(unregister_customer_connection(&session_id, first));
+        assert!(!has_customer_connection(&session_id));
+    }
 
     #[test]
     fn connection_registration_requires_successful_authorization() {

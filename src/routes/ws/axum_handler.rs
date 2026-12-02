@@ -327,8 +327,14 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
 
                 if application["type"] == "STATUS" {
                     let command = match get_vendo_reservation_for_vendo(&vendo_id) {
-                        Ok(Some(_)) => ("COIN_ACCEPTOR_OPEN", 3000_u64),
-                        Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64),
+                        Ok(Some(reservation))
+                            if crate::routes::ws::state::has_customer_connection(
+                                &reservation.session_id,
+                            ) =>
+                        {
+                            ("COIN_ACCEPTOR_OPEN", 3000_u64)
+                        }
+                        Ok(Some(_)) | Ok(None) | Err(_) => ("COIN_ACCEPTOR_CLOSE", 0_u64),
                     };
 
                     if send_encrypted_json(

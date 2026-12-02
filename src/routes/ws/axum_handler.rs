@@ -370,13 +370,18 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                         &vendo_id,
                         reservation_session_id,
                     ) {
-                        Ok(true) => {
+                        // ACK is idempotent: if the previous ACK was lost, the
+                        // reservation may already be absent. A stale drain can
+                        // never remove a newer reservation because the DB
+                        // helper requires the exact vendo/session pair.
+                        Ok(released) => {
                             if send_encrypted_json(
                                 &mut socket,
                                 &session_key,
                                 json!({
                                     "type": "RESERVATION_DRAINED_ACK",
                                     "reservation_session_id": reservation_session_id,
+                                    "released": released,
                                 }),
                             )
                             .await
@@ -384,14 +389,6 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                             {
                                 break;
                             }
-                        }
-                        Ok(false) => {
-                            let _ = send_payment_rejection(
-                                &mut socket,
-                                &session_key,
-                                "No matching closing reservation to drain",
-                            )
-                            .await;
                         }
                         Err(error) => {
                             eprintln!("Reservation drain completion failed: {}", error);

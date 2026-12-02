@@ -85,6 +85,7 @@ String deviceTag;
 
 volatile uint32_t pulseBuffer = 0;
 volatile uint32_t lastAcceptedPulseMs = 0;
+uint32_t uncommittedPulseCount = 0;
 WebSocketsClient webSocket;
 uint8_t verifier[32];
 uint8_t sessionKey[32];
@@ -474,7 +475,10 @@ bool createPendingEventFromQueue() {
   deviceState.pendingTimestamp = millis();
   deviceState.queuedPulseCount = 0;
 
-  String eventId = deviceTag + "-" + String((unsigned long long)deviceState.pendingSequence);
+  char sequenceText[24];
+  snprintf(sequenceText, sizeof(sequenceText), "%llu",
+           (unsigned long long)deviceState.pendingSequence);
+  String eventId = deviceTag + "-" + sequenceText;
   if (eventId.length() >= sizeof(deviceState.pendingEventId)) return false;
   memset(deviceState.pendingEventId, 0, sizeof(deviceState.pendingEventId));
   eventId.toCharArray(deviceState.pendingEventId, sizeof(deviceState.pendingEventId));
@@ -490,22 +494,31 @@ void processPulseBatch() {
 
   const uint32_t now = millis();
   if (received > 0) {
+    if (UINT32_MAX - uncommittedPulseCount < received) {
+      failClosed("Uncommitted pulse buffer overflow.");
+      return;
+    }
+    uncommittedPulseCount += received;
+    lastPulseBatchAt = now;
+  }
+
+  if (uncommittedPulseCount > 0 &&
+      (forceBatch || (uint32_t)(now - lastPulseBatchAt) >= CREDIT_DELAY_MS)) {
     if (strlen(deviceState.reservationSessionId) == 0) {
       failClosed("Received coin pulses without a reservation ID.");
       return;
     }
-    if (UINT32_MAX - deviceState.queuedPulseCount < received) {
-      failClosed("Pulse queue overflow.");
+    if (UINT32_MAX - deviceState.queuedPulseCount < uncommittedPulseCount) {
+      failClosed("Persistent pulse queue overflow.");
       return;
     }
-    deviceState.queuedPulseCount += received;
-    lastPulseBatchAt = now;
+    deviceState.queuedPulseCount += uncommittedPulseCount;
+    uncommittedPulseCount = 0;
+    forceBatch = false;
     if (!saveState()) return;
   }
 
-  if (deviceState.queuedPulseCount > 0 &&
-      (forceBatch || (uint32_t)(now - lastPulseBatchAt) >= CREDIT_DELAY_MS)) {
-    forceBatch = false;
+  if (!deviceState.pending && deviceState.queuedPulseCount > 0) {
     if (!createPendingEventFromQueue()) {
       failClosed("Could not create or persist a payment event.");
     }

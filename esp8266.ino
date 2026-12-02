@@ -523,6 +523,7 @@ void processPulseBatch() {
       failClosed("Could not create or persist a payment event.");
     }
   }
+  if (forceBatch && uncommittedPulseCount == 0) forceBatch = false;
 }
 
 void sendPendingPayment() {

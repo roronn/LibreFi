@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
 const SALES_RETENTION_SECONDS: u64 = 120 * 24 * 60 * 60;
-const HISTORY_LIMIT: usize = 50;
 
 #[derive(Serialize, Default, Clone)]
 struct DailyTotal {
@@ -255,7 +254,7 @@ pub fn handle_sales_monitoring(server: &mut Server) {
         }
 
         history.sort_by(|a, b| b.0.cmp(&a.0));
-        let transactions: Vec<HistoryItem> = history.into_iter().take(HISTORY_LIMIT).map(|(_, item)| item).collect();
+        let transactions: Vec<HistoryItem> = history.into_iter().map(|(_, item)| item).collect();
         let mut daily_sales: Vec<DailyTotal> = daily.into_values().collect();
         // Include zero-sales days so the daily report is a continuous calendar period.
         let day_count = today_days.saturating_sub(selected_start).saturating_add(1).clamp(0, 32);
@@ -299,7 +298,7 @@ pub fn handle_sales_monitoring(server: &mut Server) {
             "per_vendo": vendo_sales,
             "highest_earning_vendo": highest_earning_vendo,
             "transactions": transactions,
-            "transaction_limit": HISTORY_LIMIT
+            "transaction_limit": transactions.len()
         }).to_string().into_bytes();
         res.content_type = "application/json".to_string();
     });

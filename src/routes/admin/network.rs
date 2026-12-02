@@ -1,5 +1,7 @@
 use crate::network::server::Server;
 use crate::utils::network_config::{load_network_config, load_network_apply_status, save_network_config, NetworkConfig};
+use crate::utils::db::{get_db, CONFIG_TABLE};
+use redb::ReadableDatabase;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -16,17 +18,37 @@ struct NetworkPayload {
     upstream_dns: Vec<String>,
     #[serde(default)]
     wan_iface: String,
+    #[serde(default = "default_max_dhcp_clients")]
+    max_dhcp_clients: u32,
 }
 
 fn default_lan_netmask() -> String {
     "255.255.255.0".to_string()
 }
 
+fn default_max_dhcp_clients() -> u32 { 150 }
+
 fn default_upstream_dns() -> Vec<String> {
     vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
 }
 
 pub fn handle_network(server: &mut Server) {
+    server.get("/api/admin/session-settings", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) { res.status = status; res.body = body; res.content_type = "application/json".to_string(); return; }
+        let mut seconds = 420u64;
+        if let Ok(txn) = get_db().begin_read() { if let Ok(table) = txn.open_table(CONFIG_TABLE) { if let Ok(Some(value)) = table.get("wifi_grace_seconds") { seconds = value.value().parse::<u64>().unwrap_or(420).clamp(60, 3600); } } }
+        res.status = 200; res.body = serde_json::to_vec(&json!({"wifi_grace_seconds":seconds})).unwrap(); res.content_type = "application/json".to_string();
+    });
+    server.post("/api/admin/session-settings", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) { res.status = status; res.body = body; res.content_type = "application/json".to_string(); return; }
+        let value: serde_json::Value = match serde_json::from_slice(&req.body) { Ok(v) => v, Err(_) => { res.status=400; res.body=b"{\"error\":\"Invalid session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } };
+        let Some(seconds) = value.get("wifi_grace_seconds").and_then(|v| v.as_u64()) else { res.status=400; res.body=b"{\"error\":\"Disconnect grace period must be a whole number of seconds\"}".to_vec(); res.content_type="application/json".to_string(); return; };
+        if !(60..=3600).contains(&seconds) { res.status=400; res.body=b"{\"error\":\"Disconnect grace period must be between 60 and 3600 seconds\"}".to_vec(); res.content_type="application/json".to_string(); return; }
+        let txn = match get_db().begin_write() { Ok(t) => t, Err(_) => { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } };
+        { let mut table = match txn.open_table(CONFIG_TABLE) { Ok(t) => t, Err(_) => { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } }; if table.insert("wifi_grace_seconds", seconds.to_string().as_str()).is_err() { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } }
+        if txn.commit().is_err() { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; }
+        res.status=200; res.body=b"{\"ok\":true}".to_vec(); res.content_type="application/json".to_string();
+    });
     server.get("/api/admin/network", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;
@@ -67,6 +89,7 @@ pub fn handle_network(server: &mut Server) {
             portal_dns_port: payload.portal_dns_port,
             upstream_dns: payload.upstream_dns.iter().map(|value| value.trim().to_string()).collect(),
             wan_iface: payload.wan_iface.trim().to_string(),
+            max_dhcp_clients: payload.max_dhcp_clients,
         };
 
         if let Err(error) = save_network_config(&config) {

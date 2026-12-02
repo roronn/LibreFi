@@ -27,11 +27,6 @@ function User() {
     const [selectedVendoName, setSelectedVendoName] = useState(
         () => localStorage.getItem("librefi_selected_vendo_name") || ""
     );
-    // Visual-only preview: add ?preview_vendo=1 to show a sample vendo label.
-    const previewVendoName =
-        new URLSearchParams(window.location.search).get("preview_vendo") === "1"
-            ? "Vendo 1"
-            : "";
 
     const handleVendoAssigned = useCallback((name: string) => {
         setSelectedVendoName(name);
@@ -205,9 +200,9 @@ function User() {
                 <h1 className="text-2xl font-extrabold tracking-tight">
                     <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>p</span><span className="ml-1">PisoWifi</span>
                 </h1>
-                {(selectedVendoName || previewVendoName) && (
+                {selectedVendoName && (
                     <p className="mt-1 text-2xl font-extrabold tracking-tight">
-                        {selectedVendoName || previewVendoName}
+                        {selectedVendoName}
                     </p>
                 )}
 

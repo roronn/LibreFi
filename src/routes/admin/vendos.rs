@@ -2,6 +2,7 @@ use crate::network::server::Server;
 use crate::utils::db::{
     delete_vendo, get_vendo_auth_verifier, list_vendos, register_vendo, rename_vendo,
     revoke_vendo_credential, rotate_vendo_credential, set_vendo_enabled,
+    get_vendo_coin_value_per_pulse, set_vendo_coin_value_per_pulse,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,12 @@ struct SetVendoEnabledPayload {
 }
 
 #[derive(Deserialize)]
+struct SetCoinValuePayload {
+    vendo_id: String,
+    coin_value_per_pulse: u32,
+}
+
+#[derive(Deserialize)]
 struct RenameVendoPayload {
     vendo_id: String,
     name: String,
@@ -36,6 +43,7 @@ struct AdminVendo {
     enabled: bool,
     online: bool,
     credential_active: bool,
+    coin_value_per_pulse: u32,
     created_at: u64,
 }
 
@@ -109,12 +117,21 @@ pub fn handle_vendos(server: &mut Server) {
                 }
             };
 
+            let coin_value_per_pulse = match get_vendo_coin_value_per_pulse(&vendo.vendo_id) {
+                Ok(value) => value,
+                Err(error) => {
+                    json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
+                    return;
+                }
+            };
+
             output.push(AdminVendo {
                 online: online_ids.contains(&vendo.vendo_id),
                 vendo_id: vendo.vendo_id,
                 name: vendo.name,
                 enabled: vendo.enabled,
                 credential_active,
+                coin_value_per_pulse,
                 created_at: vendo.created_at,
             });
         }
@@ -196,6 +213,29 @@ pub fn handle_vendos(server: &mut Server) {
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 500 };
+                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+            }
+        }
+    });
+
+    // Configure the whole-peso value represented by each pulse.
+    // The setting is captured when the next customer reserves this vendo.
+    server.put("/api/admin/vendos/coin-value", |req, res| {
+        let Some(payload) = parse_payload::<SetCoinValuePayload>(req, res) else {
+            return;
+        };
+
+        match set_vendo_coin_value_per_pulse(&payload.vendo_id, payload.coin_value_per_pulse) {
+            Ok(value) => {
+                json_response(res, 200, serde_json::json!({
+                    "ok": true,
+                    "vendo_id": payload.vendo_id,
+                    "coin_value_per_pulse": value,
+                    "applies": "next_reservation",
+                }));
+            }
+            Err(error) => {
+                let status = if error == "Vendo not found" { 404 } else { 400 };
                 json_response(res, status, serde_json::json!({"ok": false, "error": error}));
             }
         }

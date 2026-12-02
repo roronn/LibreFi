@@ -384,6 +384,22 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                     }
                 };
 
+                // This acceptor is configured for exactly ₱1 per pulse.
+                // A ₱5 multicoin therefore arrives as five pulses and must be
+                // credited as ₱5; reject mismatched device reports.
+                if payment.amount == 0
+                    || payment.pulse_count == 0
+                    || payment.amount != payment.pulse_count
+                {
+                    let _ = send_payment_rejection(
+                        &mut socket,
+                        &session_key,
+                        "Payment amount must equal the nonzero ₱1 pulse count",
+                    )
+                    .await;
+                    continue;
+                }
+
                 let seconds = convert_amount_to_time(payment.amount);
                 if seconds == 0 {
                     let _ = send_payment_rejection(

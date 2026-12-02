@@ -16,6 +16,43 @@ use crate::routes::{
     redeem::redeem,
 };
 
+const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+const TUESDAY: u64 = 2; // Sunday = 0
+
+fn start_weekly_cleanup_scheduler() {
+    std::thread::spawn(|| loop {
+        let now = utils::db::current_timestamp();
+        let local_now = now.saturating_add(PH_OFFSET_SECONDS);
+        let local_day = local_now / SECONDS_PER_DAY;
+        let weekday = (local_day + 4) % 7; // 1970-01-01 was Thursday.
+        let seconds_today = local_now % SECONDS_PER_DAY;
+        let days_until_tuesday = (TUESDAY + 7 - weekday) % 7;
+        let days_until_tuesday = if days_until_tuesday == 0 {
+            7
+        } else {
+            days_until_tuesday
+        };
+        let seconds_until_tuesday = days_until_tuesday
+            .saturating_mul(SECONDS_PER_DAY)
+            .saturating_add(SECONDS_PER_DAY.saturating_sub(seconds_today));
+
+        std::thread::sleep(std::time::Duration::from_secs(seconds_until_tuesday));
+
+        if let Err(error) = utils::customer_cleanup::cleanup_stale_customer_sessions(
+            utils::db::current_timestamp(),
+        ) {
+            eprintln!("Customer session cleanup failed; affected records were preserved: {error}");
+        }
+
+        if let Err(error) = utils::sales_retention::archive_and_prune_expired_coin_transactions(
+            utils::db::current_timestamp(),
+        ) {
+            eprintln!("Sales retention maintenance failed; detailed records were preserved: {error}");
+        }
+    });
+}
+
 fn main() {
     #[cfg(windows)]
     utils::db::init_db("librefi-test.redb");
@@ -104,22 +141,17 @@ fn main() {
 
     routes::admin::system_health::initialize();
 
-    if let Err(error) = utils::sales_retention::archive_and_prune_expired_coin_transactions(
-        utils::db::current_timestamp(),
-    ) {
-        eprintln!("Sales retention maintenance failed; detailed records were preserved: {}", error);
-    }
-
     if let Err(error) = utils::db::mark_all_customer_sessions_disconnected() {
         eprintln!("Failed to restore customer disconnect state: {}", error);
     }
+
+    start_weekly_cleanup_scheduler();
 
     if std::env::var("LIBREFI_DEBUG").unwrap_or_default() == "true" {
         debug(&mut server);
     }
 
     index(&mut server);
-
 
     #[cfg(windows)]
     server.post("/test/add-time", |_, res| {

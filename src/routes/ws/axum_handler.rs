@@ -660,7 +660,7 @@ mod auth_smoke_tests {
                         "event_id": event_id,
                         "sequence": 1,
                         "amount": 10,
-                        "pulse_count": 1,
+                        "pulse_count": 10,
                         "device_timestamp": 1,
                     }).to_string();
                     let encrypted = encrypt_payload(&plaintext, &session_key).unwrap();
@@ -703,7 +703,7 @@ mod auth_smoke_tests {
                         "event_id": event_id.clone(),
                         "sequence": 1,
                         "amount": 10,
-                        "pulse_count": 1,
+                        "pulse_count": 10,
                         "device_timestamp": 1,
                     }).to_string();
                     let duplicate_encrypted =
@@ -745,7 +745,7 @@ mod auth_smoke_tests {
                         "event_id": next_event_id,
                         "sequence": 2,
                         "amount": 10,
-                        "pulse_count": 1,
+                        "pulse_count": 10,
                         "device_timestamp": 2,
                     }).to_string();
                     let next_encrypted = encrypt_payload(&next_plaintext, &session_key).unwrap();
@@ -957,7 +957,7 @@ mod auth_smoke_tests {
                         "event_id": event_id,
                         "sequence": 1,
                         "amount": 10,
-                        "pulse_count": 1,
+                        "pulse_count": 10,
                         "device_timestamp": 1,
                     }).to_string();
                     let encrypted = encrypt_payload(&plaintext, &session_key).unwrap();
@@ -1346,7 +1346,7 @@ mod auth_smoke_tests {
                 "event_id": event_id,
                 "sequence": 1,
                 "amount": 10,
-                "pulse_count": 1,
+                "pulse_count": 10,
                 "device_timestamp": 1,
             }).to_string();
             let encrypted = encrypt_payload(&payment, session_key).unwrap();

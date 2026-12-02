@@ -173,9 +173,9 @@ pub fn handle_vouchers(server: &mut Server) {
             }
         }
 
-        // Hide used vouchers from the admin list after 90 days, without
-        // deleting their database records. Voucher records remain available
-        // for recovery, anti-reuse checks, and historical sales accounting.
+        // Hide used vouchers from the admin list after 120 days. The weekly
+        // retention job deletes them only when their redemption and session
+        // recovery records are no longer needed. Unused vouchers remain.
         let now = crate::utils::db::current_timestamp();
         all_vouchers.retain(|voucher| voucher_is_visible_in_admin_list(voucher, now));
 

@@ -77,8 +77,8 @@ fn plan_vendo_discovery(mut available: Vec<Vendo>) -> VendoDiscoveryPlan {
 
 fn existing_vendo_assignment(session_id: &str) -> Result<Option<Value>, String> {
     let reservation = match get_vendo_reservation_for_session(session_id)? {
-        Some(reservation) => reservation,
-        None => return Ok(None),
+        Some(reservation) if !reservation.closing => reservation,
+        Some(_) | None => return Ok(None),
     };
 
     // A reservation belongs to this authenticated session. Preserve it across

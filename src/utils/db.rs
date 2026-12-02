@@ -13,7 +13,7 @@ pub fn configured_wifi_grace_seconds() -> u64 {
     let Ok(table) = txn.open_table(CONFIG_TABLE) else { return WIFI_GRACE_SECONDS; };
     table.get("wifi_grace_seconds").ok().flatten()
         .and_then(|value| value.value().parse::<u64>().ok())
-        .filter(|seconds| (60..=3600).contains(seconds))
+        .filter(|seconds| (420..=3600).contains(seconds))
         .unwrap_or(WIFI_GRACE_SECONDS)
 }
 

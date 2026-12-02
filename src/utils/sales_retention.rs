@@ -1,6 +1,6 @@
 use crate::utils::db::{
     backfill_vendo_payment_dedup_index_before, get_db, VENDO_PAYMENT_DEDUP_TABLE,
-    VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
+    SALES_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
     VendoSequence, VendoTransaction,
 };
 use redb::ReadableTable;
@@ -16,10 +16,11 @@ pub struct SalesRetentionResult {
     pub deleted_transactions: usize,
     pub deleted_fingerprints: usize,
     pub deleted_archive_days: usize,
+    pub deleted_legacy_sales_days: usize,
 }
 
 /// Deletes individual coin transaction details, their event fingerprints, and
-/// any legacy daily archive rows older than 120 days. The latest per-vendo
+/// legacy daily sales rows, and archive rows older than 120 days. The latest per-vendo
 /// sequence record is deliberately retained indefinitely.
 pub fn archive_and_prune_expired_coin_transactions(
     now: u64,
@@ -122,6 +123,25 @@ fn archive_and_prune_expired_coin_transactions_inner(
         }
     }
 
+    // Prune the legacy daily coin-sales table using the same Philippine-local
+    // calendar-day cutoff as the detailed sales retention window.
+    let mut legacy_sales_days = Vec::<u32>::new();
+    {
+        let sales = write_txn.open_table(SALES_TABLE).map_err(|e| e.to_string())?;
+        for entry in sales.iter().map_err(|e| e.to_string())? {
+            let (day, _amount) = entry.map_err(|e| e.to_string())?;
+            if (day.value() as u64) < cutoff_local_day {
+                legacy_sales_days.push(day.value());
+            }
+        }
+    }
+    if !legacy_sales_days.is_empty() {
+        let mut sales = write_txn.open_table(SALES_TABLE).map_err(|e| e.to_string())?;
+        for day in &legacy_sales_days {
+            sales.remove(*day).map_err(|e| e.to_string())?;
+        }
+    }
+
     // Sequence state is deliberately untouched: one latest high-water record
     // per vendo remains indefinitely, including after a vendo is deleted.
     let _sequences = write_txn
@@ -135,6 +155,7 @@ fn archive_and_prune_expired_coin_transactions_inner(
         deleted_transactions: remove_transaction_keys.len(),
         deleted_fingerprints,
         deleted_archive_days: archive_keys.len(),
+        deleted_legacy_sales_days: legacy_sales_days.len(),
     })
 }
 
@@ -145,7 +166,7 @@ mod tests {
     };
     use crate::utils::db::{
         current_timestamp, generate_secure_id, get_db, VENDO_PAYMENT_DEDUP_TABLE,
-        VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
+        SALES_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
         VendoSequence, VendoTransaction,
     };
     use redb::{ReadableDatabase, ReadableTable};
@@ -207,6 +228,11 @@ mod tests {
                 dedup.insert("orphaned-old-fingerprint", "orphaned").unwrap();
             }
             {
+                let mut sales = write_txn.open_table(SALES_TABLE).unwrap();
+                sales.insert(old_day as u32, 17).unwrap();
+                sales.insert(recent_day as u32, 9).unwrap();
+            }
+            {
                 let mut archive = write_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
                 archive.insert(old_day, r#"{ "day": 1, "coin_total": 17 }"#).unwrap();
                 archive.insert(recent_day, r#"{ "day": 2, "coin_total": 9 }"#).unwrap();
@@ -223,6 +249,7 @@ mod tests {
         assert_eq!(first.deleted_transactions, 1);
         assert!(first.deleted_fingerprints >= 2);
         assert_eq!(first.deleted_archive_days, 1);
+        assert_eq!(first.deleted_legacy_sales_days, 1);
 
         {
             let read_txn = get_db().begin_read().unwrap();
@@ -234,6 +261,10 @@ mod tests {
             assert!(dedup.get(old_key.as_str()).unwrap().is_none());
             assert!(dedup.get("orphaned-old-fingerprint").unwrap().is_none());
             assert!(dedup.get(recent_key.as_str()).unwrap().is_some());
+
+            let sales = read_txn.open_table(SALES_TABLE).unwrap();
+            assert!(sales.get(old_day as u32).unwrap().is_none());
+            assert_eq!(sales.get(recent_day as u32).unwrap().unwrap().value(), 9);
 
             let archive = read_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
             assert!(archive.get(old_day).unwrap().is_none());

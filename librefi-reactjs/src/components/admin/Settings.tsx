@@ -16,9 +16,11 @@ export default function AdminSettings() {
     });
     const [network, setNetwork] = useState({
         lan_iface: "br-lan", portal_ip: "10.0.0.1", lan_netmask: "255.255.255.0",
-        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8", wan_iface: ""
+        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8", wan_iface: "", max_dhcp_clients: 150
     });
     const [loadingNetwork, setLoadingNetwork] = useState(false);
+    const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
+    const [loadingSessionSettings, setLoadingSessionSettings] = useState(false);
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
 
     const [loadingQos, setLoadingQos] = useState(false);
@@ -58,8 +60,15 @@ export default function AdminSettings() {
                 lan_netmask: data.lan_netmask || "255.255.255.0",
                 portal_dns_port: data.portal_dns_port || 5353,
                 upstream_dns: Array.isArray(data.upstream_dns) ? data.upstream_dns.join(", ") : "1.1.1.1, 8.8.8.8",
-                wan_iface: data.wan_iface || ""
+                wan_iface: data.wan_iface || "",
+                max_dhcp_clients: data.max_dhcp_clients || 150
             });
+        }
+
+        const resSession = await fetch(`/api/admin/session-settings?payload=${encodeURIComponent(query)}`);
+        if (resSession.ok) {
+            const data = await resSession.json();
+            setWifiGraceSeconds(data.wifi_grace_seconds || 420);
         }
     }
 
@@ -92,6 +101,21 @@ export default function AdminSettings() {
         } finally {
             setLoadingNetwork(false);
         }
+    }
+
+    async function saveSessionSettings() {
+        setLoadingSessionSettings(true);
+        try {
+            const response = await fetch("/api/admin/session-settings", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ wifi_grace_seconds: wifiGraceSeconds })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Failed to save customer session settings.");
+            toast.success("Saved", { position: "top-center", description: "Wi-Fi disconnect grace period updated." });
+        } catch (error) {
+            toast.error("Error", { position: "top-center", description: error instanceof Error ? error.message : "Failed to save customer session settings." });
+        } finally { setLoadingSessionSettings(false); }
     }
 
     async function saveQos() {
@@ -181,6 +205,11 @@ export default function AdminSettings() {
                         <p className="text-xs text-foreground/50">Enter 1–4 IPv4 addresses separated by commas.</p>
                     </div>
                     <div className="space-y-1.5">
+                        <Label>Maximum DHCP clients</Label>
+                        <Input type="number" min={1} max={150} step={1} value={network.max_dhcp_clients} onChange={e => setNetwork({ ...network, max_dhcp_clients: Math.max(1, Math.min(150, Number(e.target.value) || 1)) })} />
+                        <p className="text-xs text-foreground/50">Maximum number of DHCP leases. The actual pool is also limited by the configured subnet. Default: 150.</p>
+                    </div>
+                    <div className="space-y-1.5">
                         <Label>WAN interface (optional)</Label>
                         <Input value={network.wan_iface} maxLength={15} placeholder="Blank = automatic detection" onChange={e => setNetwork({ ...network, wan_iface: e.target.value })} />
                         <p className="text-xs text-foreground/50">Leave blank to detect the WAN interface automatically at startup.</p>
@@ -192,6 +221,19 @@ export default function AdminSettings() {
                         Save Network Settings
                     </Button>
                 </div>
+            </div>
+
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
+                <div>
+                    <h2 className="text-lg font-semibold">Customer Session</h2>
+                    <p className="text-sm text-foreground/60">Choose how long a disconnected customer session continues counting down before its remaining time is preserved for recovery. Default: 7 minutes.</p>
+                </div>
+                <div className="max-w-sm space-y-1.5">
+                    <Label>Wi-Fi disconnect grace period (seconds)</Label>
+                    <Input type="number" min={60} max={3600} step={60} value={wifiGraceSeconds} onChange={e => setWifiGraceSeconds(Math.max(60, Math.min(3600, Number(e.target.value) || 60)))} />
+                    <p className="text-xs text-foreground/50">Allowed range: 60–3600 seconds (1–60 minutes).</p>
+                </div>
+                <div className="flex justify-end"><Button disabled={loadingSessionSettings} onClick={saveSessionSettings}>{loadingSessionSettings ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Session Settings</Button></div>
             </div>
 
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">

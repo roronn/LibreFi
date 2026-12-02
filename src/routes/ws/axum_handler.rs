@@ -661,6 +661,7 @@ mod auth_smoke_tests {
         });
         let url = format!("ws://{}/ws/vendo", address);
 
+        let worker_session_id = session_id.clone();
         let worker_result = tokio::task::spawn_blocking(move || {
             // Authenticate all ten independent WebSocket connections first.
             let mut clients = Vec::with_capacity(VENDO_COUNT);
@@ -1415,7 +1416,7 @@ mod auth_smoke_tests {
                 "type": "PAYMENT",
                 "event_id": event_id,
                 "sequence": 1,
-                "reservation_session_id": session_id,
+                "reservation_session_id": worker_session_id,
                 "amount": 10,
                 "pulse_count": 10,
                 "device_timestamp": 1,

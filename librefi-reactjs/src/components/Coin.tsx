@@ -185,7 +185,9 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
                     setIsChoosingVendo(false);
                     setIsSelectingVendo(false);
                     setVendoOptions([]);
-                    const vendoName = typeof data.vendo_name === "string" ? data.vendo_name : "";\n                    setAssignedVendoName(vendoName);\n                    if (vendoName) onVendoAssigned?.(vendoName);
+                    const vendoName = typeof data.vendo_name === "string" ? data.vendo_name : "";
+                    setAssignedVendoName(vendoName);
+                    if (vendoName) onVendoAssigned?.(vendoName);
                     setIsOpen(true);
 
                     // Reassignments after payment keep the current timer and heartbeat.

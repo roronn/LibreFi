@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { CalendarDays, Coins, RefreshCw, Wifi, WifiOff } from "lucide-react";
 import { adminQuery } from "#lib/utils";
 import { Button } from "../ui/button";
@@ -238,14 +238,19 @@ function AdminSalesMonitoring() {
                         <table className="w-full min-w-[760px] table-fixed text-sm">
                             <thead className="sticky top-0 z-10 bg-background text-muted-foreground"><tr><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Date & time</th><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Source / vendo</th><th className="h-12 whitespace-nowrap p-3 text-left font-medium">Transaction ID</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Amount</th><th className="h-12 whitespace-nowrap p-3 text-right font-medium">Status</th></tr></thead>
                             <tbody>{transactionGroups.length ? transactionGroups.map(group => (
-                                <>
-                                    <tr key={`day-${group.date}`} className="border-t border-border bg-foreground/[0.04]">
-                                        <td colSpan={5} className="p-3 font-semibold">{group.date}</td>
+                                <Fragment key={`day-${group.date}`}>
+                                    <tr className="border-t border-border bg-foreground/[0.04]">
+                                        <td colSpan={5} className="p-3">
+                                            <div className="flex items-center justify-between gap-3">
+                                                <span className="font-semibold">{group.date}</span>
+                                                <span className="shrink-0 text-right font-semibold tabular-nums">Total amount: {money(group.items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0))}</span>
+                                            </div>
+                                        </td>
                                     </tr>
                                     {group.items.map(item => <tr key={item.transaction_id} className="h-12 border-t border-border">
                                         <td className="whitespace-nowrap p-3">{item.date_time.slice(11)}</td><td className="truncate p-3"><p className="capitalize">{item.source}</p><p className="truncate text-xs text-muted-foreground">{item.vendo_name}</p></td><td className="truncate p-3 font-mono text-xs" title={item.transaction_id}>{item.transaction_id}</td><td className="whitespace-nowrap p-3 text-right tabular-nums">{money(item.amount)}</td><td className="whitespace-nowrap p-3 text-right capitalize">{item.status}</td>
                                     </tr>)}
-                                </>
+                                </Fragment>
                             )) : <tr><td colSpan={5} className="p-6 text-center text-muted-foreground">No transactions recorded for this period.</td></tr>}</tbody>
                         </table>
                     </div>

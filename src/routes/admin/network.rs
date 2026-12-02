@@ -36,14 +36,14 @@ pub fn handle_network(server: &mut Server) {
     server.get("/api/admin/session-settings", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) { res.status = status; res.body = body; res.content_type = "application/json".to_string(); return; }
         let mut seconds = 420u64;
-        if let Ok(txn) = get_db().begin_read() { if let Ok(table) = txn.open_table(CONFIG_TABLE) { if let Ok(Some(value)) = table.get("wifi_grace_seconds") { seconds = value.value().parse::<u64>().unwrap_or(420).clamp(60, 3600); } } }
+        if let Ok(txn) = get_db().begin_read() { if let Ok(table) = txn.open_table(CONFIG_TABLE) { if let Ok(Some(value)) = table.get("wifi_grace_seconds") { seconds = value.value().parse::<u64>().unwrap_or(420).clamp(420, 3600); } } }
         res.status = 200; res.body = serde_json::to_vec(&json!({"wifi_grace_seconds":seconds})).unwrap(); res.content_type = "application/json".to_string();
     });
     server.post("/api/admin/session-settings", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) { res.status = status; res.body = body; res.content_type = "application/json".to_string(); return; }
         let value: serde_json::Value = match serde_json::from_slice(&req.body) { Ok(v) => v, Err(_) => { res.status=400; res.body=b"{\"error\":\"Invalid session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } };
         let Some(seconds) = value.get("wifi_grace_seconds").and_then(|v| v.as_u64()) else { res.status=400; res.body=b"{\"error\":\"Disconnect grace period must be a whole number of seconds\"}".to_vec(); res.content_type="application/json".to_string(); return; };
-        if !(60..=3600).contains(&seconds) { res.status=400; res.body=b"{\"error\":\"Disconnect grace period must be between 60 and 3600 seconds\"}".to_vec(); res.content_type="application/json".to_string(); return; }
+        if !(420..=3600).contains(&seconds) { res.status=400; res.body=b"{\"error\":\"Disconnect grace period must be between 420 and 3600 seconds\"}".to_vec(); res.content_type="application/json".to_string(); return; }
         let txn = match get_db().begin_write() { Ok(t) => t, Err(_) => { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } };
         { let mut table = match txn.open_table(CONFIG_TABLE) { Ok(t) => t, Err(_) => { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } }; if table.insert("wifi_grace_seconds", seconds.to_string().as_str()).is_err() { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; } }
         if txn.commit().is_err() { res.status=500; res.body=b"{\"error\":\"Unable to save session settings\"}".to_vec(); res.content_type="application/json".to_string(); return; }

@@ -4,6 +4,8 @@
 #include <EEPROM.h>
 #elif defined(ESP32)
 #include <WiFi.h>
+#include <ETH.h>
+#include <Network.h>
 #include <esp_random.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/gcm.h>
@@ -91,6 +93,21 @@ volatile uint32_t pulseBuffer = 0;
 volatile uint32_t lastAcceptedPulseMs = 0;
 uint32_t uncommittedPulseCount = 0;
 WebSocketsClient webSocket;
+
+#if defined(ESP32)
+enum class ActiveNetwork : uint8_t { NONE, ETHERNET, WIFI };
+static const uint32_t ETHERNET_STARTUP_GRACE_MS = 10000;
+static const uint32_t WIFI_RETRY_INTERVAL_MS = 10000;
+static const uint8_t WT32_ETH_PHY_ADDR = 1;
+static const int WT32_ETH_PHY_MDC = 23;
+static const int WT32_ETH_PHY_MDIO = 18;
+static const int WT32_ETH_PHY_POWER = 16;
+ActiveNetwork activeNetwork = ActiveNetwork::NONE;
+bool wifiStarted = false;
+uint32_t networkStartedAt = 0;
+uint32_t lastWifiRetryAt = 0;
+#endif
+
 uint8_t verifier[32];
 uint8_t sessionKey[32];
 uint8_t authChallenge[32];
@@ -797,6 +814,86 @@ void webSocketEvent(WStype_t type, uint8_t *payload, size_t length) {
   }
 }
 
+// -------------------- Network selection --------------------
+#if defined(ESP32)
+void markNetworkChanged(ActiveNetwork nextNetwork) {
+  if (activeNetwork == nextNetwork) return;
+
+  // A route change invalidates the old TCP/WebSocket connection. The
+  // durable payment queue is deliberately left untouched.
+  closeAcceptorNow();
+  authenticated = false;
+  authSent = false;
+  serverReservationKnown = false;
+  webSocket.disconnect();
+  activeNetwork = nextNetwork;
+
+  if (nextNetwork == ActiveNetwork::ETHERNET) {
+    Serial.println("[NET] Using WT32-ETH01 Ethernet.");
+  } else if (nextNetwork == ActiveNetwork::WIFI) {
+    Serial.println("[NET] Ethernet unavailable; using Wi-Fi fallback.");
+  } else {
+    Serial.println("[NET] No network interface currently has an IP address.");
+  }
+}
+
+void manageNetwork() {
+  const uint32_t now = millis();
+
+  // Ethernet always wins. Wi-Fi is stopped while Ethernet is active so
+  // connections to the same LAN cannot accidentally use the wrong NIC.
+  if (ETH.hasIP()) {
+    if (activeNetwork != ActiveNetwork::ETHERNET) {
+      Network.setDefaultInterface(ETH);
+      if (wifiStarted) {
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        wifiStarted = false;
+      }
+      markNetworkChanged(ActiveNetwork::ETHERNET);
+    }
+    return;
+  }
+
+  if (activeNetwork == ActiveNetwork::ETHERNET) {
+    markNetworkChanged(ActiveNetwork::NONE);
+  }
+
+  // Give Ethernet time to obtain DHCP at boot. If its link/IP is lost
+  // later, start the Wi-Fi fallback immediately.
+  const bool ethernetStartupExpired =
+      (uint32_t)(now - networkStartedAt) >= ETHERNET_STARTUP_GRACE_MS;
+  if (!wifiStarted &&
+      (ethernetStartupExpired || activeNetwork != ActiveNetwork::ETHERNET)) {
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(WIFI_SSID, WIFI_PASS);
+    wifiStarted = true;
+    lastWifiRetryAt = now;
+    Serial.println("[WiFi] Starting fallback connection...");
+  }
+
+  if (wifiStarted && WiFi.status() == WL_CONNECTED) {
+    if (activeNetwork != ActiveNetwork::WIFI) {
+      Network.setDefaultInterface(WiFi.STA);
+      markNetworkChanged(ActiveNetwork::WIFI);
+      Serial.print("[WiFi] Connected: ");
+      Serial.println(WiFi.localIP());
+    }
+    return;
+  }
+
+  if (activeNetwork == ActiveNetwork::WIFI) {
+    markNetworkChanged(ActiveNetwork::NONE);
+  }
+
+  if (wifiStarted && (uint32_t)(now - lastWifiRetryAt) >= WIFI_RETRY_INTERVAL_MS) {
+    lastWifiRetryAt = now;
+    Serial.println("[WiFi] Retrying fallback connection...");
+    WiFi.reconnect();
+  }
+}
+#endif
+
 // -------------------- Arduino setup and main loop --------------------
 void handleLed() {
   const uint32_t now = millis();
@@ -849,6 +946,21 @@ void setup() {
     return;
   }
 
+#if defined(ESP32)
+  // WT32-ETH01: LAN8720A, PHY address 1, MDC 23, MDIO 18,
+  // oscillator enable GPIO16, 50 MHz reference clock on GPIO0.
+  Network.begin();
+  networkStartedAt = millis();
+  if (!ETH.begin(ETH_PHY_LAN8720, WT32_ETH_PHY_ADDR,
+                 WT32_ETH_PHY_MDC, WT32_ETH_PHY_MDIO,
+                 WT32_ETH_PHY_POWER, ETH_CLOCK_GPIO0_IN)) {
+    Serial.println("[ETH] WT32-ETH01 Ethernet initialization failed.");
+  } else {
+    Serial.println("[ETH] WT32-ETH01 Ethernet started; waiting for link/DHCP.");
+  }
+  // Do not block startup waiting for Ethernet or Wi-Fi. The loop manages
+  // Ethernet-first selection and starts Wi-Fi only when it is needed.
+#else
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("[WiFi] Connecting");
@@ -860,6 +972,7 @@ void setup() {
   Serial.println();
   Serial.print("[WiFi] Connected: ");
   Serial.println(WiFi.localIP());
+#endif
 
   attachInterrupt(digitalPinToInterrupt(COIN_PIN), onCoinInterrupt, FALLING);
 
@@ -870,6 +983,9 @@ void setup() {
 }
 
 void loop() {
+#if defined(ESP32)
+  manageNetwork();
+#endif
   webSocket.loop();
 
   processPulseBatch();

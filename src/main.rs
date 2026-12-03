@@ -151,6 +151,7 @@ fn main() {
     }
 
     start_weekly_cleanup_scheduler();
+    utils::wifi_monitor::start();
 
     if std::env::var("LIBREFI_DEBUG").unwrap_or_default() == "true" {
         debug(&mut server);

@@ -10,7 +10,6 @@ use crate::utils::db::{
     Vendo, find_session_by_browser_token, get_session, get_vendo,
     get_vendo_reservation_for_session, list_available_vendos,
     mark_vendo_reservation_closing_for_session, reserve_vendo_for_customer_session,
-    set_session_wifi_connected,
 };
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -24,12 +23,10 @@ struct CustomerMessage {
     vendo_id: Option<String>,
 }
 
-fn unregister_customer_and_update_connectivity(session_id: &str, connection_id: u64) {
-    if crate::routes::ws::state::unregister_customer_connection(session_id, connection_id) {
-        if let Err(error) = set_session_wifi_connected(session_id, false) {
-            eprintln!("Failed to persist customer disconnect state: {}", error);
-        }
-    }
+fn unregister_customer_connection(session_id: &str, connection_id: u64) {
+    // Browser closure only removes its notification channel. Wi-Fi status is
+    // determined independently by gateway upload/download traffic.
+    crate::routes::ws::state::unregister_customer_connection(session_id, connection_id);
 }
 
 fn valid_browser_token(token: &str) -> bool {
@@ -235,13 +232,8 @@ async fn handle_customer_socket(mut socket: WebSocket) {
     // a reservation. A payment can arrive immediately after reservation, and
     // its notification must already have a live destination.
     let (customer_tx, mut customer_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (connection_id, first_connection) =
+    let (connection_id, _) =
         crate::routes::ws::state::register_customer_connection(&session_id, customer_tx);
-    if first_connection {
-        if let Err(error) = set_session_wifi_connected(&session_id, true) {
-            eprintln!("Failed to persist customer connect state: {}", error);
-        }
-    }
 
     if send_json(
         &mut socket,
@@ -253,7 +245,7 @@ async fn handle_customer_socket(mut socket: WebSocket) {
     .await
     .is_err()
     {
-        unregister_customer_and_update_connectivity(&session_id, connection_id);
+        unregister_customer_connection(&session_id, connection_id);
         return;
     }
 
@@ -266,12 +258,12 @@ async fn handle_customer_socket(mut socket: WebSocket) {
             // One eligible vendo is reserved automatically. Multiple eligible
             // vendos are offered for explicit selection. An empty list stays silent.
             if send_vendo_options(&mut socket, &session_id).await.is_err() {
-                unregister_customer_and_update_connectivity(&session_id, connection_id);
+                unregister_customer_connection(&session_id, connection_id);
                 return;
             }
         }
         Err(()) => {
-            unregister_customer_and_update_connectivity(&session_id, connection_id);
+            unregister_customer_connection(&session_id, connection_id);
             return;
         }
     }
@@ -409,7 +401,7 @@ async fn handle_customer_socket(mut socket: WebSocket) {
         }
     }
 
-    unregister_customer_and_update_connectivity(&session_id, connection_id);
+    unregister_customer_connection(&session_id, connection_id);
 }
 
 #[cfg(test)]
@@ -429,7 +421,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn customer_websocket_disconnect_and_reconnect_persist_wifi_state() {
+    async fn closing_customer_browser_websocket_does_not_change_wifi_state() {
         use crate::utils::db::{
             Session, create_session, current_timestamp, generate_browser_token, generate_secure_id,
             get_session, init_test_db_once,
@@ -527,7 +519,8 @@ mod tests {
         });
         let url = format!("ws://{address}/ws");
 
-        // Initial browser connection must mark the persisted session online.
+        // Opening the browser notification channel must not be used as the
+        // Wi-Fi connectivity signal; the session's existing state is unchanged.
         let (ready_rx, close_tx, first_client) = start_client(url.clone(), browser_token.clone());
         tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(5)).unwrap())
             .await
@@ -536,14 +529,15 @@ mod tests {
         let connected = wait_for_connectivity(&session_id, true).await;
         assert!(connected.disconnected_at.is_none());
 
-        // Closing the last browser tab must persist the disconnect timestamp.
+        // Closing the last browser tab must not start the Wi-Fi grace period.
         close_tx.send(()).unwrap();
         first_client.join().unwrap();
-        let disconnected = wait_for_connectivity(&session_id, false).await;
-        assert!(disconnected.disconnected_at.is_some());
+        let after_close = get_session(&session_id).unwrap().unwrap();
+        assert!(after_close.wifi_connected);
+        assert!(after_close.disconnected_at.is_none());
 
-        // Reusing the same browser token must restore connectivity and clear
-        // the old grace-period timestamp.
+        // Reusing the same browser token only restores the notification
+        // channel; it does not alter the gateway-observed Wi-Fi state.
         let (ready_rx, close_tx, second_client) = start_client(url, browser_token);
         tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(5)).unwrap())
             .await
@@ -554,7 +548,9 @@ mod tests {
 
         close_tx.send(()).unwrap();
         second_client.join().unwrap();
-        let _ = wait_for_connectivity(&session_id, false).await;
+        let after_second_close = get_session(&session_id).unwrap().unwrap();
+        assert!(after_second_close.wifi_connected);
+        assert!(after_second_close.disconnected_at.is_none());
         server_task.abort();
     }
 

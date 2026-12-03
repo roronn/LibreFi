@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::{Duration, timeout};
 
-use crate::utils::db::{find_session_by_browser_token, get_session, set_session_wifi_connected};
+use crate::utils::db::{find_session_by_browser_token, get_session};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_MESSAGE_BYTES: usize = 2048;
@@ -77,26 +77,11 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
         return;
     }
 
-    // The shared customer-connection registry ensures that closing this
-    // socket only marks Wi-Fi disconnected when the last browser socket ends.
+    // This socket is for browser-side status notifications only. Gateway
+    // traffic monitoring, not browser lifetime, determines Wi-Fi connectivity.
     let (customer_tx, mut customer_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (connection_id, first_connection) =
+    let (connection_id, _) =
         crate::routes::ws::state::register_customer_connection(&session_id, customer_tx);
-
-    if first_connection {
-        if let Err(error) = set_session_wifi_connected(&session_id, true) {
-            eprintln!(
-                "Failed to persist customer session connect state: {}",
-                error
-            );
-            let _ = crate::routes::ws::state::unregister_customer_connection(
-                &session_id,
-                connection_id,
-            );
-            close_socket(&mut socket).await;
-            return;
-        }
-    }
 
     if send_json(
         &mut socket,
@@ -108,9 +93,7 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
     .await
     .is_err()
     {
-        if crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id) {
-            let _ = set_session_wifi_connected(&session_id, false);
-        }
+        crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id);
         return;
     }
 
@@ -157,14 +140,7 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
         }
     }
 
-    if crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id) {
-        if let Err(error) = set_session_wifi_connected(&session_id, false) {
-            eprintln!(
-                "Failed to persist customer session disconnect state: {}",
-                error
-            );
-        }
-    }
+    crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id);
 }
 
 #[cfg(test)]
@@ -259,13 +235,8 @@ mod tests {
         close_tx.send(()).unwrap();
         client.join().unwrap();
 
-        for _ in 0..100 {
-            if !get_session(&session_id).unwrap().unwrap().wifi_connected {
-                break;
-            }
-            sleep(Duration::from_millis(20)).await;
-        }
-        assert!(!get_session(&session_id).unwrap().unwrap().wifi_connected);
+        // Closing the browser tracking socket is not a Wi-Fi disconnect.
+        assert!(get_session(&session_id).unwrap().unwrap().wifi_connected);
         server_task.abort();
     }
 }

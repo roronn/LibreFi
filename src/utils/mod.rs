@@ -7,6 +7,7 @@ pub mod get_mac_from_ip;
 pub mod network_config;
 pub mod sales_retention;
 pub mod setup_captive_portal;
+pub mod wifi_monitor;
 
 #[macro_export]
 macro_rules! debug_println {

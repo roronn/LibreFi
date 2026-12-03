@@ -91,6 +91,12 @@ pub fn init(server: &mut Server) {
             }
         };
 
+        let _ = crate::utils::db::update_customer_session_ip(&session_id, &req.ip);
+        crate::utils::wifi_monitor::record_customer_activity(&session_id);
+        if let Err(error) = crate::utils::db::set_session_wifi_connected(&session_id, true) {
+            eprintln!("Failed to refresh customer gateway connectivity: {}", error);
+        }
+
         let session = match settle_and_get_session(&session_id, now) {
             Ok(Some(session)) => session,
             Ok(None) => {

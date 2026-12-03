@@ -128,8 +128,13 @@ pub fn handle_network(server: &mut Server) {
                 }
             }
         }
+        let detection = crate::utils::wifi_monitor::configured_settings();
         res.status = 200;
-        res.body = serde_json::to_vec(&json!({"wifi_grace_seconds":seconds})).unwrap();
+        res.body = serde_json::to_vec(&json!({
+            "wifi_grace_seconds": seconds,
+            "wifi_detection_interval_seconds": detection.interval_seconds,
+            "wifi_detection_timeout_seconds": detection.inactivity_timeout_seconds
+        })).unwrap();
         res.content_type = "application/json".to_string();
     });
     server.post("/api/admin/session-settings", |req, res| {
@@ -163,6 +168,24 @@ pub fn handle_network(server: &mut Server) {
             res.content_type = "application/json".to_string();
             return;
         }
+        let current_detection = crate::utils::wifi_monitor::configured_settings();
+        let interval_seconds = value
+            .get("wifi_detection_interval_seconds")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(current_detection.interval_seconds);
+        let timeout_seconds = value
+            .get("wifi_detection_timeout_seconds")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(current_detection.inactivity_timeout_seconds);
+        if let Err(error) = crate::utils::wifi_monitor::validate_settings(
+            interval_seconds,
+            timeout_seconds,
+        ) {
+            res.status = 400;
+            res.body = serde_json::to_vec(&json!({"error": error})).unwrap();
+            res.content_type = "application/json".to_string();
+            return;
+        }
         let txn = match get_db().begin_write() {
             Ok(t) => t,
             Err(_) => {
@@ -185,6 +208,18 @@ pub fn handle_network(server: &mut Server) {
             if table
                 .insert("wifi_grace_seconds", seconds.to_string().as_str())
                 .is_err()
+                || table
+                    .insert(
+                        "wifi_detection_interval_seconds",
+                        interval_seconds.to_string().as_str(),
+                    )
+                    .is_err()
+                || table
+                    .insert(
+                        "wifi_detection_timeout_seconds",
+                        timeout_seconds.to_string().as_str(),
+                    )
+                    .is_err()
             {
                 res.status = 500;
                 res.body = b"{\"error\":\"Unable to save session settings\"}".to_vec();

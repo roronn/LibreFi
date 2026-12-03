@@ -117,6 +117,10 @@ pub fn play_pause(server: &mut Server) {
         let last_accounted_at_before = session.last_accounted_at;
 
         session.set_paused(paused, now);
+        session.set_wifi_connected(true, now);
+        if let Ok(ip) = req.ip.parse::<std::net::Ipv4Addr>() {
+            session.ip = ip.to_string();
+        }
 
         let action = if paused { "pause" } else { "play" };
         let remaining_seconds = session.remaining_seconds;
@@ -226,6 +230,8 @@ pub fn play_pause(server: &mut Server) {
             res.content_type = "application/json".to_string();
             return;
         }
+
+        crate::utils::wifi_monitor::record_customer_activity(&session_id);
 
         // Resolve the client MAC only after the pause timestamp and session
         // state have been committed, so ARP/system lookup latency cannot

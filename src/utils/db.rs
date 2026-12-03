@@ -3133,7 +3133,8 @@ mod session_logic_tests {
         let mut session = Session::new("Grace Test".into(), "127.0.0.1".into(), start);
         session.remaining_seconds = 1_000;
 
-        // Losing the customer WebSocket starts the disconnect grace window.
+        // The gateway monitor starts the disconnect grace window after its
+        // separate no-traffic detection delay.
         session.set_wifi_connected(false, start);
         assert!(!session.wifi_connected);
         assert_eq!(session.disconnected_at, Some(start));
@@ -3158,6 +3159,27 @@ mod session_logic_tests {
 
         session.settle(reconnected_at + 60);
         assert_eq!(session.remaining_seconds, 1_000 - WIFI_GRACE_SECONDS - 60);
+    }
+
+    #[test]
+    fn wifi_reconnection_never_clears_an_explicit_pause() {
+        let start = 20_000;
+        let mut session = Session::new("Paused reconnect".into(), "127.0.0.1".into(), start);
+        session.remaining_seconds = 900;
+        session.paused = true;
+
+        session.set_wifi_connected(false, start);
+        session.settle(start + WIFI_GRACE_SECONDS + 300);
+        let preserved = session.remaining_seconds;
+
+        session.set_wifi_connected(true, start + WIFI_GRACE_SECONDS + 300);
+        assert!(session.wifi_connected);
+        assert!(session.paused);
+        assert_eq!(session.remaining_seconds, preserved);
+
+        session.settle(start + WIFI_GRACE_SECONDS + 600);
+        assert!(session.paused);
+        assert_eq!(session.remaining_seconds, preserved);
     }
 
     #[test]

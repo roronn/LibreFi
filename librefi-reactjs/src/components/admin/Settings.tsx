@@ -20,6 +20,8 @@ export default function AdminSettings() {
     });
     const [loadingNetwork, setLoadingNetwork] = useState(false);
     const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
+    const [wifiDetectionIntervalSeconds, setWifiDetectionIntervalSeconds] = useState(15);
+    const [wifiDetectionTimeoutSeconds, setWifiDetectionTimeoutSeconds] = useState(120);
     const [loadingSessionSettings, setLoadingSessionSettings] = useState(false);
     const [creditValidityEnabled, setCreditValidityEnabled] = useState(false);
     const [creditValidityMultiplier, setCreditValidityMultiplier] = useState(1.5);
@@ -79,6 +81,8 @@ export default function AdminSettings() {
         if (resSession.ok) {
             const data = await resSession.json();
             setWifiGraceSeconds(data.wifi_grace_seconds || 420);
+            setWifiDetectionIntervalSeconds(data.wifi_detection_interval_seconds || 15);
+            setWifiDetectionTimeoutSeconds(data.wifi_detection_timeout_seconds || 120);
         }
     }
 
@@ -118,11 +122,15 @@ export default function AdminSettings() {
         try {
             const response = await fetch("/api/admin/session-settings", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ wifi_grace_seconds: wifiGraceSeconds })
+                body: JSON.stringify({
+                    wifi_grace_seconds: wifiGraceSeconds,
+                    wifi_detection_interval_seconds: wifiDetectionIntervalSeconds,
+                    wifi_detection_timeout_seconds: wifiDetectionTimeoutSeconds
+                })
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || "Failed to save customer session settings.");
-            toast.success("Saved", { position: "top-center", description: "Wi-Fi disconnect grace period updated." });
+            toast.success("Saved", { position: "top-center", description: "Customer Wi-Fi detection and grace settings updated." });
         } catch (error) {
             toast.error("Error", { position: "top-center", description: error instanceof Error ? error.message : "Failed to save customer session settings." });
         } finally { setLoadingSessionSettings(false); }
@@ -254,12 +262,28 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Customer Session</h2>
-                    <p className="text-sm text-foreground/60">Choose how long a disconnected customer session continues counting down before its remaining time is preserved for recovery. Default: 7 minutes.</p>
+                    <p className="text-sm text-foreground/60">LibreFi checks each customer's forwarded upload and download traffic. If neither direction shows traffic for the detection delay, the gateway marks the session disconnected. The separate grace period then continues counting down before preserving the balance. Idle or sleeping phones can still be mistaken for disconnected.</p>
                 </div>
-                <div className="max-w-sm space-y-1.5">
-                    <Label>Wi-Fi disconnect grace period (seconds)</Label>
-                    <Input type="number" min={420} max={3600} step={60} value={wifiGraceSeconds} onChange={e => setWifiGraceSeconds(Math.max(420, Math.min(3600, Number(e.target.value) || 420)))} />
-                    <p className="text-xs text-foreground/50">Allowed range: 420–3600 seconds (7–60 minutes).</p>
+                <div className="grid gap-4 md:grid-cols-2">
+                    <div className="space-y-1.5">
+                        <Label>Traffic check interval (seconds)</Label>
+                        <Input type="number" min={5} max={60} step={5} value={wifiDetectionIntervalSeconds} onChange={e => {
+                            const next = Math.max(5, Math.min(60, Number(e.target.value) || 15));
+                            setWifiDetectionIntervalSeconds(next);
+                            setWifiDetectionTimeoutSeconds(current => Math.max(current, next * 2));
+                        }} />
+                        <p className="text-xs text-foreground/50">How often the gateway samples upload/download counters. Allowed: 5–60 seconds. Default: 15.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label>No-traffic detection delay (seconds)</Label>
+                        <Input type="number" min={60} max={900} step={15} value={wifiDetectionTimeoutSeconds} onChange={e => setWifiDetectionTimeoutSeconds(Math.max(wifiDetectionIntervalSeconds * 2, Math.min(900, Number(e.target.value) || 120)))} />
+                        <p className="text-xs text-foreground/50">No upload or download traffic for this long triggers a suspected disconnect. Allowed: at least twice the check interval, up to 900 seconds. Default: 120.</p>
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label>Wi-Fi disconnect grace period (seconds)</Label>
+                        <Input type="number" min={420} max={3600} step={60} value={wifiGraceSeconds} onChange={e => setWifiGraceSeconds(Math.max(420, Math.min(3600, Number(e.target.value) || 420)))} />
+                        <p className="text-xs text-foreground/50">This starts only after the detection delay. Allowed: 420–3600 seconds (7–60 minutes). Default: 420.</p>
+                    </div>
                 </div>
                 <div className="flex justify-end"><Button disabled={loadingSessionSettings} onClick={saveSessionSettings}>{loadingSessionSettings ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Session Settings</Button></div>
             </div>

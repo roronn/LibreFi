@@ -159,9 +159,18 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
                     if (options.length === 0) {
                         clearTimeout(timeoutId);
                         toast.dismiss(loadingToast);
-                        toast.warning("Vendo offline. Buy a voucher instead.", {
-                            position: "top-center"
-                        });
+                        toast.warning(
+                            <span className="text-xs font-normal">Vendo offline</span>,
+                            {
+                                description: (
+                                    <span className="text-base font-bold opacity-100">
+                                        Buy a Voucher instead
+                                    </span>
+                                ),
+                                icon: null,
+                                position: "top-center"
+                            }
+                        );
                         ws.close();
                         if (wsRef.current === ws) wsRef.current = null;
                         return;

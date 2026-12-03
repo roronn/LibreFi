@@ -17,6 +17,53 @@ pub fn configured_wifi_grace_seconds() -> u64 {
         .unwrap_or(WIFI_GRACE_SECONDS)
 }
 
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SessionCredit {
+    pub remaining_seconds: u64,
+    pub credited_at: u64,
+    #[serde(default)]
+    pub expires_at: Option<u64>,
+}
+
+fn credit_validity_expiry(seconds: u64, credited_at: u64, enabled: bool) -> Option<u64> {
+    if !enabled || seconds == 0 { return None; }
+    let validity_seconds = seconds.saturating_add(seconds / 2 + seconds % 2).max(86_400);
+    Some(credited_at.saturating_add(validity_seconds))
+}
+
+pub fn credit_validity_enabled() -> bool {
+    let Some(db) = DB.get() else { return false; };
+    let Ok(txn) = db.begin_read() else { return false; };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return false; };
+    table.get("credit_validity_enabled").ok().flatten()
+        .map(|value| value.value() == "true").unwrap_or(false)
+}
+
+pub fn set_credit_validity_enabled(enabled: bool) -> Result<(), String> {
+    let write_txn = get_db().begin_write().map_err(|error| error.to_string())?;
+    if !enabled {
+        let updates = {
+            let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
+            sessions.iter().map_err(|error| error.to_string())?.map(|entry| {
+                let (key, value) = entry.map_err(|error| error.to_string())?;
+                let mut session: Session = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                for credit in &mut session.credits { credit.expires_at = None; }
+                let json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
+                Ok::<_, String>((key.value().to_string(), json))
+            }).collect::<Result<Vec<_>, String>>()?
+        };
+        let mut sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
+        for (id, json) in updates { sessions.insert(id.as_str(), json.as_str()).map_err(|error| error.to_string())?; }
+    }
+    {
+        let mut config = write_txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+        config.insert("credit_validity_enabled", if enabled { "true" } else { "false" })
+            .map_err(|error| error.to_string())?;
+    }
+    write_txn.commit().map_err(|error| error.to_string())
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct User {
     pub name: String,
@@ -45,6 +92,8 @@ pub struct Session {
     pub expired_at: Option<u64>,
     #[serde(default)]
     pub recovery_voucher_code: Option<String>,
+    #[serde(default)]
+    pub credits: Vec<SessionCredit>,
 }
 
 impl Session {
@@ -62,31 +111,80 @@ impl Session {
             customer_id: None,
             expired_at: None,
             recovery_voucher_code: None,
+            credits: Vec::new(),
         }
     }
 
+    pub fn add_credit(&mut self, seconds: u64, now: u64, validity_enabled: bool) {
+        if seconds == 0 { return; }
+        // Grandfather pre-feature balances rather than starting their validity clock now.
+        if self.credits.is_empty() && self.remaining_seconds > 0 {
+            self.credits.push(SessionCredit { remaining_seconds: self.remaining_seconds, credited_at: now, expires_at: None });
+        }
+        self.credits.push(SessionCredit {
+            remaining_seconds: seconds,
+            credited_at: now,
+            expires_at: credit_validity_expiry(seconds, now, validity_enabled),
+        });
+        self.credits.sort_by_key(|credit| (credit.expires_at.unwrap_or(u64::MAX), credit.credited_at));
+        self.remaining_seconds = self.credits.iter().fold(0u64, |sum, credit| sum.saturating_add(credit.remaining_seconds));
+        self.expired_at = None;
+        self.last_accounted_at = now;
+    }
+
     pub fn settle(&mut self, now: u64) {
-        if self.paused || self.remaining_seconds == 0 {
+        if self.credits.is_empty() {
+            if self.paused || self.remaining_seconds == 0 {
+                self.last_accounted_at = self.last_accounted_at.max(now);
+                return;
+            }
+            let charge_until = if self.wifi_connected { now }
+                else if let Some(disconnected_at) = self.disconnected_at {
+                    now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
+                } else { self.last_accounted_at };
+            let elapsed = charge_until.saturating_sub(self.last_accounted_at);
+            let previous_remaining = self.remaining_seconds;
+            if elapsed >= previous_remaining {
+                self.expired_at = Some(self.last_accounted_at.saturating_add(previous_remaining));
+            }
+            self.remaining_seconds = previous_remaining.saturating_sub(elapsed);
+            self.last_accounted_at = self.last_accounted_at.max(charge_until);
+            return;
+        }
+
+        let before_expiry = self.remaining_seconds;
+        self.credits.retain(|credit| credit.expires_at.map_or(true, |deadline| deadline > now));
+        let available = self.credits.iter().fold(0u64, |sum, credit| sum.saturating_add(credit.remaining_seconds));
+        if available == 0 {
+            self.remaining_seconds = 0;
+            if before_expiry > 0 { self.expired_at = Some(now); }
+            self.last_accounted_at = self.last_accounted_at.max(now);
+            return;
+        }
+        if self.paused {
+            self.remaining_seconds = available;
             self.last_accounted_at = self.last_accounted_at.max(now);
             return;
         }
 
-        let charge_until = if self.wifi_connected {
-            now
-        } else if let Some(disconnected_at) = self.disconnected_at {
-            now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
-        } else {
-            self.last_accounted_at
-        };
-
+        let charge_until = if self.wifi_connected { now }
+            else if let Some(disconnected_at) = self.disconnected_at {
+                now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
+            } else { self.last_accounted_at };
         let elapsed = charge_until.saturating_sub(self.last_accounted_at);
-        let previous_remaining = self.remaining_seconds;
-
-        if elapsed >= previous_remaining {
-            self.expired_at = Some(self.last_accounted_at.saturating_add(previous_remaining));
+        let prior_balance = available;
+        let mut to_consume = elapsed;
+        for credit in &mut self.credits {
+            if to_consume == 0 { break; }
+            let consumed = credit.remaining_seconds.min(to_consume);
+            credit.remaining_seconds -= consumed;
+            to_consume -= consumed;
         }
-
-        self.remaining_seconds = previous_remaining.saturating_sub(elapsed);
+        self.credits.retain(|credit| credit.remaining_seconds > 0);
+        self.remaining_seconds = self.credits.iter().fold(0u64, |sum, credit| sum.saturating_add(credit.remaining_seconds));
+        if self.remaining_seconds == 0 && elapsed > 0 {
+            self.expired_at = Some(self.last_accounted_at.saturating_add(prior_balance));
+        }
         self.last_accounted_at = self.last_accounted_at.max(charge_until);
     }
 
@@ -1868,8 +1966,7 @@ fn credit_session_for_payment_in_transaction(
         let mut new_session = Session::new(session.name.clone(), session.ip.clone(), now);
         new_session.customer_id = session.customer_id.clone();
         ensure_customer_for_session(&write_txn, &new_session_id, &mut new_session, now)?;
-        new_session.remaining_seconds = seconds;
-        new_session.last_accounted_at = now;
+        new_session.add_credit(seconds, now, credit_validity_enabled());
 
         let old_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
         let new_json = serde_json::to_string(&new_session).map_err(|e| e.to_string())?;
@@ -1926,8 +2023,7 @@ fn credit_session_for_payment_in_transaction(
 
         (new_session_id, new_session, Some(browser_token))
     } else {
-        session.remaining_seconds = session.remaining_seconds.saturating_add(seconds);
-        session.last_accounted_at = now;
+        session.add_credit(seconds, now, credit_validity_enabled());
 
         let session_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
 
@@ -2639,8 +2735,7 @@ pub fn redeem_voucher_for_customer_session(
                 &mut new_session,
                 now,
             )?;
-            new_session.remaining_seconds = voucher.time as u64;
-            new_session.last_accounted_at = now;
+            new_session.add_credit(voucher.time as u64, now, credit_validity_enabled());
 
             // A replacement session invalidates all old browser and device keys.
             crate::utils::customer_identity::revoke_customer_credentials_in_transaction(
@@ -2741,10 +2836,7 @@ pub fn redeem_voucher_for_customer_session(
 
             (new_session_id, new_session, Some(new_browser_token))
         } else {
-            session.remaining_seconds = session
-                .remaining_seconds
-                .saturating_add(voucher.time as u64);
-            session.last_accounted_at = now;
+            session.add_credit(voucher.time as u64, now, credit_validity_enabled());
 
             let session_json =
                 serde_json::to_string(&session).map_err(|error| error.to_string())?;
@@ -2802,6 +2894,41 @@ pub fn redeem_voucher_for_customer_session(
 #[cfg(test)]
 mod session_logic_tests {
     use super::*;
+
+    #[test]
+    fn credit_validity_formula_has_one_day_minimum_and_one_point_five_multiplier() {
+        let now = 1_000;
+        assert_eq!(credit_validity_expiry(1_800, now, true), Some(now + 86_400));
+        assert_eq!(credit_validity_expiry(86_400, now, true), Some(now + 129_600));
+        assert_eq!(credit_validity_expiry(2_592_000, now, true), Some(now + 3_888_000));
+        assert_eq!(credit_validity_expiry(1, now, false), None);
+    }
+
+    #[test]
+    fn expiring_one_credit_preserves_other_credit() {
+        let now = 100_000;
+        let mut session = Session::new("Credit test".into(), "127.0.0.1".into(), now);
+        session.paused = true;
+        session.add_credit(3_600, now, true);
+        session.add_credit(7_200, now + 1, true);
+        let deadline = session.credits[0].expires_at.unwrap();
+        session.settle(deadline);
+        assert_eq!(session.remaining_seconds, 7_200);
+        assert_eq!(session.credits.len(), 1);
+    }
+
+    #[test]
+    fn credit_consumption_uses_earliest_expiry_first() {
+        let now = 200_000;
+        let mut session = Session::new("Credit order".into(), "127.0.0.1".into(), now);
+        session.add_credit(3_600, now, true);
+        session.add_credit(7_200, now + 1, true);
+        session.settle(now + 1_800);
+        assert_eq!(session.remaining_seconds, 9_000);
+        assert_eq!(session.credits[0].remaining_seconds, 1_800);
+        assert_eq!(session.credits[1].remaining_seconds, 7_200);
+    }
+
 
     #[test]
     fn test_wifi_disconnect_grace_charges_only_seven_minutes() {

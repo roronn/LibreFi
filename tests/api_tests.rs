@@ -1,6 +1,6 @@
-use std::net::Ipv4Addr;
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
+use std::net::Ipv4Addr;
 use std::sync::OnceLock;
 
 const BASE_URL: &str = "http://127.0.0.1:8080";
@@ -302,6 +302,7 @@ fn test_external_access_point_registry_lifecycle() {
     let deleted_json: Value = deleted.into_json().expect("Invalid access point deletion response");
     assert_eq!(deleted_json["deleted"], true);
 }
+
 #[test]
 fn test_network_settings_validation_and_persistence() {
     let base_url = format!("{BASE_URL}/api/admin/network");

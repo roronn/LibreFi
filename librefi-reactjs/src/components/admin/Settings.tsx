@@ -22,6 +22,7 @@ export default function AdminSettings() {
     const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
     const [loadingSessionSettings, setLoadingSessionSettings] = useState(false);
     const [creditValidityEnabled, setCreditValidityEnabled] = useState(false);
+    const [creditValidityMultiplier, setCreditValidityMultiplier] = useState(1.5);
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
 
@@ -71,6 +72,7 @@ export default function AdminSettings() {
         if (resCreditValidity.ok) {
             const data = await resCreditValidity.json();
             setCreditValidityEnabled(data.enabled === true);
+            setCreditValidityMultiplier(Math.max(1.5, Number(data.multiplier_tenths || 15) / 10));
         }
 
         const resSession = await fetch(`/api/admin/session-settings?payload=${encodeURIComponent(query)}`);
@@ -132,7 +134,7 @@ export default function AdminSettings() {
         try {
             const response = await fetch("/api/admin/credit-validity-settings", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ enabled: creditValidityEnabled })
+                body: JSON.stringify({ enabled: creditValidityEnabled, multiplier_tenths: Math.max(15, Math.round(creditValidityMultiplier * 10)) })
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || "Failed to save credit validity settings.");
@@ -266,8 +268,12 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Coin and Voucher Credit Validity</h2>
-                    <p className="text-sm text-foreground/60">When enabled, each coin payment and voucher redemption has its own validity period: 1.5 times the purchased time, with a minimum of 1 day. Validity starts when the credit is added to the customer session. Credit expiring soonest is used first.</p>
-                    <p className="text-xs text-foreground/50">Disabling validity clears existing credit deadlines and prevents new deadlines. This setting is off by default. Sales record retention is separate.</p>
+                    <p className="text-sm text-foreground/60">When enabled, each coin payment and voucher redemption has its own validity period based on the multiplier below, with a minimum of 1 day. Validity starts when the credit is added to the customer session. Credit expiring soonest is used first.</p>
+                    <p className="text-xs text-foreground/50">The multiplier cannot be lower than 1.5x. Disabling validity clears existing credit deadlines and prevents new deadlines. This setting is off by default. Sales record retention is separate.</p>
+                </div>
+                <div className="max-w-sm space-y-1.5">
+                    <Label>Credit validity multiplier (minimum 1.5x)</Label>
+                    <Input type="number" min={1.5} step={0.1} value={creditValidityMultiplier} onChange={e => setCreditValidityMultiplier(Math.max(1.5, Number(e.target.value) || 1.5))} />
                 </div>
                 <div className="flex items-center justify-between gap-4">
                     <div><Label>Enable credit validity</Label><p className="text-xs text-foreground/50">{creditValidityEnabled ? "Enabled for new purchases" : "Disabled — coin and voucher credit does not expire by validity"}</p></div>

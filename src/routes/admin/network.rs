@@ -39,8 +39,9 @@ pub fn handle_network(server: &mut Server) {
             res.status = status; res.body = body; res.content_type = "application/json".to_string(); return;
         }
         let enabled = crate::utils::db::credit_validity_enabled();
+        let multiplier_tenths = crate::utils::db::credit_validity_multiplier_tenths();
         res.status = 200;
-        res.body = serde_json::to_vec(&json!({"enabled": enabled})).unwrap();
+        res.body = serde_json::to_vec(&json!({"enabled": enabled, "multiplier_tenths": multiplier_tenths})).unwrap();
         res.content_type = "application/json".to_string();
     });
     server.post("/api/admin/credit-validity-settings", |req, res| {
@@ -54,6 +55,18 @@ pub fn handle_network(server: &mut Server) {
         let Some(enabled) = value.get("enabled").and_then(|value| value.as_bool()) else {
             res.status = 400; res.body = b"{\"error\":\"Enabled must be true or false\"}".to_vec(); res.content_type = "application/json".to_string(); return;
         };
+        let Some(multiplier_tenths) = value.get("multiplier_tenths").and_then(|value| value.as_u64()) else {
+            res.status = 400; res.body = b"{\"error\":\"Multiplier must be provided in tenths\"}".to_vec(); res.content_type = "application/json".to_string(); return;
+        };
+        if multiplier_tenths < 15 {
+            res.status = 400; res.body = b"{\"error\":\"Credit validity multiplier cannot be lower than 1.5x\"}".to_vec(); res.content_type = "application/json".to_string(); return;
+        }
+        if let Err(error) = crate::utils::db::set_credit_validity_multiplier_tenths(multiplier_tenths) {
+            res.status = 500;
+            res.body = serde_json::to_vec(&json!({"error": error})).unwrap_or_else(|_| b"{\"error\":\"Unable to save credit validity multiplier\"}".to_vec());
+            res.content_type = "application/json".to_string();
+            return;
+        }
         if let Err(error) = crate::utils::db::set_credit_validity_enabled(enabled) {
             res.status = 500;
             res.body = serde_json::to_vec(&json!({"error": error})).unwrap_or_else(|_| b"{\"error\":\"Unable to save credit validity settings\"}".to_vec());

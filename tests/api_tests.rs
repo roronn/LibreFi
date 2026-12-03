@@ -258,14 +258,26 @@ fn test_external_access_point_registry_lifecycle() {
         })
     };
 
-    let create_ip = find_unused_ip(&used_ips)
-        .expect("No unused host IP available for access point test");
-    let created = admin_post(&base_url, json!({
-        "name": format!("AP Test {}", rand::random::<u32>()),
-        "ip": create_ip,
-        "location": "Test room",
-        "enabled": true
-    })).expect("Failed to register external access point");
+    let (create_ip, created) = (0..64)
+        .find_map(|_| {
+            let candidate = find_unused_ip(&used_ips)?;
+            match admin_post(&base_url, json!({
+                "name": format!("AP Test {}", rand::random::<u32>()),
+                "ip": candidate,
+                "location": "Test room",
+                "enabled": true
+            })) {
+                Ok(response) => Some((candidate, response)),
+                Err(ureq::Error::Status(409, _)) => {
+                    // The database may contain an IP not reflected in the initial
+                    // listing; mark it used and try the next address.
+                    used_ips.push(candidate);
+                    None
+                }
+                Err(error) => panic!("Failed to register external access point: {error}"),
+            }
+        })
+        .expect("Could not find an unregistered LAN IP after 64 attempts");
     assert_eq!(created.status(), 201);
     let created_json: Value = created.into_json().expect("Invalid access point registration response");
     let ap_id = created_json["access_point"]["ap_id"].as_str()

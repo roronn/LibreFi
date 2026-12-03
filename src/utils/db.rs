@@ -28,7 +28,9 @@ pub struct SessionCredit {
 
 fn credit_validity_expiry(seconds: u64, credited_at: u64, enabled: bool) -> Option<u64> {
     if !enabled || seconds == 0 { return None; }
-    let validity_seconds = seconds.saturating_add(seconds / 2 + seconds % 2).max(86_400);
+    let multiplier_tenths = credit_validity_multiplier_tenths();
+    let scaled = (seconds as u128 * multiplier_tenths as u128 + 9) / 10;
+    let validity_seconds = (scaled.min(u64::MAX as u128) as u64).max(86_400);
     Some(credited_at.saturating_add(validity_seconds))
 }
 
@@ -38,6 +40,29 @@ pub fn credit_validity_enabled() -> bool {
     let Ok(table) = txn.open_table(CONFIG_TABLE) else { return false; };
     table.get("credit_validity_enabled").ok().flatten()
         .map(|value| value.value() == "true").unwrap_or(false)
+}
+
+pub fn credit_validity_multiplier_tenths() -> u64 {
+    let Some(db) = DB.get() else { return 15; };
+    let Ok(txn) = db.begin_read() else { return 15; };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return 15; };
+    table.get("credit_validity_multiplier_tenths").ok().flatten()
+        .and_then(|value| value.value().parse::<u64>().ok())
+        .filter(|tenths| *tenths >= 15)
+        .unwrap_or(15)
+}
+
+pub fn set_credit_validity_multiplier_tenths(multiplier_tenths: u64) -> Result<(), String> {
+    if multiplier_tenths < 15 {
+        return Err("Credit validity multiplier cannot be lower than 1.5x".to_string());
+    }
+    let txn = get_db().begin_write().map_err(|error| error.to_string())?;
+    {
+        let mut config = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+        config.insert("credit_validity_multiplier_tenths", multiplier_tenths.to_string().as_str())
+            .map_err(|error| error.to_string())?;
+    }
+    txn.commit().map_err(|error| error.to_string())
 }
 
 pub fn set_credit_validity_enabled(enabled: bool) -> Result<(), String> {

@@ -104,6 +104,7 @@ static const int WT32_ETH_PHY_MDIO = 18;
 static const int WT32_ETH_PHY_POWER = 16;
 ActiveNetwork activeNetwork = ActiveNetwork::NONE;
 bool wifiStarted = false;
+bool networkManagerStarted = false;
 uint32_t networkStartedAt = 0;
 uint32_t lastWifiRetryAt = 0;
 #endif
@@ -838,6 +839,7 @@ void markNetworkChanged(ActiveNetwork nextNetwork) {
 }
 
 void manageNetwork() {
+  if (!networkManagerStarted) return;
   const uint32_t now = millis();
 
   // Ethernet always wins. Wi-Fi is stopped while Ethernet is active so
@@ -950,6 +952,7 @@ void setup() {
   // WT32-ETH01: LAN8720A, PHY address 1, MDC 23, MDIO 18,
   // oscillator enable GPIO16, 50 MHz reference clock on GPIO0.
   Network.begin();
+  networkManagerStarted = true;
   networkStartedAt = millis();
   if (!ETH.begin(ETH_PHY_LAN8720, WT32_ETH_PHY_ADDR,
                  WT32_ETH_PHY_MDC, WT32_ETH_PHY_MDIO,

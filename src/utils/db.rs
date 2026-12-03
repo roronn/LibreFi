@@ -48,6 +48,9 @@ pub fn set_credit_validity_enabled(enabled: bool) -> Result<(), String> {
             sessions.iter().map_err(|error| error.to_string())?.map(|entry| {
                 let (key, value) = entry.map_err(|error| error.to_string())?;
                 let mut session: Session = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                // Settle while validity is still enabled so disabling cannot
+                // resurrect credits whose deadlines have already passed.
+                session.settle(current_timestamp());
                 for credit in &mut session.credits { credit.expires_at = None; }
                 let json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
                 Ok::<_, String>((key.value().to_string(), json))

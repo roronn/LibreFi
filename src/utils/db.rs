@@ -8,15 +8,23 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const WIFI_GRACE_SECONDS: u64 = 7 * 60;
 
 pub fn configured_wifi_grace_seconds() -> u64 {
-    let Some(db) = DB.get() else { return WIFI_GRACE_SECONDS; };
-    let Ok(txn) = db.begin_read() else { return WIFI_GRACE_SECONDS; };
-    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return WIFI_GRACE_SECONDS; };
-    table.get("wifi_grace_seconds").ok().flatten()
+    let Some(db) = DB.get() else {
+        return WIFI_GRACE_SECONDS;
+    };
+    let Ok(txn) = db.begin_read() else {
+        return WIFI_GRACE_SECONDS;
+    };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else {
+        return WIFI_GRACE_SECONDS;
+    };
+    table
+        .get("wifi_grace_seconds")
+        .ok()
+        .flatten()
         .and_then(|value| value.value().parse::<u64>().ok())
         .filter(|seconds| (420..=3600).contains(seconds))
         .unwrap_or(WIFI_GRACE_SECONDS)
 }
-
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SessionCredit {
@@ -27,7 +35,9 @@ pub struct SessionCredit {
 }
 
 fn credit_validity_expiry(seconds: u64, credited_at: u64, enabled: bool) -> Option<u64> {
-    if !enabled || seconds == 0 { return None; }
+    if !enabled || seconds == 0 {
+        return None;
+    }
     let multiplier_tenths = credit_validity_multiplier_tenths();
     let scaled = (seconds as u128 * multiplier_tenths as u128 + 9) / 10;
     let validity_seconds = (scaled.min(u64::MAX as u128) as u64).max(86_400);
@@ -35,18 +45,37 @@ fn credit_validity_expiry(seconds: u64, credited_at: u64, enabled: bool) -> Opti
 }
 
 pub fn credit_validity_enabled() -> bool {
-    let Some(db) = DB.get() else { return false; };
-    let Ok(txn) = db.begin_read() else { return false; };
-    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return false; };
-    table.get("credit_validity_enabled").ok().flatten()
-        .map(|value| value.value() == "true").unwrap_or(false)
+    let Some(db) = DB.get() else {
+        return false;
+    };
+    let Ok(txn) = db.begin_read() else {
+        return false;
+    };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else {
+        return false;
+    };
+    table
+        .get("credit_validity_enabled")
+        .ok()
+        .flatten()
+        .map(|value| value.value() == "true")
+        .unwrap_or(false)
 }
 
 pub fn credit_validity_multiplier_tenths() -> u64 {
-    let Some(db) = DB.get() else { return 15; };
-    let Ok(txn) = db.begin_read() else { return 15; };
-    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return 15; };
-    table.get("credit_validity_multiplier_tenths").ok().flatten()
+    let Some(db) = DB.get() else {
+        return 15;
+    };
+    let Ok(txn) = db.begin_read() else {
+        return 15;
+    };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else {
+        return 15;
+    };
+    table
+        .get("credit_validity_multiplier_tenths")
+        .ok()
+        .flatten()
         .and_then(|value| value.value().parse::<u64>().ok())
         .filter(|tenths| *tenths >= 15)
         .unwrap_or(15)
@@ -58,8 +87,14 @@ pub fn set_credit_validity_multiplier_tenths(multiplier_tenths: u64) -> Result<(
     }
     let txn = get_db().begin_write().map_err(|error| error.to_string())?;
     {
-        let mut config = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
-        config.insert("credit_validity_multiplier_tenths", multiplier_tenths.to_string().as_str())
+        let mut config = txn
+            .open_table(CONFIG_TABLE)
+            .map_err(|error| error.to_string())?;
+        config
+            .insert(
+                "credit_validity_multiplier_tenths",
+                multiplier_tenths.to_string().as_str(),
+            )
             .map_err(|error| error.to_string())?;
     }
     txn.commit().map_err(|error| error.to_string())
@@ -69,24 +104,46 @@ pub fn set_credit_validity_enabled(enabled: bool) -> Result<(), String> {
     let write_txn = get_db().begin_write().map_err(|error| error.to_string())?;
     if !enabled {
         let updates = {
-            let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
-            sessions.iter().map_err(|error| error.to_string())?.map(|entry| {
-                let (key, value) = entry.map_err(|error| error.to_string())?;
-                let mut session: Session = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                // Settle while validity is still enabled so disabling cannot
-                // resurrect credits whose deadlines have already passed.
-                session.settle(current_timestamp());
-                for credit in &mut session.credits { credit.expires_at = None; }
-                let json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
-                Ok::<_, String>((key.value().to_string(), json))
-            }).collect::<Result<Vec<_>, String>>()?
+            let sessions = write_txn
+                .open_table(SESSIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            sessions
+                .iter()
+                .map_err(|error| error.to_string())?
+                .map(|entry| {
+                    let (key, value) = entry.map_err(|error| error.to_string())?;
+                    let mut session: Session =
+                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                    // Settle while validity is still enabled so disabling cannot
+                    // resurrect credits whose deadlines have already passed.
+                    session.settle(current_timestamp());
+                    for credit in &mut session.credits {
+                        credit.expires_at = None;
+                    }
+                    let json =
+                        serde_json::to_string(&session).map_err(|error| error.to_string())?;
+                    Ok::<_, String>((key.value().to_string(), json))
+                })
+                .collect::<Result<Vec<_>, String>>()?
         };
-        let mut sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
-        for (id, json) in updates { sessions.insert(id.as_str(), json.as_str()).map_err(|error| error.to_string())?; }
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for (id, json) in updates {
+            sessions
+                .insert(id.as_str(), json.as_str())
+                .map_err(|error| error.to_string())?;
+        }
     }
     {
-        let mut config = write_txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
-        config.insert("credit_validity_enabled", if enabled { "true" } else { "false" })
+        let mut config = write_txn
+            .open_table(CONFIG_TABLE)
+            .map_err(|error| error.to_string())?;
+        config
+            .insert(
+                "credit_validity_enabled",
+                if enabled { "true" } else { "false" },
+            )
             .map_err(|error| error.to_string())?;
     }
     write_txn.commit().map_err(|error| error.to_string())
@@ -144,21 +201,30 @@ impl Session {
     }
 
     pub fn add_credit(&mut self, seconds: u64, now: u64, validity_enabled: bool) {
-        if seconds == 0 { return; }
+        if seconds == 0 {
+            return;
+        }
         // Account for time elapsed on existing credits before adding this one.
         // Otherwise resetting last_accounted_at below can give the session free time.
         self.settle(now);
         // Grandfather pre-feature balances rather than starting their validity clock now.
         if self.credits.is_empty() && self.remaining_seconds > 0 {
-            self.credits.push(SessionCredit { remaining_seconds: self.remaining_seconds, credited_at: now, expires_at: None });
+            self.credits.push(SessionCredit {
+                remaining_seconds: self.remaining_seconds,
+                credited_at: now,
+                expires_at: None,
+            });
         }
         self.credits.push(SessionCredit {
             remaining_seconds: seconds,
             credited_at: now,
             expires_at: credit_validity_expiry(seconds, now, validity_enabled),
         });
-        self.credits.sort_by_key(|credit| (credit.expires_at.unwrap_or(u64::MAX), credit.credited_at));
-        self.remaining_seconds = self.credits.iter().fold(0u64, |sum, credit| sum.saturating_add(credit.remaining_seconds));
+        self.credits
+            .sort_by_key(|credit| (credit.expires_at.unwrap_or(u64::MAX), credit.credited_at));
+        self.remaining_seconds = self.credits.iter().fold(0u64, |sum, credit| {
+            sum.saturating_add(credit.remaining_seconds)
+        });
         self.expired_at = None;
         self.last_accounted_at = now;
     }
@@ -169,10 +235,13 @@ impl Session {
                 self.last_accounted_at = self.last_accounted_at.max(now);
                 return;
             }
-            let charge_until = if self.wifi_connected { now }
-                else if let Some(disconnected_at) = self.disconnected_at {
-                    now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
-                } else { self.last_accounted_at };
+            let charge_until = if self.wifi_connected {
+                now
+            } else if let Some(disconnected_at) = self.disconnected_at {
+                now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
+            } else {
+                self.last_accounted_at
+            };
             let elapsed = charge_until.saturating_sub(self.last_accounted_at);
             let previous_remaining = self.remaining_seconds;
             if elapsed >= previous_remaining {
@@ -184,11 +253,16 @@ impl Session {
         }
 
         let before_expiry = self.remaining_seconds;
-        self.credits.retain(|credit| credit.expires_at.map_or(true, |deadline| deadline > now));
-        let available = self.credits.iter().fold(0u64, |sum, credit| sum.saturating_add(credit.remaining_seconds));
+        self.credits
+            .retain(|credit| credit.expires_at.map_or(true, |deadline| deadline > now));
+        let available = self.credits.iter().fold(0u64, |sum, credit| {
+            sum.saturating_add(credit.remaining_seconds)
+        });
         if available == 0 {
             self.remaining_seconds = 0;
-            if before_expiry > 0 { self.expired_at = Some(now); }
+            if before_expiry > 0 {
+                self.expired_at = Some(now);
+            }
             self.last_accounted_at = self.last_accounted_at.max(now);
             return;
         }
@@ -198,21 +272,28 @@ impl Session {
             return;
         }
 
-        let charge_until = if self.wifi_connected { now }
-            else if let Some(disconnected_at) = self.disconnected_at {
-                now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
-            } else { self.last_accounted_at };
+        let charge_until = if self.wifi_connected {
+            now
+        } else if let Some(disconnected_at) = self.disconnected_at {
+            now.min(disconnected_at.saturating_add(configured_wifi_grace_seconds()))
+        } else {
+            self.last_accounted_at
+        };
         let elapsed = charge_until.saturating_sub(self.last_accounted_at);
         let prior_balance = available;
         let mut to_consume = elapsed;
         for credit in &mut self.credits {
-            if to_consume == 0 { break; }
+            if to_consume == 0 {
+                break;
+            }
             let consumed = credit.remaining_seconds.min(to_consume);
             credit.remaining_seconds -= consumed;
             to_consume -= consumed;
         }
         self.credits.retain(|credit| credit.remaining_seconds > 0);
-        self.remaining_seconds = self.credits.iter().fold(0u64, |sum, credit| sum.saturating_add(credit.remaining_seconds));
+        self.remaining_seconds = self.credits.iter().fold(0u64, |sum, credit| {
+            sum.saturating_add(credit.remaining_seconds)
+        });
         if self.remaining_seconds == 0 && elapsed > 0 {
             self.expired_at = Some(self.last_accounted_at.saturating_add(prior_balance));
         }
@@ -276,9 +357,15 @@ pub struct Vendo {
     pub enabled: bool,
     pub created_at: u64,
 }
-fn default_coin_value_per_pulse() -> u32 { 1 }
-fn default_pulse_debounce_ms() -> u32 { 50 }
-fn default_pulse_batch_delay_ms() -> u32 { 200 }
+fn default_coin_value_per_pulse() -> u32 {
+    1
+}
+fn default_pulse_debounce_ms() -> u32 {
+    50
+}
+fn default_pulse_batch_delay_ms() -> u32 {
+    200
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct VendoCoinSettings {
@@ -467,7 +554,8 @@ pub const RATES_TABLE: TableDefinition<u32, &str> = TableDefinition::new("rates"
 pub const VOUCHERS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("vouchers");
 pub const CONFIG_TABLE: TableDefinition<&str, &str> = TableDefinition::new("config");
 pub const ADMIN_AUTH_TABLE: TableDefinition<&str, &str> = TableDefinition::new("admin_auth");
-pub const ADMIN_SESSIONS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("admin_sessions");
+pub const ADMIN_SESSIONS_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("admin_sessions");
 pub const SALES_TABLE: TableDefinition<u32, u32> = TableDefinition::new("sales");
 
 pub const SESSIONS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("sessions");
@@ -475,8 +563,7 @@ pub const DEVICE_SESSIONS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("device_sessions");
 pub const BROWSER_TOKENS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("browser_tokens");
-pub const CUSTOMERS_TABLE: TableDefinition<&str, &str> =
-    TableDefinition::new("customers");
+pub const CUSTOMERS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("customers");
 
 // Multi-vendo registry and payment tables
 pub const VENDOS_TABLE: TableDefinition<&str, &str> = TableDefinition::new("vendos");
@@ -764,7 +851,12 @@ fn create_session_internal(
     let write_txn = db.begin_write().map_err(|e| e.to_string())?;
     let token_hash = hash_recovery_token(browser_token);
     let mut session_record = session.clone();
-    ensure_customer_for_session(&write_txn, session_id, &mut session_record, current_timestamp())?;
+    ensure_customer_for_session(
+        &write_txn,
+        session_id,
+        &mut session_record,
+        current_timestamp(),
+    )?;
     let session_json = serde_json::to_string(&session_record).map_err(|e| e.to_string())?;
 
     {
@@ -1066,8 +1158,7 @@ pub fn list_available_vendos() -> Result<Vec<Vendo>, String> {
 
     for entry in vendos_table.iter().map_err(|e| e.to_string())? {
         let (key, value) = entry.map_err(|e| e.to_string())?;
-        let vendo: Vendo =
-            serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+        let vendo: Vendo = serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
 
         if !vendo.enabled || !online_ids.contains(&vendo.vendo_id) {
             continue;
@@ -1100,12 +1191,8 @@ pub fn reserve_vendo_for_session(
                 .open_table(VENDOS_TABLE)
                 .map_err(|e| e.to_string())?;
 
-            let vendo: Vendo = match vendos
-                .get(vendo_id)
-                .map_err(|e| e.to_string())?
-            {
-                Some(value) => serde_json::from_str(value.value())
-                    .map_err(|e| e.to_string())?,
+            let vendo: Vendo = match vendos.get(vendo_id).map_err(|e| e.to_string())? {
+                Some(value) => serde_json::from_str(value.value()).map_err(|e| e.to_string())?,
                 None => return Err("Vendo not found".to_string()),
             };
 
@@ -1143,7 +1230,10 @@ pub fn reserve_vendo_for_session(
             let coin_config = write_txn
                 .open_table(VENDO_COIN_CONFIG_TABLE)
                 .map_err(|error| error.to_string())?;
-            match coin_config.get(vendo_id).map_err(|error| error.to_string())? {
+            match coin_config
+                .get(vendo_id)
+                .map_err(|error| error.to_string())?
+            {
                 Some(value) => {
                     let encoded = value.value();
                     match serde_json::from_str::<VendoCoinSettings>(encoded) {
@@ -1276,7 +1366,11 @@ pub fn set_vendo_coin_settings(
         let vendos = write_txn
             .open_table(VENDOS_TABLE)
             .map_err(|error| error.to_string())?;
-        if vendos.get(vendo_id).map_err(|error| error.to_string())?.is_none() {
+        if vendos
+            .get(vendo_id)
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
             return Err("Vendo not found".to_string());
         }
     }
@@ -1358,10 +1452,7 @@ pub fn rename_vendo(vendo_id: &str, name: &str) -> Result<Vendo, String> {
     Ok(vendo)
 }
 
-pub fn release_vendo_reservation(
-    session_id: &str,
-    mac: &str,
-) -> Result<bool, String> {
+pub fn release_vendo_reservation(session_id: &str, mac: &str) -> Result<bool, String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|e| e.to_string())?;
 
@@ -1376,9 +1467,7 @@ pub fn release_vendo_reservation(
         let reservation: VendoReservation =
             serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
 
-        if reservation.session_id == session_id
-            && (mac.is_empty() || reservation.mac == mac)
-        {
+        if reservation.session_id == session_id && (mac.is_empty() || reservation.mac == mac) {
             matching_vendo_ids.push(key.value().to_string());
         }
     }
@@ -1430,17 +1519,17 @@ pub fn mark_vendo_reservation_closing_for_session(session_id: &str) -> Result<bo
 
 /// Release only the matching closing reservation after the device confirms
 /// that every durable payment event for that reservation has been acknowledged.
-pub fn complete_vendo_reservation_drain(
-    vendo_id: &str,
-    session_id: &str,
-) -> Result<bool, String> {
+pub fn complete_vendo_reservation_drain(vendo_id: &str, session_id: &str) -> Result<bool, String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
     let mut reservations = write_txn
         .open_table(VENDO_RESERVATIONS_TABLE)
         .map_err(|error| error.to_string())?;
 
-    let matches = match reservations.get(vendo_id).map_err(|error| error.to_string())? {
+    let matches = match reservations
+        .get(vendo_id)
+        .map_err(|error| error.to_string())?
+    {
         Some(value) => {
             let reservation: VendoReservation =
                 serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
@@ -1502,7 +1591,9 @@ pub fn next_vendo_payment_sequence(vendo_id: &str) -> Result<u64, String> {
             if previous.vendo_id != vendo_id {
                 return Err("Vendo sequence record ID mismatch".to_string());
             }
-            previous.sequence.checked_add(1)
+            previous
+                .sequence
+                .checked_add(1)
                 .ok_or_else(|| "Vendo sequence number exhausted".to_string())
         }
         None => Ok(1),
@@ -1510,9 +1601,7 @@ pub fn next_vendo_payment_sequence(vendo_id: &str) -> Result<u64, String> {
 }
 
 /// Looks up the active customer reservation for a specific vendo.
-pub fn get_vendo_reservation_for_vendo(
-    vendo_id: &str,
-) -> Result<Option<VendoReservation>, String> {
+pub fn get_vendo_reservation_for_vendo(vendo_id: &str) -> Result<Option<VendoReservation>, String> {
     let db = get_db();
     let read_txn = db.begin_read().map_err(|e| e.to_string())?;
     let reservations = read_txn
@@ -1552,60 +1641,125 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
 
     {
-        let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
-        if sessions.get(session_id).map_err(|error| error.to_string())?.is_none() {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        if sessions
+            .get(session_id)
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
             return Err("Customer session not found".to_string());
         }
     }
 
-    crate::utils::customer_identity::revoke_customer_credentials_in_transaction(&write_txn, session_id)?;
+    crate::utils::customer_identity::revoke_customer_credentials_in_transaction(
+        &write_txn, session_id,
+    )?;
 
     let device_macs = {
-        let devices = write_txn.open_table(DEVICE_SESSIONS_TABLE).map_err(|error| error.to_string())?;
-        devices.iter().map_err(|error| error.to_string())?
+        let devices = write_txn
+            .open_table(DEVICE_SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        devices
+            .iter()
+            .map_err(|error| error.to_string())?
             .map(|entry| {
                 let (key, value) = entry.map_err(|error| error.to_string())?;
-                Ok(if value.value() == session_id { Some(key.value().to_string()) } else { None })
+                Ok(if value.value() == session_id {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
             })
-            .collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect::<Vec<_>>()
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
     };
     {
-        let mut devices = write_txn.open_table(DEVICE_SESSIONS_TABLE).map_err(|error| error.to_string())?;
-        for mac in device_macs { devices.remove(mac.as_str()).map_err(|error| error.to_string())?; }
+        let mut devices = write_txn
+            .open_table(DEVICE_SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for mac in device_macs {
+            devices
+                .remove(mac.as_str())
+                .map_err(|error| error.to_string())?;
+        }
     }
 
     let reservation_ids = {
-        let reservations = write_txn.open_table(VENDO_RESERVATIONS_TABLE).map_err(|error| error.to_string())?;
-        reservations.iter().map_err(|error| error.to_string())?
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        reservations
+            .iter()
+            .map_err(|error| error.to_string())?
             .map(|entry| {
                 let (key, value) = entry.map_err(|error| error.to_string())?;
-                let reservation: VendoReservation = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                Ok(if reservation.session_id == session_id { Some(key.value().to_string()) } else { None })
+                let reservation: VendoReservation =
+                    serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                Ok(if reservation.session_id == session_id {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
             })
-            .collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect::<Vec<_>>()
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
     };
     {
-        let mut reservations = write_txn.open_table(VENDO_RESERVATIONS_TABLE).map_err(|error| error.to_string())?;
-        for vendo_id in reservation_ids { reservations.remove(vendo_id.as_str()).map_err(|error| error.to_string())?; }
+        let mut reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for vendo_id in reservation_ids {
+            reservations
+                .remove(vendo_id.as_str())
+                .map_err(|error| error.to_string())?;
+        }
     }
 
     let customer_ids = {
-        let customers = write_txn.open_table(CUSTOMERS_TABLE).map_err(|error| error.to_string())?;
-        customers.iter().map_err(|error| error.to_string())?
+        let customers = write_txn
+            .open_table(CUSTOMERS_TABLE)
+            .map_err(|error| error.to_string())?;
+        customers
+            .iter()
+            .map_err(|error| error.to_string())?
             .map(|entry| {
                 let (key, value) = entry.map_err(|error| error.to_string())?;
-                let customer: Customer = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                Ok(if customer.active_session_id == session_id { Some(key.value().to_string()) } else { None })
+                let customer: Customer =
+                    serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                Ok(if customer.active_session_id == session_id {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
             })
-            .collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect::<Vec<_>>()
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
     };
     {
-        let mut customers = write_txn.open_table(CUSTOMERS_TABLE).map_err(|error| error.to_string())?;
-        for customer_id in customer_ids { customers.remove(customer_id.as_str()).map_err(|error| error.to_string())?; }
+        let mut customers = write_txn
+            .open_table(CUSTOMERS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for customer_id in customer_ids {
+            customers
+                .remove(customer_id.as_str())
+                .map_err(|error| error.to_string())?;
+        }
     }
     {
-        let mut sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
-        sessions.remove(session_id).map_err(|error| error.to_string())?;
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .remove(session_id)
+            .map_err(|error| error.to_string())?;
     }
 
     write_txn.commit().map_err(|error| error.to_string())
@@ -1618,18 +1772,32 @@ pub fn delete_vendo(vendo_id: &str) -> Result<(), String> {
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
 
     {
-        let mut vendos = write_txn.open_table(VENDOS_TABLE).map_err(|error| error.to_string())?;
-        if vendos.remove(vendo_id).map_err(|error| error.to_string())?.is_none() {
+        let mut vendos = write_txn
+            .open_table(VENDOS_TABLE)
+            .map_err(|error| error.to_string())?;
+        if vendos
+            .remove(vendo_id)
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
             return Err("Vendo not found".to_string());
         }
     }
     {
-        let mut credentials = write_txn.open_table(VENDO_CREDENTIALS_TABLE).map_err(|error| error.to_string())?;
-        credentials.remove(vendo_id).map_err(|error| error.to_string())?;
+        let mut credentials = write_txn
+            .open_table(VENDO_CREDENTIALS_TABLE)
+            .map_err(|error| error.to_string())?;
+        credentials
+            .remove(vendo_id)
+            .map_err(|error| error.to_string())?;
     }
     {
-        let mut reservations = write_txn.open_table(VENDO_RESERVATIONS_TABLE).map_err(|error| error.to_string())?;
-        reservations.remove(vendo_id).map_err(|error| error.to_string())?;
+        let mut reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        reservations
+            .remove(vendo_id)
+            .map_err(|error| error.to_string())?;
     }
     write_txn.commit().map_err(|error| error.to_string())
 }
@@ -1650,10 +1818,7 @@ pub fn find_session_by_mac(mac: &str) -> Result<Option<String>, String> {
 /// Associates a MAC address with a session only when it has never been
 /// associated with another session. Existing associations are never replaced
 /// by a new browser's automatically-created session.
-pub fn bind_device_to_session_if_unclaimed(
-    session_id: &str,
-    mac: &str,
-) -> Result<bool, String> {
+pub fn bind_device_to_session_if_unclaimed(session_id: &str, mac: &str) -> Result<bool, String> {
     let normalized_mac = mac.trim().to_ascii_lowercase();
     if !valid_mac_address(&normalized_mac) {
         return Ok(false);
@@ -1666,7 +1831,11 @@ pub fn bind_device_to_session_if_unclaimed(
         let sessions = write_txn
             .open_table(SESSIONS_TABLE)
             .map_err(|e| e.to_string())?;
-        if sessions.get(session_id).map_err(|e| e.to_string())?.is_none() {
+        if sessions
+            .get(session_id)
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
             return Err("Session not found".to_string());
         }
     }
@@ -1698,9 +1867,9 @@ pub fn bind_device_to_session_if_unclaimed(
 fn valid_mac_address(mac: &str) -> bool {
     let parts: Vec<&str> = mac.split(':').collect();
     parts.len() == 6
-        && parts.iter().all(|part| {
-            part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+        && parts
+            .iter()
+            .all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 pub fn find_session_by_browser_token(token: &str) -> Result<Option<String>, String> {
@@ -1816,8 +1985,7 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
                 .map(|entry| {
                     let (key, value) = entry.map_err(|e| e.to_string())?;
                     let reservation: VendoReservation =
-                        serde_json::from_str(value.value())
-                            .map_err(|e| e.to_string())?;
+                        serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
 
                     Ok(if reservation.session_id == session_id {
                         Some(key.value().to_string())
@@ -2150,8 +2318,7 @@ fn credit_session_for_payment_in_transaction(
 
         // Persist the code on the session so later coin payments and reconnects
         // return the same recovery credential instead of generating another.
-        let session_json =
-            serde_json::to_string(&result_session).map_err(|e| e.to_string())?;
+        let session_json = serde_json::to_string(&result_session).map_err(|e| e.to_string())?;
         let mut sessions = write_txn
             .open_table(SESSIONS_TABLE)
             .map_err(|e| e.to_string())?;
@@ -2327,14 +2494,11 @@ fn credit_vendo_payment_internal(
             .get(event.vendo_id.as_str())
             .map_err(|e| e.to_string())?
         {
-            Some(value) => serde_json::from_str(value.value())
-                .map_err(|e| e.to_string())?,
+            Some(value) => serde_json::from_str(value.value()).map_err(|e| e.to_string())?,
             None => return Err("Vendo has no active reservation".to_string()),
         };
 
-        if reservation.vendo_id != event.vendo_id
-            || reservation.session_id != session_id
-        {
+        if reservation.vendo_id != event.vendo_id || reservation.session_id != session_id {
             return Err("Vendo reservation does not belong to this session".to_string());
         }
     }
@@ -2636,7 +2800,10 @@ pub fn redeem_voucher_for_customer_session(
                 .map(|value| value.value().to_string())
         };
         if associated_session.as_deref() != Some(session_id.as_str()) {
-            return Err("Voucher recovery is only available from the originally registered device".to_string());
+            return Err(
+                "Voucher recovery is only available from the originally registered device"
+                    .to_string(),
+            );
         }
 
         let mut session = {
@@ -2647,8 +2814,7 @@ pub fn redeem_voucher_for_customer_session(
                 .get(session_id.as_str())
                 .map_err(|error| error.to_string())?
                 .ok_or_else(|| "Original voucher session not found".to_string())?;
-            serde_json::from_str::<Session>(value.value())
-                .map_err(|error| error.to_string())?
+            serde_json::from_str::<Session>(value.value()).map_err(|error| error.to_string())?
         };
 
         ensure_customer_for_session(&write_txn, &session_id, &mut session, now)?;
@@ -2678,7 +2844,10 @@ pub fn redeem_voucher_for_customer_session(
         if session.wifi_connected
             || now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
         {
-            return Err("Voucher recovery is available after the configured Wi-Fi disconnect grace period".to_string());
+            return Err(
+                "Voucher recovery is available after the configured Wi-Fi disconnect grace period"
+                    .to_string(),
+            );
         }
 
         // The original voucher authorizes one recovery transfer. Revoke every
@@ -2719,11 +2888,9 @@ pub fn redeem_voucher_for_customer_session(
 
     // An unused voucher is claimed only by the browser token already bound
     // to the customer session. A MAC address cannot claim or select a session.
-    let browser_token = browser_token
-        .ok_or_else(|| "A valid browser token is required".to_string())?;
-    if browser_token.len() != 64
-        || !browser_token.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
+    let browser_token =
+        browser_token.ok_or_else(|| "A valid browser token is required".to_string())?;
+    if browser_token.len() != 64 || !browser_token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("A valid browser token is required".to_string());
     }
     let token_hash = hash_recovery_token(browser_token);
@@ -2752,136 +2919,130 @@ pub fn redeem_voucher_for_customer_session(
     session.settle(now);
     ensure_customer_for_session(&write_txn, &session_id, &mut session, now)?;
 
-    let (credited_session_id, mut credited_session, new_browser_token) =
-        if session.expired_at.is_some() {
-            let new_session_id = generate_secure_id()?;
-            let new_browser_token = generate_browser_token()?;
-            let new_token_hash = hash_recovery_token(&new_browser_token);
+    let (credited_session_id, mut credited_session, new_browser_token) = if session
+        .expired_at
+        .is_some()
+    {
+        let new_session_id = generate_secure_id()?;
+        let new_browser_token = generate_browser_token()?;
+        let new_token_hash = hash_recovery_token(&new_browser_token);
 
-            let mut new_session = Session::new(session.name.clone(), session.ip.clone(), now);
-            new_session.customer_id = session.customer_id.clone();
-            ensure_customer_for_session(
-                &write_txn,
-                &new_session_id,
-                &mut new_session,
-                now,
-            )?;
-            new_session.add_credit(voucher.time as u64, now, credit_validity_enabled());
+        let mut new_session = Session::new(session.name.clone(), session.ip.clone(), now);
+        new_session.customer_id = session.customer_id.clone();
+        ensure_customer_for_session(&write_txn, &new_session_id, &mut new_session, now)?;
+        new_session.add_credit(voucher.time as u64, now, credit_validity_enabled());
 
-            // A replacement session invalidates all old browser and device keys.
-            crate::utils::customer_identity::revoke_customer_credentials_in_transaction(
-                &write_txn,
-                &session_id,
-            )?;
+        // A replacement session invalidates all old browser and device keys.
+        crate::utils::customer_identity::revoke_customer_credentials_in_transaction(
+            &write_txn,
+            &session_id,
+        )?;
 
-            let old_json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
-            let new_json =
-                serde_json::to_string(&new_session).map_err(|error| error.to_string())?;
-            {
-                let mut sessions = write_txn
-                    .open_table(SESSIONS_TABLE)
-                    .map_err(|error| error.to_string())?;
-                sessions
-                    .insert(session_id.as_str(), old_json.as_str())
-                    .map_err(|error| error.to_string())?;
-                sessions
-                    .insert(new_session_id.as_str(), new_json.as_str())
-                    .map_err(|error| error.to_string())?;
-            }
+        let old_json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
+        let new_json = serde_json::to_string(&new_session).map_err(|error| error.to_string())?;
+        {
+            let mut sessions = write_txn
+                .open_table(SESSIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            sessions
+                .insert(session_id.as_str(), old_json.as_str())
+                .map_err(|error| error.to_string())?;
+            sessions
+                .insert(new_session_id.as_str(), new_json.as_str())
+                .map_err(|error| error.to_string())?;
+        }
 
-            {
-                let mut tokens = write_txn
-                    .open_table(BROWSER_TOKENS_TABLE)
-                    .map_err(|error| error.to_string())?;
-                tokens
-                    .insert(new_token_hash.as_str(), new_session_id.as_str())
-                    .map_err(|error| error.to_string())?;
-            }
+        {
+            let mut tokens = write_txn
+                .open_table(BROWSER_TOKENS_TABLE)
+                .map_err(|error| error.to_string())?;
+            tokens
+                .insert(new_token_hash.as_str(), new_session_id.as_str())
+                .map_err(|error| error.to_string())?;
+        }
 
-            // Preserve the original device association when an expired
-            // session is replaced by a newly credited session.
-            {
-                let mut devices = write_txn
-                    .open_table(DEVICE_SESSIONS_TABLE)
-                    .map_err(|error| error.to_string())?;
-                let matching_macs = devices
-                    .iter()
-                    .map_err(|error| error.to_string())?
-                    .map(|entry| {
-                        let (key, value) = entry.map_err(|error| error.to_string())?;
-                        Ok(if value.value() == session_id {
-                            Some(key.value().to_string())
-                        } else {
-                            None
-                        })
+        // Preserve the original device association when an expired
+        // session is replaced by a newly credited session.
+        {
+            let mut devices = write_txn
+                .open_table(DEVICE_SESSIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            let matching_macs = devices
+                .iter()
+                .map_err(|error| error.to_string())?
+                .map(|entry| {
+                    let (key, value) = entry.map_err(|error| error.to_string())?;
+                    Ok(if value.value() == session_id {
+                        Some(key.value().to_string())
+                    } else {
+                        None
                     })
-                    .collect::<Result<Vec<_>, String>>()?
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
-                for mac in matching_macs {
-                    devices
-                        .insert(mac.as_str(), new_session_id.as_str())
-                        .map_err(|error| error.to_string())?;
-                }
-            }
-
-            // Move an existing coin-vendo reservation with the customer's
-            // session identity; it is not tied to a physical MAC address.
-            let matching_reservations = {
-                let reservations = write_txn
-                    .open_table(VENDO_RESERVATIONS_TABLE)
+                })
+                .collect::<Result<Vec<_>, String>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            for mac in matching_macs {
+                devices
+                    .insert(mac.as_str(), new_session_id.as_str())
                     .map_err(|error| error.to_string())?;
-                reservations
-                    .iter()
-                    .map_err(|error| error.to_string())?
-                    .map(|entry| {
-                        let (key, value) = entry.map_err(|error| error.to_string())?;
-                        let reservation: VendoReservation =
-                            serde_json::from_str(value.value())
-                                .map_err(|error| error.to_string())?;
-                        Ok(if reservation.session_id == session_id {
-                            Some((key.value().to_string(), reservation))
-                        } else {
-                            None
-                        })
+            }
+        }
+
+        // Move an existing coin-vendo reservation with the customer's
+        // session identity; it is not tied to a physical MAC address.
+        let matching_reservations = {
+            let reservations = write_txn
+                .open_table(VENDO_RESERVATIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            reservations
+                .iter()
+                .map_err(|error| error.to_string())?
+                .map(|entry| {
+                    let (key, value) = entry.map_err(|error| error.to_string())?;
+                    let reservation: VendoReservation =
+                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                    Ok(if reservation.session_id == session_id {
+                        Some((key.value().to_string(), reservation))
+                    } else {
+                        None
                     })
-                    .collect::<Result<Vec<_>, String>>()?
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-            };
-            {
-                let mut reservations = write_txn
-                    .open_table(VENDO_RESERVATIONS_TABLE)
-                    .map_err(|error| error.to_string())?;
-                for (vendo_id, mut reservation) in matching_reservations {
-                    reservation.session_id = new_session_id.clone();
-                    let reservation_json =
-                        serde_json::to_string(&reservation).map_err(|error| error.to_string())?;
-                    reservations
-                        .insert(vendo_id.as_str(), reservation_json.as_str())
-                        .map_err(|error| error.to_string())?;
-                }
-            }
-
-            (new_session_id, new_session, Some(new_browser_token))
-        } else {
-            session.add_credit(voucher.time as u64, now, credit_validity_enabled());
-
-            let session_json =
-                serde_json::to_string(&session).map_err(|error| error.to_string())?;
-            {
-                let mut sessions = write_txn
-                    .open_table(SESSIONS_TABLE)
-                    .map_err(|error| error.to_string())?;
-                sessions
-                    .insert(session_id.as_str(), session_json.as_str())
-                    .map_err(|error| error.to_string())?;
-            }
-
-            (session_id.clone(), session, None)
+                })
+                .collect::<Result<Vec<_>, String>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
         };
+        {
+            let mut reservations = write_txn
+                .open_table(VENDO_RESERVATIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            for (vendo_id, mut reservation) in matching_reservations {
+                reservation.session_id = new_session_id.clone();
+                let reservation_json =
+                    serde_json::to_string(&reservation).map_err(|error| error.to_string())?;
+                reservations
+                    .insert(vendo_id.as_str(), reservation_json.as_str())
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+
+        (new_session_id, new_session, Some(new_browser_token))
+    } else {
+        session.add_credit(voucher.time as u64, now, credit_validity_enabled());
+
+        let session_json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
+        {
+            let mut sessions = write_txn
+                .open_table(SESSIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            sessions
+                .insert(session_id.as_str(), session_json.as_str())
+                .map_err(|error| error.to_string())?;
+        }
+
+        (session_id.clone(), session, None)
+    };
 
     // The redeemed voucher itself is the customer's recovery credential.
     // This also prevents a later coin payment from generating a second code.
@@ -2930,8 +3091,14 @@ mod session_logic_tests {
     fn credit_validity_formula_has_one_day_minimum_and_one_point_five_multiplier() {
         let now = 1_000;
         assert_eq!(credit_validity_expiry(1_800, now, true), Some(now + 86_400));
-        assert_eq!(credit_validity_expiry(86_400, now, true), Some(now + 129_600));
-        assert_eq!(credit_validity_expiry(2_592_000, now, true), Some(now + 3_888_000));
+        assert_eq!(
+            credit_validity_expiry(86_400, now, true),
+            Some(now + 129_600)
+        );
+        assert_eq!(
+            credit_validity_expiry(2_592_000, now, true),
+            Some(now + 3_888_000)
+        );
         assert_eq!(credit_validity_expiry(1, now, false), None);
     }
 
@@ -2959,7 +3126,6 @@ mod session_logic_tests {
         assert_eq!(session.credits[0].remaining_seconds, 1_800);
         assert_eq!(session.credits[1].remaining_seconds, 7_200);
     }
-
 
     #[test]
     fn test_wifi_disconnect_grace_charges_only_seven_minutes() {
@@ -3025,9 +3191,11 @@ mod session_logic_tests {
             .clone()
             .expect("First coin payment must create a recovery voucher");
         assert_eq!(recovery_code.len(), 6);
-        assert!(recovery_code
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()));
+        assert!(
+            recovery_code
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        );
         {
             let read_txn = get_db().begin_read().unwrap();
             let vouchers = read_txn.open_table(VOUCHERS_TABLE).unwrap();
@@ -3039,10 +3207,7 @@ mod session_logic_tests {
                 recovery_voucher.session_id.as_deref(),
                 Some("test-active-session")
             );
-            assert_eq!(
-                recovery_voucher.customer_id,
-                active_result.customer_id
-            );
+            assert_eq!(recovery_voucher.customer_id, active_result.customer_id);
         }
 
         // Subsequent coin payments reuse the same recovery voucher.
@@ -3084,11 +3249,17 @@ mod session_logic_tests {
 
         assert_ne!(new_id, "test-expired-session");
         assert_eq!(new_session.remaining_seconds, 300);
-        assert_eq!(new_session.customer_id.as_deref(), Some(expired_customer_id.as_str()));
+        assert_eq!(
+            new_session.customer_id.as_deref(),
+            Some(expired_customer_id.as_str())
+        );
         {
             let read_txn = get_db().begin_read().unwrap();
             let customers = read_txn.open_table(CUSTOMERS_TABLE).unwrap();
-            let record = customers.get(expired_customer_id.as_str()).unwrap().unwrap();
+            let record = customers
+                .get(expired_customer_id.as_str())
+                .unwrap()
+                .unwrap();
             let customer: Customer = serde_json::from_str(record.value()).unwrap();
             assert_eq!(customer.active_session_id, new_id);
         }
@@ -3124,10 +3295,10 @@ mod session_logic_tests {
             &voucher_test_mac_id[2..4],
             &voucher_test_mac_id[4..6],
         );
-        assert!(bind_device_to_session_if_unclaimed(
-            "test-voucher-session",
-            voucher_test_mac.as_str(),
-        ).unwrap());
+        assert!(
+            bind_device_to_session_if_unclaimed("test-voucher-session", voucher_test_mac.as_str(),)
+                .unwrap()
+        );
 
         let voucher = Voucher {
             code: "TESTVOUCHER1".into(),
@@ -3152,7 +3323,12 @@ mod session_logic_tests {
         }
 
         let (voucher_session_id, credited_session, credited, voucher_token) =
-            redeem_voucher_for_customer_session("TESTVOUCHER1", Some(&voucher_browser_token), Some(voucher_test_mac.as_str())).unwrap();
+            redeem_voucher_for_customer_session(
+                "TESTVOUCHER1",
+                Some(&voucher_browser_token),
+                Some(voucher_test_mac.as_str()),
+            )
+            .unwrap();
 
         assert_eq!(voucher_session_id, "test-voucher-session");
         assert_eq!(credited_session.remaining_seconds, 500);
@@ -3177,7 +3353,10 @@ mod session_logic_tests {
             );
 
             let customers = read_txn.open_table(CUSTOMERS_TABLE).unwrap();
-            let record = customers.get(voucher_customer_id.as_str()).unwrap().unwrap();
+            let record = customers
+                .get(voucher_customer_id.as_str())
+                .unwrap()
+                .unwrap();
             let customer: Customer = serde_json::from_str(record.value()).unwrap();
             assert_eq!(customer.active_session_id, "test-voucher-session");
         }
@@ -3185,7 +3364,12 @@ mod session_logic_tests {
         // 4. Recovering a used voucher must not credit its time again.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
         assert!(
-            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac.as_str())).is_err(),
+            redeem_voucher_for_customer_session(
+                "TESTVOUCHER1",
+                None,
+                Some(voucher_test_mac.as_str())
+            )
+            .is_err(),
             "A used voucher must not transfer during the seven-minute grace period"
         );
         {
@@ -3193,28 +3377,36 @@ mod session_logic_tests {
             {
                 let mut sessions = write_txn.open_table(SESSIONS_TABLE).unwrap();
                 let mut session: Session = serde_json::from_str(
-                    sessions.get("test-voucher-session").unwrap().unwrap().value()
-                ).unwrap();
-                session.disconnected_at = Some(
-                    current_timestamp().saturating_sub(WIFI_GRACE_SECONDS + 1)
-                );
+                    sessions
+                        .get("test-voucher-session")
+                        .unwrap()
+                        .unwrap()
+                        .value(),
+                )
+                .unwrap();
+                session.disconnected_at =
+                    Some(current_timestamp().saturating_sub(WIFI_GRACE_SECONDS + 1));
                 let session_json = serde_json::to_string(&session).unwrap();
-                sessions.insert("test-voucher-session", session_json.as_str()).unwrap();
+                sessions
+                    .insert("test-voucher-session", session_json.as_str())
+                    .unwrap();
             }
             write_txn.commit().unwrap();
         }
 
         assert!(
-            redeem_voucher_for_customer_session(
-                "TESTVOUCHER1",
-                None,
-                Some("02:00:00:00:00:12"),
-            ).is_err(),
+            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some("02:00:00:00:00:12"),)
+                .is_err(),
             "A different device MAC must not recover the used voucher"
         );
 
         let (recovered_id, recovered_session, credited_again, recovery_token) =
-            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac.as_str())).unwrap();
+            redeem_voucher_for_customer_session(
+                "TESTVOUCHER1",
+                None,
+                Some(voucher_test_mac.as_str()),
+            )
+            .unwrap();
 
         assert_eq!(recovered_id, "test-voucher-session");
         assert_eq!(recovered_session.remaining_seconds, 500);
@@ -3251,7 +3443,12 @@ mod session_logic_tests {
             .expect("Voucher-to-coin payment must issue a coin recovery voucher");
         assert_ne!(coin_recovery_code, "TESTVOUCHER1");
         assert!(
-            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some(voucher_test_mac.as_str())).is_err(),
+            redeem_voucher_for_customer_session(
+                "TESTVOUCHER1",
+                None,
+                Some(voucher_test_mac.as_str())
+            )
+            .is_err(),
             "The redeemed retail voucher must be superseded by the coin recovery voucher"
         );
         let (_, repeated_coin_session, _) = {
@@ -3296,10 +3493,13 @@ mod session_logic_tests {
             &expired_voucher_mac_id[2..4],
             &expired_voucher_mac_id[4..6],
         );
-        assert!(bind_device_to_session_if_unclaimed(
-            "test-expired-voucher-session",
-            expired_voucher_mac.as_str(),
-        ).unwrap());
+        assert!(
+            bind_device_to_session_if_unclaimed(
+                "test-expired-voucher-session",
+                expired_voucher_mac.as_str(),
+            )
+            .unwrap()
+        );
 
         let expired_voucher = Voucher {
             code: "TESTVOUCHER2".into(),
@@ -3396,9 +3596,7 @@ mod session_logic_tests {
         {
             let write_txn = get_db().begin_write().unwrap();
             {
-                let mut reservations = write_txn
-                    .open_table(VENDO_RESERVATIONS_TABLE)
-                    .unwrap();
+                let mut reservations = write_txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
 
                 let reservation = VendoReservation {
                     vendo_id: vendo_one.vendo_id.clone(),
@@ -3496,7 +3694,12 @@ mod session_logic_tests {
             let write_txn = get_db().begin_write().unwrap();
             {
                 let mut transactions = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
-                assert!(transactions.remove(transaction_key.as_str()).unwrap().is_some());
+                assert!(
+                    transactions
+                        .remove(transaction_key.as_str())
+                        .unwrap()
+                        .is_some()
+                );
             }
             write_txn.commit().unwrap();
         }
@@ -3622,12 +3825,10 @@ mod session_logic_tests {
                 .is_none()
         );
 
-        assert!(
-            crate::routes::ws::state::unregister_vendo_connection(
-                &vendo_one.vendo_id,
-                vendo_connection_generation,
-            )
-        );
+        assert!(crate::routes::ws::state::unregister_vendo_connection(
+            &vendo_one.vendo_id,
+            vendo_connection_generation,
+        ));
 
         // A second vendo starts its own independent sequence at 1.
         let (vendo_two, _) = register_vendo("Payment Test Vendo Two").unwrap();
@@ -3654,9 +3855,7 @@ mod session_logic_tests {
         {
             let write_txn = get_db().begin_write().unwrap();
             {
-                let mut reservations = write_txn
-                    .open_table(VENDO_RESERVATIONS_TABLE)
-                    .unwrap();
+                let mut reservations = write_txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
 
                 let reservation = VendoReservation {
                     vendo_id: vendo_two.vendo_id.clone(),
@@ -3717,14 +3916,10 @@ mod session_logic_tests {
         );
 
         // A failed payment must leave the reservation intact for retry.
-        let retained_reservation =
-            get_vendo_reservation_for_vendo(&vendo_two.vendo_id)
-                .unwrap()
-                .expect("Failed payment must retain the reservation");
-        assert_eq!(
-            retained_reservation.session_id,
-            "test-second-vendo-session"
-        );
+        let retained_reservation = get_vendo_reservation_for_vendo(&vendo_two.vendo_id)
+            .unwrap()
+            .expect("Failed payment must retain the reservation");
+        assert_eq!(retained_reservation.session_id, "test-second-vendo-session");
 
         // The same event can succeed after the session mapping is corrected.
         assert!(matches!(
@@ -3754,12 +3949,10 @@ mod session_logic_tests {
             "A successful payment must keep the customer assigned to this vendo"
         );
 
-        assert!(
-            crate::routes::ws::state::unregister_vendo_connection(
-                &vendo_two.vendo_id,
-                vendo_two_connection_generation,
-            )
-        );
+        assert!(crate::routes::ws::state::unregister_vendo_connection(
+            &vendo_two.vendo_id,
+            vendo_two_connection_generation,
+        ));
     }
 
     #[test]
@@ -3775,7 +3968,11 @@ mod session_logic_tests {
         let session_one = generate_secure_id().unwrap();
         let session_two = generate_secure_id().unwrap();
 
-        let mut first = Session::new("Reservation Customer One".into(), "10.0.0.31".into(), current_timestamp());
+        let mut first = Session::new(
+            "Reservation Customer One".into(),
+            "10.0.0.31".into(),
+            current_timestamp(),
+        );
         first.remaining_seconds = 120;
         first.paused = true;
         create_session(
@@ -3783,9 +3980,14 @@ mod session_logic_tests {
             &first,
             &format!("mac-{}", session_one),
             &format!("token-{}", session_one),
-        ).unwrap();
+        )
+        .unwrap();
 
-        let mut second = Session::new("Reservation Customer Two".into(), "10.0.0.32".into(), current_timestamp());
+        let mut second = Session::new(
+            "Reservation Customer Two".into(),
+            "10.0.0.32".into(),
+            current_timestamp(),
+        );
         second.remaining_seconds = 120;
         second.paused = true;
         create_session(
@@ -3793,7 +3995,8 @@ mod session_logic_tests {
             &second,
             &format!("mac-{}", session_two),
             &format!("token-{}", session_two),
-        ).unwrap();
+        )
+        .unwrap();
 
         let barrier = Arc::new(Barrier::new(3));
         let vendo_one = vendo.vendo_id.clone();
@@ -3862,7 +4065,6 @@ mod session_logic_tests {
         ));
     }
 
-
     #[test]
     fn expired_session_releases_vendo_reservation() {
         init_test_db_once();
@@ -3872,8 +4074,11 @@ mod session_logic_tests {
         let generation = crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
 
         let expired_session_id = generate_secure_id().unwrap();
-        let mut expired_session =
-            Session::new("Expiring Reservation Customer".into(), "10.0.0.41".into(), now);
+        let mut expired_session = Session::new(
+            "Expiring Reservation Customer".into(),
+            "10.0.0.41".into(),
+            now,
+        );
         expired_session.remaining_seconds = 1;
         expired_session.last_accounted_at = now;
         create_session(
@@ -3886,7 +4091,9 @@ mod session_logic_tests {
 
         reserve_vendo_for_customer_session(&vendo.vendo_id, &expired_session_id).unwrap();
         assert!(
-            get_vendo_reservation_for_vendo(&vendo.vendo_id).unwrap().is_some(),
+            get_vendo_reservation_for_vendo(&vendo.vendo_id)
+                .unwrap()
+                .is_some(),
             "The reservation must exist before the session expires"
         );
 
@@ -3896,13 +4103,18 @@ mod session_logic_tests {
         assert_eq!(settled.remaining_seconds, 0);
         assert!(settled.expired_at.is_some());
         assert!(
-            get_vendo_reservation_for_vendo(&vendo.vendo_id).unwrap().is_none(),
+            get_vendo_reservation_for_vendo(&vendo.vendo_id)
+                .unwrap()
+                .is_none(),
             "Session expiry must release its vendo reservation"
         );
 
         let replacement_session_id = generate_secure_id().unwrap();
-        let mut replacement_session =
-            Session::new("Replacement Reservation Customer".into(), "10.0.0.42".into(), now + 2);
+        let mut replacement_session = Session::new(
+            "Replacement Reservation Customer".into(),
+            "10.0.0.42".into(),
+            now + 2,
+        );
         replacement_session.remaining_seconds = 120;
         replacement_session.paused = true;
         create_session(
@@ -3928,7 +4140,6 @@ mod session_logic_tests {
         ));
     }
 
-
     #[test]
     fn stress_test_ten_vendos_process_payments_concurrently() {
         use std::sync::{Arc, Barrier};
@@ -3946,14 +4157,17 @@ mod session_logic_tests {
         // Prepare ten independently authenticated, online vendos. Each one
         // owns a different customer session and active reservation.
         for index in 0..VENDO_COUNT {
-            let (vendo, _credential) =
-                register_vendo(&format!("Stress Vendo {index}"))
-                    .expect("vendo registration should succeed");
-            let generation =
-                crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
+            let (vendo, _credential) = register_vendo(&format!("Stress Vendo {index}"))
+                .expect("vendo registration should succeed");
+            let generation = crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
 
             let session_id = format!("concurrent-payment-{test_id}-{index}");
-            let mac = format!("02:10:00:{:02x}:{:02x}:{:02x}", index / 256, index % 256, index + 1);
+            let mac = format!(
+                "02:10:00:{:02x}:{:02x}:{:02x}",
+                index / 256,
+                index % 256,
+                index + 1
+            );
             let token = format!("concurrent-token-{test_id}-{index}");
             let mut session = Session::new(
                 format!("Concurrent Customer {index}"),
@@ -4020,15 +4234,11 @@ mod session_logic_tests {
 
         for (vendo_id, generation) in generations {
             assert!(
-                crate::routes::ws::state::unregister_vendo_connection(
-                    &vendo_id,
-                    generation,
-                ),
+                crate::routes::ws::state::unregister_vendo_connection(&vendo_id, generation,),
                 "Test vendo connection should unregister cleanly"
             );
         }
     }
-
 }
 
 #[cfg(test)]
@@ -4053,4 +4263,3 @@ mod database_permission_tests {
         std::fs::remove_file(path).expect("remove test database file");
     }
 }
-

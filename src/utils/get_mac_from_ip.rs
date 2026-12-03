@@ -19,8 +19,7 @@ pub fn get_mac_from_ip(target_ip: &str) -> Option<String> {
             let groups: Vec<&str> = mac.split(':').collect();
             if groups.len() == 6
                 && groups.iter().all(|group| {
-                    group.len() == 2
-                        && group.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    group.len() == 2 && group.bytes().all(|byte| byte.is_ascii_hexdigit())
                 })
             {
                 return Some(mac);

@@ -1,7 +1,7 @@
 use crate::utils::db::{
-    backfill_vendo_payment_dedup_index_before, get_db, VENDO_PAYMENT_DEDUP_TABLE,
-    SALES_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
-    VendoSequence, VendoTransaction,
+    SALES_TABLE, VENDO_PAYMENT_DEDUP_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE,
+    VENDO_TRANSACTIONS_TABLE, VendoSequence, VendoTransaction,
+    backfill_vendo_payment_dedup_index_before, get_db,
 };
 use redb::ReadableTable;
 use std::collections::HashSet;
@@ -74,7 +74,9 @@ fn archive_and_prune_expired_coin_transactions_inner(
             .open_table(VENDO_TRANSACTIONS_TABLE)
             .map_err(|e| e.to_string())?;
         for key in &remove_transaction_keys {
-            transactions.remove(key.as_str()).map_err(|e| e.to_string())?;
+            transactions
+                .remove(key.as_str())
+                .map_err(|e| e.to_string())?;
         }
     }
 
@@ -127,7 +129,9 @@ fn archive_and_prune_expired_coin_transactions_inner(
     // calendar-day cutoff as the detailed sales retention window.
     let mut legacy_sales_days = Vec::<u32>::new();
     {
-        let sales = write_txn.open_table(SALES_TABLE).map_err(|e| e.to_string())?;
+        let sales = write_txn
+            .open_table(SALES_TABLE)
+            .map_err(|e| e.to_string())?;
         for entry in sales.iter().map_err(|e| e.to_string())? {
             let (day, _amount) = entry.map_err(|e| e.to_string())?;
             if (day.value() as u64) < cutoff_local_day {
@@ -136,7 +140,9 @@ fn archive_and_prune_expired_coin_transactions_inner(
         }
     }
     if !legacy_sales_days.is_empty() {
-        let mut sales = write_txn.open_table(SALES_TABLE).map_err(|e| e.to_string())?;
+        let mut sales = write_txn
+            .open_table(SALES_TABLE)
+            .map_err(|e| e.to_string())?;
         for day in &legacy_sales_days {
             sales.remove(*day).map_err(|e| e.to_string())?;
         }
@@ -162,12 +168,12 @@ fn archive_and_prune_expired_coin_transactions_inner(
 #[cfg(test)]
 mod tests {
     use super::{
-        archive_and_prune_expired_coin_transactions_inner, SALES_DETAIL_RETENTION_SECONDS,
+        SALES_DETAIL_RETENTION_SECONDS, archive_and_prune_expired_coin_transactions_inner,
     };
     use crate::utils::db::{
-        current_timestamp, generate_secure_id, get_db, VENDO_PAYMENT_DEDUP_TABLE,
-        SALES_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE,
-        VendoSequence, VendoTransaction,
+        SALES_TABLE, VENDO_PAYMENT_DEDUP_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE,
+        VENDO_TRANSACTIONS_TABLE, VendoSequence, VendoTransaction, current_timestamp,
+        generate_secure_id, get_db,
     };
     use redb::{ReadableDatabase, ReadableTable};
 
@@ -219,13 +225,21 @@ mod tests {
                 let mut transactions = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
                 let old_json = serde_json::to_string(&old_transaction).unwrap();
                 let recent_json = serde_json::to_string(&recent_transaction).unwrap();
-                transactions.insert(old_key.as_str(), old_json.as_str()).unwrap();
-                transactions.insert(recent_key.as_str(), recent_json.as_str()).unwrap();
+                transactions
+                    .insert(old_key.as_str(), old_json.as_str())
+                    .unwrap();
+                transactions
+                    .insert(recent_key.as_str(), recent_json.as_str())
+                    .unwrap();
             }
             {
                 let mut dedup = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
-                dedup.insert(old_key.as_str(), "legacy-old-fingerprint").unwrap();
-                dedup.insert("orphaned-old-fingerprint", "orphaned").unwrap();
+                dedup
+                    .insert(old_key.as_str(), "legacy-old-fingerprint")
+                    .unwrap();
+                dedup
+                    .insert("orphaned-old-fingerprint", "orphaned")
+                    .unwrap();
             }
             {
                 let mut sales = write_txn.open_table(SALES_TABLE).unwrap();
@@ -234,13 +248,19 @@ mod tests {
             }
             {
                 let mut archive = write_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
-                archive.insert(old_day, r#"{ "day": 1, "coin_total": 17 }"#).unwrap();
-                archive.insert(recent_day, r#"{ "day": 2, "coin_total": 9 }"#).unwrap();
+                archive
+                    .insert(old_day, r#"{ "day": 1, "coin_total": 17 }"#)
+                    .unwrap();
+                archive
+                    .insert(recent_day, r#"{ "day": 2, "coin_total": 9 }"#)
+                    .unwrap();
             }
             {
                 let mut sequences = write_txn.open_table(VENDO_SEQUENCES_TABLE).unwrap();
                 let sequence_json = serde_json::to_string(&sequence).unwrap();
-                sequences.insert(vendo_id.as_str(), sequence_json.as_str()).unwrap();
+                sequences
+                    .insert(vendo_id.as_str(), sequence_json.as_str())
+                    .unwrap();
             }
             write_txn.commit().unwrap();
         }

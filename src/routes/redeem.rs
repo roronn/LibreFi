@@ -1,14 +1,7 @@
 use crate::network::server::{Response, Server};
 use crate::utils::db::{
-    current_timestamp,
-    get_db,
-    redeem_voucher_for_customer_session,
-    CONFIG_TABLE,
-    DEVICE_SESSIONS_TABLE,
-    VOUCHERS_TABLE,
-    SESSIONS_TABLE,
-    Voucher,
-    Session,
+    CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session, VOUCHERS_TABLE, Voucher,
+    current_timestamp, get_db, redeem_voucher_for_customer_session,
 };
 use redb::ReadableDatabase;
 use serde::Deserialize;
@@ -22,7 +15,9 @@ struct RedeemBody {
 
 fn json_error(status: u16, message: &str, res: &mut Response) {
     res.status = status;
-    res.body = serde_json::json!({ "error": message }).to_string().into_bytes();
+    res.body = serde_json::json!({ "error": message })
+        .to_string()
+        .into_bytes();
     res.content_type = "application/json".to_string();
 }
 
@@ -119,7 +114,11 @@ pub fn redeem(server: &mut Server) {
         let (mut status_count, status_last_fail) = get_fail_count(&status_client_key);
         let status_now = current_timestamp();
         if status_count >= 10 && status_now.saturating_sub(status_last_fail) < 60 {
-            json_error(429, "Too many recovery checks. Try again in 60 seconds.", res);
+            json_error(
+                429,
+                "Too many recovery checks. Try again in 60 seconds.",
+                res,
+            );
             return;
         }
         if status_count >= 10 {
@@ -139,8 +138,7 @@ pub fn redeem(server: &mut Server) {
 
                 match table.get(code).map_err(|e| e.to_string())? {
                     Some(value) => {
-                        serde_json::from_str::<Voucher>(value.value())
-                            .map_err(|e| e.to_string())?
+                        serde_json::from_str::<Voucher>(value.value()).map_err(|e| e.to_string())?
                     }
                     None => return Ok("invalid"),
                 }
@@ -209,7 +207,8 @@ pub fn redeem(server: &mut Server) {
                 return Ok("pending");
             };
             if session.wifi_connected
-                || current_timestamp().saturating_sub(disconnected_at) < crate::utils::db::WIFI_GRACE_SECONDS
+                || current_timestamp().saturating_sub(disconnected_at)
+                    < crate::utils::db::WIFI_GRACE_SECONDS
             {
                 return Ok("pending");
             }

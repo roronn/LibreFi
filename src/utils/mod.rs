@@ -1,12 +1,12 @@
-pub mod get_mac_from_ip;
-pub mod db;
-pub mod sales_retention;
-pub mod customer_cleanup;
-pub mod crypto;
-pub mod customer_identity;
 pub mod cmds;
-pub mod setup_captive_portal;
+pub mod crypto;
+pub mod customer_cleanup;
+pub mod customer_identity;
+pub mod db;
+pub mod get_mac_from_ip;
 pub mod network_config;
+pub mod sales_retention;
+pub mod setup_captive_portal;
 
 #[macro_export]
 macro_rules! debug_println {

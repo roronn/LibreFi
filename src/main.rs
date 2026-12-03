@@ -1,4 +1,4 @@
-﻿mod network;
+mod network;
 mod routes;
 mod utils;
 
@@ -6,14 +6,8 @@ use network::server::Server;
 use routes::index::index;
 
 use crate::routes::{
-    admin::admin,
-    coin::coin,
-    customer_identity::customer_identity,
-    debug::debug,
-    init::init,
-    play_pause::play_pause,
-    rates::rates,
-    redeem::redeem,
+    admin::admin, coin::coin, customer_identity::customer_identity, debug::debug, init::init,
+    play_pause::play_pause, rates::rates, redeem::redeem,
 };
 
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
@@ -21,34 +15,40 @@ const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const TUESDAY: u64 = 2; // Sunday = 0
 
 fn start_weekly_cleanup_scheduler() {
-    std::thread::spawn(|| loop {
-        let now = utils::db::current_timestamp();
-        let local_now = now.saturating_add(PH_OFFSET_SECONDS);
-        let local_day = local_now / SECONDS_PER_DAY;
-        let weekday = (local_day + 4) % 7; // 1970-01-01 was Thursday.
-        let seconds_today = local_now % SECONDS_PER_DAY;
-        let days_until_tuesday = (TUESDAY + 7 - weekday) % 7;
-        let days_until_tuesday = if days_until_tuesday == 0 {
-            7
-        } else {
-            days_until_tuesday
-        };
-        let seconds_until_tuesday = days_until_tuesday
-            .saturating_mul(SECONDS_PER_DAY)
-            .saturating_sub(seconds_today);
+    std::thread::spawn(|| {
+        loop {
+            let now = utils::db::current_timestamp();
+            let local_now = now.saturating_add(PH_OFFSET_SECONDS);
+            let local_day = local_now / SECONDS_PER_DAY;
+            let weekday = (local_day + 4) % 7; // 1970-01-01 was Thursday.
+            let seconds_today = local_now % SECONDS_PER_DAY;
+            let days_until_tuesday = (TUESDAY + 7 - weekday) % 7;
+            let days_until_tuesday = if days_until_tuesday == 0 {
+                7
+            } else {
+                days_until_tuesday
+            };
+            let seconds_until_tuesday = days_until_tuesday
+                .saturating_mul(SECONDS_PER_DAY)
+                .saturating_sub(seconds_today);
 
-        std::thread::sleep(std::time::Duration::from_secs(seconds_until_tuesday));
+            std::thread::sleep(std::time::Duration::from_secs(seconds_until_tuesday));
 
-        if let Err(error) = utils::customer_cleanup::cleanup_stale_customer_sessions(
-            utils::db::current_timestamp(),
-        ) {
-            eprintln!("Customer session cleanup failed; affected records were preserved: {error}");
-        }
+            if let Err(error) = utils::customer_cleanup::cleanup_stale_customer_sessions(
+                utils::db::current_timestamp(),
+            ) {
+                eprintln!(
+                    "Customer session cleanup failed; affected records were preserved: {error}"
+                );
+            }
 
-        if let Err(error) = utils::sales_retention::archive_and_prune_expired_coin_transactions(
-            utils::db::current_timestamp(),
-        ) {
-            eprintln!("Sales retention maintenance failed; detailed records were preserved: {error}");
+            if let Err(error) = utils::sales_retention::archive_and_prune_expired_coin_transactions(
+                utils::db::current_timestamp(),
+            ) {
+                eprintln!(
+                    "Sales retention maintenance failed; detailed records were preserved: {error}"
+                );
+            }
         }
     });
 }
@@ -61,7 +61,8 @@ fn main() {
     utils::db::init_db("/etc/librefi/data.redb");
 
     if std::env::args().any(|arg| arg == "--reset-admin-password") {
-        let password = match rpassword::prompt_password("New Admin password (12-128 characters): ") {
+        let password = match rpassword::prompt_password("New Admin password (12-128 characters): ")
+        {
             Ok(value) => value,
             Err(error) => {
                 eprintln!("Unable to read password: {error}");
@@ -119,11 +120,15 @@ fn main() {
         let apply_status = match apply_result {
             Ok(()) => utils::network_config::NetworkApplyStatus {
                 status: "applied".to_string(),
-                message: "LAN, WAN, DHCP, DNS, captive portal and firewall setup completed.".to_string(),
+                message: "LAN, WAN, DHCP, DNS, captive portal and firewall setup completed."
+                    .to_string(),
                 updated_at: utils::db::current_timestamp() as u64,
             },
             Err(error) => {
-                eprintln!("Captive portal setup failed; network settings were not fully applied: {}", error);
+                eprintln!(
+                    "Captive portal setup failed; network settings were not fully applied: {}",
+                    error
+                );
                 utils::network_config::NetworkApplyStatus {
                     status: "failed".to_string(),
                     message: error,
@@ -155,7 +160,7 @@ fn main() {
 
     #[cfg(windows)]
     server.post("/test/add-time", |_, res| {
-        use crate::utils::db::{get_db, USERS_TABLE};
+        use crate::utils::db::{USERS_TABLE, get_db};
         use redb::ReadableTable;
 
         let mac = "02:00:00:00:00:01";
@@ -180,14 +185,15 @@ fn main() {
             let record_json = record.value().to_string();
             drop(record);
 
-            let mut user: serde_json::Value =
-                serde_json::from_str(&record_json).unwrap();
+            let mut user: serde_json::Value = serde_json::from_str(&record_json).unwrap();
 
             let expires = user["expires_on"].as_u64().unwrap_or(0) as u32;
 
-            user["expires_on"] = serde_json::json!(
-                if expires > now { expires + 600 } else { now + 600 }
-            );
+            user["expires_on"] = serde_json::json!(if expires > now {
+                expires + 600
+            } else {
+                now + 600
+            });
 
             user["paused"] = serde_json::json!(false);
             user["paused_on"] = serde_json::json!(0);

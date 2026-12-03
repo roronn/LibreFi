@@ -1,7 +1,6 @@
 use crate::utils::db::{
-    get_db, Customer, Session, Voucher, VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE,
-    BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
-    VendoReservation,
+    BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, Customer, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
+    Session, VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, VendoReservation, Voucher, get_db,
 };
 use redb::ReadableTable;
 
@@ -28,7 +27,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     // A recently redeemed (or legacy undated) recovery voucher protects its
     // linked session even if the session's accounting timestamp is old.
     let recovery_protected_session_ids = {
-        let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        let vouchers = write_txn
+            .open_table(VOUCHERS_TABLE)
+            .map_err(|e| e.to_string())?;
         vouchers
             .iter()
             .map_err(|e| e.to_string())?
@@ -37,7 +38,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
                 let voucher: Voucher =
                     serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
                 let still_recoverable = voucher.used
-                    && voucher.redeemed_at.is_none_or(|redeemed_at| redeemed_at > cutoff);
+                    && voucher
+                        .redeemed_at
+                        .is_none_or(|redeemed_at| redeemed_at > cutoff);
                 Ok(if still_recoverable {
                     voucher.session_id.clone()
                 } else {
@@ -51,7 +54,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     };
 
     let stale_session_ids = {
-        let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|e| e.to_string())?;
         sessions
             .iter()
             .map_err(|e| e.to_string())?
@@ -62,11 +67,13 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
                 let inactive_for_four_months = session.last_accounted_at <= cutoff;
                 let connected_and_running = session.wifi_connected && !session.paused;
                 let recovery_protected = recovery_protected_session_ids.contains(key.value());
-                Ok(if inactive_for_four_months && !connected_and_running && !recovery_protected {
-                    Some(key.value().to_string())
-                } else {
-                    None
-                })
+                Ok(
+                    if inactive_for_four_months && !connected_and_running && !recovery_protected {
+                        Some(key.value().to_string())
+                    } else {
+                        None
+                    },
+                )
             })
             .collect::<Result<Vec<_>, String>>()?
             .into_iter()
@@ -74,10 +81,11 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
             .collect::<Vec<_>>()
     };
 
-    let stale_ids: std::collections::HashSet<String> =
-        stale_session_ids.iter().cloned().collect();
+    let stale_ids: std::collections::HashSet<String> = stale_session_ids.iter().cloned().collect();
     let existing_session_ids = {
-        let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|e| e.to_string())?;
         sessions
             .iter()
             .map_err(|e| e.to_string())?
@@ -89,7 +97,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     };
 
     let voucher_keys = {
-        let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        let vouchers = write_txn
+            .open_table(VOUCHERS_TABLE)
+            .map_err(|e| e.to_string())?;
         vouchers
             .iter()
             .map_err(|e| e.to_string())?
@@ -106,7 +116,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
                     .as_ref()
                     .is_some_and(|session_id| !existing_session_ids.contains(session_id));
                 let old_redemption = voucher.used
-                    && voucher.redeemed_at.is_some_and(|redeemed_at| redeemed_at <= cutoff);
+                    && voucher
+                        .redeemed_at
+                        .is_some_and(|redeemed_at| redeemed_at <= cutoff);
                 let session_no_longer_needed = linked_to_stale_session
                     || linked_session_missing
                     || voucher.session_id.is_none();
@@ -123,7 +135,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     };
 
     let browser_token_keys = {
-        let tokens = write_txn.open_table(BROWSER_TOKENS_TABLE).map_err(|e| e.to_string())?;
+        let tokens = write_txn
+            .open_table(BROWSER_TOKENS_TABLE)
+            .map_err(|e| e.to_string())?;
         tokens
             .iter()
             .map_err(|e| e.to_string())?
@@ -142,7 +156,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     };
 
     let device_keys = {
-        let devices = write_txn.open_table(DEVICE_SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        let devices = write_txn
+            .open_table(DEVICE_SESSIONS_TABLE)
+            .map_err(|e| e.to_string())?;
         devices
             .iter()
             .map_err(|e| e.to_string())?
@@ -161,7 +177,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     };
 
     let customer_keys = {
-        let customers = write_txn.open_table(CUSTOMERS_TABLE).map_err(|e| e.to_string())?;
+        let customers = write_txn
+            .open_table(CUSTOMERS_TABLE)
+            .map_err(|e| e.to_string())?;
         customers
             .iter()
             .map_err(|e| e.to_string())?
@@ -205,31 +223,41 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     };
 
     {
-        let mut sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|e| e.to_string())?;
         for key in &stale_session_ids {
             sessions.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
     }
     {
-        let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        let mut vouchers = write_txn
+            .open_table(VOUCHERS_TABLE)
+            .map_err(|e| e.to_string())?;
         for key in &voucher_keys {
             vouchers.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
     }
     {
-        let mut tokens = write_txn.open_table(BROWSER_TOKENS_TABLE).map_err(|e| e.to_string())?;
+        let mut tokens = write_txn
+            .open_table(BROWSER_TOKENS_TABLE)
+            .map_err(|e| e.to_string())?;
         for key in &browser_token_keys {
             tokens.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
     }
     {
-        let mut devices = write_txn.open_table(DEVICE_SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        let mut devices = write_txn
+            .open_table(DEVICE_SESSIONS_TABLE)
+            .map_err(|e| e.to_string())?;
         for key in &device_keys {
             devices.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
     }
     {
-        let mut customers = write_txn.open_table(CUSTOMERS_TABLE).map_err(|e| e.to_string())?;
+        let mut customers = write_txn
+            .open_table(CUSTOMERS_TABLE)
+            .map_err(|e| e.to_string())?;
         for key in &customer_keys {
             customers.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
@@ -239,7 +267,9 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
             .open_table(VENDO_RESERVATIONS_TABLE)
             .map_err(|e| e.to_string())?;
         for key in &reservation_keys {
-            reservations.remove(key.as_str()).map_err(|e| e.to_string())?;
+            reservations
+                .remove(key.as_str())
+                .map_err(|e| e.to_string())?;
         }
     }
 

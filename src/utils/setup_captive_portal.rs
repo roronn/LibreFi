@@ -1,8 +1,8 @@
-use std::process::Command;
 use crate::utils::cmds::has_command;
+use crate::utils::db::{CONFIG_TABLE, USERS_TABLE, User, get_db};
 use crate::utils::network_config::{calculate_dhcp_pool_with_limit, load_network_config};
-use crate::utils::db::{get_db, User, USERS_TABLE, CONFIG_TABLE};
 use redb::{ReadableDatabase, ReadableTable};
+use std::process::Command;
 use std::time::SystemTime;
 
 pub fn detect_wan_iface(lan_iface: &str) -> Result<String, String> {
@@ -25,13 +25,20 @@ pub fn detect_wan_iface(lan_iface: &str) -> Result<String, String> {
             serde_json::from_slice::<serde_json::Value>(&output.stdout)
                 .ok()
                 .and_then(|value| {
-                    value.get("l3_device").or_else(|| value.get("device"))
+                    value
+                        .get("l3_device")
+                        .or_else(|| value.get("device"))
                         .and_then(|device| device.as_str())
                         .map(str::to_string)
                 })
                 .unwrap_or_default()
         } else {
-            stdout.split_whitespace().next().unwrap_or("").trim().to_string()
+            stdout
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string()
         };
 
         if !candidate.is_empty() && candidate != lan_iface && interface_exists(&candidate) {
@@ -70,7 +77,10 @@ pub fn run_sh_cmd(cmd: &str, ignore_errors: bool) -> Result<(), String> {
 
     if !output.status.success() && !ignore_errors {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Command '{}' failed with status {}:\n{}", cmd, output.status, err));
+        return Err(format!(
+            "Command '{}' failed with status {}:\n{}",
+            cmd, output.status, err
+        ));
     }
 
     if output.status.success() {
@@ -200,17 +210,27 @@ fn setup_captive_portal_inner(
         return Err("LAN and WAN interfaces must be different".to_string());
     }
     if !interface_exists(lan_iface) {
-        return Err(format!("Configured LAN interface '{}' does not exist", lan_iface));
+        return Err(format!(
+            "Configured LAN interface '{}' does not exist",
+            lan_iface
+        ));
     }
     if !interface_exists(wan_iface) {
-        return Err(format!("Configured WAN interface '{}' does not exist", wan_iface));
+        return Err(format!(
+            "Configured WAN interface '{}' does not exist",
+            wan_iface
+        ));
     }
     if !has_command("nft") {
-        return Err("nftables is not supported on this router; captive portal was not configured".to_string());
+        return Err(
+            "nftables is not supported on this router; captive portal was not configured"
+                .to_string(),
+        );
     }
 
     let max_dhcp_clients = load_network_config().max_dhcp_clients;
-    let (dhcp_start, dhcp_limit) = calculate_dhcp_pool_with_limit(portal_ip, lan_netmask, max_dhcp_clients)?;
+    let (dhcp_start, dhcp_limit) =
+        calculate_dhcp_pool_with_limit(portal_ip, lan_netmask, max_dhcp_clients)?;
     let upstream_dns_commands = upstream_dns
         .iter()
         .map(|dns| format!("uci add_list dhcp.@dnsmasq[0].server='{}'", dns))
@@ -236,8 +256,7 @@ fn setup_captive_portal_inner(
             /etc/init.d/network reload
         fi
         "#,
-        portal_ip,
-        lan_netmask
+        portal_ip, lan_netmask
     );
     run_sh_cmd(&lan_ip_script, false)?;
 
@@ -401,7 +420,10 @@ pub fn allow_mac(mac: &str) {
         return;
     };
 
-    let cmd = format!("nft add element inet librefi allowed_macs {{ {} timeout {}s }}", mac, t);
+    let cmd = format!(
+        "nft add element inet librefi allowed_macs {{ {} timeout {}s }}",
+        mac, t
+    );
     let _ = run_sh_cmd(&cmd, true);
 }
 
@@ -451,7 +473,9 @@ pub fn restore_qos_settings() {
     };
 
     if let Ok(Some(value)) = table.get("qos") {
-        if let Ok(payload) = serde_json::from_str::<crate::routes::admin::qos::QosPayload>(value.value()) {
+        if let Ok(payload) =
+            serde_json::from_str::<crate::routes::admin::qos::QosPayload>(value.value())
+        {
             if let Err(e) = crate::routes::admin::qos::apply_qos(&payload) {
                 crate::debug_eprintln!("Failed to restore QoS on boot: {}", e);
             } else {

@@ -1,10 +1,10 @@
 use axum::{
-    body::{to_bytes, Body},
+    Router,
+    body::{Body, to_bytes},
     extract::{ConnectInfo, State},
     http::{HeaderName, HeaderValue, Request as HttpRequest, StatusCode},
     response::Response as AxumResponse,
     routing::{any, get},
-    Router,
 };
 use redb::ReadableDatabase;
 use rust_embed::RustEmbed;
@@ -87,7 +87,8 @@ impl Server {
     where
         F: Fn(&Request, &mut Response) + Send + Sync + 'static,
     {
-        self.delete_routes.insert(path.to_string(), Arc::new(handler));
+        self.delete_routes
+            .insert(path.to_string(), Arc::new(handler));
     }
 
     pub fn run(&self) {
@@ -116,11 +117,19 @@ impl Server {
 
             println!("Axum server running on port {}", port);
 
-
             let app = Router::new()
-                .route("/ws", get(crate::routes::ws::customer_handler::customer_ws_handler))
-                .route("/ws/session", get(crate::routes::ws::customer_session_handler::customer_session_ws_handler))
-                .route("/ws/vendo", get(crate::routes::ws::axum_handler::axum_ws_handler))
+                .route(
+                    "/ws",
+                    get(crate::routes::ws::customer_handler::customer_ws_handler),
+                )
+                .route(
+                    "/ws/session",
+                    get(crate::routes::ws::customer_session_handler::customer_session_ws_handler),
+                )
+                .route(
+                    "/ws/vendo",
+                    get(crate::routes::ws::axum_handler::axum_ws_handler),
+                )
                 .fallback(any(dispatch))
                 .with_state(routes);
 
@@ -302,8 +311,7 @@ fn handle_request(
         if let Ok(read_txn) = db.begin_read() {
             if let Ok(table) = read_txn.open_table(crate::utils::db::USERS_TABLE) {
                 if let Ok(Some(record)) = table.get(mac.as_str()) {
-                    if let Ok(user) =
-                        serde_json::from_str::<crate::utils::db::User>(record.value())
+                    if let Ok(user) = serde_json::from_str::<crate::utils::db::User>(record.value())
                     {
                         let now = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
@@ -327,8 +335,7 @@ fn handle_request(
         if path.contains("hotspot-detect.html") || path.contains("success.html") {
             res.status = 200;
             res.body =
-                b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
-                    .to_vec();
+                b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".to_vec();
             res.content_type = "text/html".to_string();
         } else if path.contains("success.txt") {
             res.status = 200;
@@ -342,10 +349,8 @@ fn handle_request(
         handled_cpd = true;
         res.status = 302;
         let portal_ip = crate::utils::network_config::active_network_config().portal_ip;
-        res.headers.insert(
-            "Location".to_string(),
-            format!("http://{}/", portal_ip),
-        );
+        res.headers
+            .insert("Location".to_string(), format!("http://{}/", portal_ip));
         res.body = b"Found".to_vec();
     } else if contents_res.is_none() {
         safe_path = "index.html".to_string();
@@ -372,10 +377,8 @@ fn handle_request(
             }
 
             if is_gz {
-                res.headers.insert(
-                    "Content-Encoding".to_string(),
-                    "gzip".to_string(),
-                );
+                res.headers
+                    .insert("Content-Encoding".to_string(), "gzip".to_string());
             }
         } else {
             res.status = 404;
@@ -388,8 +391,7 @@ fn handle_request(
 }
 
 fn build_response(response: Response) -> AxumResponse {
-    let status = StatusCode::from_u16(response.status)
-        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let status = StatusCode::from_u16(response.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 
     let mut builder = AxumResponse::builder()
         .status(status)
@@ -413,14 +415,12 @@ fn build_response(response: Response) -> AxumResponse {
         }
     }
 
-    builder
-        .body(Body::from(response.body))
-        .unwrap_or_else(|_| {
-            simple_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                b"500 - Internal Server Error".to_vec(),
-            )
-        })
+    builder.body(Body::from(response.body)).unwrap_or_else(|_| {
+        simple_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            b"500 - Internal Server Error".to_vec(),
+        )
+    })
 }
 
 fn simple_response(status: StatusCode, body: Vec<u8>) -> AxumResponse {

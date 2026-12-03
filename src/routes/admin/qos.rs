@@ -18,7 +18,12 @@ pub struct QosPayload {
 
 pub fn apply_qos(payload: &QosPayload) -> Result<(), String> {
     let lan_iface = active_network_config().lan_iface;
-    if lan_iface.is_empty() || lan_iface.len() > 15 || !lan_iface.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) {
+    if lan_iface.is_empty()
+        || lan_iface.len() > 15
+        || !lan_iface
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+    {
         return Err("Configured LAN interface name is invalid".to_string());
     }
     let dl_kbps = (payload.download * 125.0).round() as u32;

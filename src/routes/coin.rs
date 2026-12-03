@@ -5,7 +5,9 @@ pub fn coin(server: &mut Server) {
         res.status = 418;
         res.body = serde_json::json!({
             "error": "Service not implemented"
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         res.content_type = String::from("application/json");
     });
 
@@ -13,7 +15,9 @@ pub fn coin(server: &mut Server) {
         res.status = 418;
         res.body = serde_json::json!({
             "error": "Service not implemented"
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         res.content_type = String::from("application/json");
     });
 }

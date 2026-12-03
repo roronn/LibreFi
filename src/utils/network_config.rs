@@ -25,7 +25,9 @@ fn default_lan_netmask() -> String {
     "255.255.255.0".to_string()
 }
 
-fn default_max_dhcp_clients() -> u32 { 150 }
+fn default_max_dhcp_clients() -> u32 {
+    150
+}
 
 fn default_upstream_dns() -> Vec<String> {
     vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
@@ -59,7 +61,10 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
     }
 
     if !config.wan_iface.is_empty() && !valid_interface_name(&config.wan_iface) {
-        return Err("WAN interface must be blank for automatic detection or a valid interface name".to_string());
+        return Err(
+            "WAN interface must be blank for automatic detection or a valid interface name"
+                .to_string(),
+        );
     }
 
     let ip: Ipv4Addr = config
@@ -67,7 +72,9 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         .parse()
         .map_err(|_| "Portal IP must be a valid IPv4 address".to_string())?;
 
-    let mask: Ipv4Addr = config.lan_netmask.parse()
+    let mask: Ipv4Addr = config
+        .lan_netmask
+        .parse()
         .map_err(|_| "LAN subnet mask must be a valid IPv4 netmask".to_string())?;
     let mask_bits = u32::from(mask);
     let inverted_mask = !mask_bits;
@@ -78,10 +85,15 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
     let ip_bits = u32::from(ip);
     let network = ip_bits & mask_bits;
     let broadcast = network | inverted_mask;
-    if ip.is_unspecified() || ip.is_loopback() || ip.is_multicast()
-        || ip_bits == network || ip_bits == broadcast
+    if ip.is_unspecified()
+        || ip.is_loopback()
+        || ip.is_multicast()
+        || ip_bits == network
+        || ip_bits == broadcast
     {
-        return Err("Portal IP must be a usable host address within the configured LAN subnet".to_string());
+        return Err(
+            "Portal IP must be a usable host address within the configured LAN subnet".to_string(),
+        );
     }
 
     if !(1..=150).contains(&config.max_dhcp_clients) {
@@ -96,9 +108,14 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         return Err("Configure between 1 and 4 upstream DNS IPv4 addresses".to_string());
     }
     for server in &config.upstream_dns {
-        let address: Ipv4Addr = server.parse()
+        let address: Ipv4Addr = server
+            .parse()
             .map_err(|_| format!("Invalid upstream DNS IPv4 address: {server}"))?;
-        if address.is_unspecified() || address.is_loopback() || address.is_multicast() || address == Ipv4Addr::BROADCAST {
+        if address.is_unspecified()
+            || address.is_loopback()
+            || address.is_multicast()
+            || address == Ipv4Addr::BROADCAST
+        {
             return Err(format!("Upstream DNS address is not usable: {server}"));
         }
     }
@@ -112,9 +129,17 @@ pub fn calculate_dhcp_pool(portal_ip: &str, lan_netmask: &str) -> Result<(u32, u
     calculate_dhcp_pool_with_limit(portal_ip, lan_netmask, 150)
 }
 
-pub fn calculate_dhcp_pool_with_limit(portal_ip: &str, lan_netmask: &str, max_clients: u32) -> Result<(u32, u32), String> {
-    let ip: Ipv4Addr = portal_ip.parse().map_err(|_| "Invalid LAN gateway IPv4 address".to_string())?;
-    let mask: Ipv4Addr = lan_netmask.parse().map_err(|_| "Invalid LAN subnet mask".to_string())?;
+pub fn calculate_dhcp_pool_with_limit(
+    portal_ip: &str,
+    lan_netmask: &str,
+    max_clients: u32,
+) -> Result<(u32, u32), String> {
+    let ip: Ipv4Addr = portal_ip
+        .parse()
+        .map_err(|_| "Invalid LAN gateway IPv4 address".to_string())?;
+    let mask: Ipv4Addr = lan_netmask
+        .parse()
+        .map_err(|_| "Invalid LAN subnet mask".to_string())?;
     let mask_bits = u32::from(mask);
     let inverted_mask = !mask_bits;
     if mask_bits == 0 || (inverted_mask & inverted_mask.wrapping_add(1)) != 0 {
@@ -145,7 +170,10 @@ pub fn calculate_dhcp_pool_with_limit(portal_ip: &str, lan_netmask: &str, max_cl
 
     let limit = available.min(max_clients.clamp(1, 150));
     if limit == 0 {
-        return Err("LAN subnet has no DHCP client addresses available outside the gateway address".to_string());
+        return Err(
+            "LAN subnet has no DHCP client addresses available outside the gateway address"
+                .to_string(),
+        );
     }
 
     Ok((start, limit))
@@ -167,7 +195,9 @@ pub fn load_network_config() -> NetworkConfig {
     match serde_json::from_str::<NetworkConfig>(value.value()) {
         Ok(config) if validate_network_config(&config).is_ok() => config,
         Ok(_) | Err(_) => {
-            eprintln!("[WARN] Stored network configuration is invalid; using existing LibreFi defaults");
+            eprintln!(
+                "[WARN] Stored network configuration is invalid; using existing LibreFi defaults"
+            );
             NetworkConfig::default()
         }
     }
@@ -208,8 +238,12 @@ pub fn save_network_apply_status(status: &NetworkApplyStatus) -> Result<(), Stri
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
     {
-        let mut table = write_txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
-        table.insert("network_apply_status", json.as_str()).map_err(|error| error.to_string())?;
+        let mut table = write_txn
+            .open_table(CONFIG_TABLE)
+            .map_err(|error| error.to_string())?;
+        table
+            .insert("network_apply_status", json.as_str())
+            .map_err(|error| error.to_string())?;
     }
     write_txn.commit().map_err(|error| error.to_string())
 }
@@ -229,7 +263,6 @@ pub fn save_network_config(config: &NetworkConfig) -> Result<(), String> {
     }
     write_txn.commit().map_err(|error| error.to_string())
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -272,9 +305,13 @@ mod tests {
     #[test]
     fn legacy_network_configuration_uses_new_field_defaults() {
         let legacy = r#"{"lan_iface":"br-lan","portal_ip":"10.0.0.1","portal_dns_port":5353,"wan_iface":""}"#;
-        let config: NetworkConfig = serde_json::from_str(legacy).expect("legacy config should deserialize");
+        let config: NetworkConfig =
+            serde_json::from_str(legacy).expect("legacy config should deserialize");
         assert_eq!(config.lan_netmask, "255.255.255.0");
-        assert_eq!(config.upstream_dns, vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]);
+        assert_eq!(
+            config.upstream_dns,
+            vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
+        );
         assert_eq!(config.max_dhcp_clients, 150);
         assert!(validate_network_config(&config).is_ok());
     }
@@ -292,13 +329,34 @@ mod tests {
 
     #[test]
     fn dhcp_pool_stays_within_subnet_and_excludes_gateway() {
-        assert_eq!(calculate_dhcp_pool("10.0.0.1", "255.255.255.0").unwrap(), (100, 150));
-        assert_eq!(calculate_dhcp_pool_with_limit("10.0.0.1", "255.255.255.0", 40).unwrap(), (100, 40));
-        assert_eq!(calculate_dhcp_pool("10.0.0.1", "255.255.255.128").unwrap(), (100, 27));
-        assert_eq!(calculate_dhcp_pool("10.0.0.1", "255.255.255.192").unwrap(), (2, 61));
-        assert_eq!(calculate_dhcp_pool("10.0.0.2", "255.255.255.252").unwrap(), (1, 1));
-        assert_eq!(calculate_dhcp_pool("10.0.0.200", "255.255.255.0").unwrap(), (100, 100));
-        assert_eq!(calculate_dhcp_pool("10.0.0.100", "255.255.255.0").unwrap(), (101, 150));
+        assert_eq!(
+            calculate_dhcp_pool("10.0.0.1", "255.255.255.0").unwrap(),
+            (100, 150)
+        );
+        assert_eq!(
+            calculate_dhcp_pool_with_limit("10.0.0.1", "255.255.255.0", 40).unwrap(),
+            (100, 40)
+        );
+        assert_eq!(
+            calculate_dhcp_pool("10.0.0.1", "255.255.255.128").unwrap(),
+            (100, 27)
+        );
+        assert_eq!(
+            calculate_dhcp_pool("10.0.0.1", "255.255.255.192").unwrap(),
+            (2, 61)
+        );
+        assert_eq!(
+            calculate_dhcp_pool("10.0.0.2", "255.255.255.252").unwrap(),
+            (1, 1)
+        );
+        assert_eq!(
+            calculate_dhcp_pool("10.0.0.200", "255.255.255.0").unwrap(),
+            (100, 100)
+        );
+        assert_eq!(
+            calculate_dhcp_pool("10.0.0.100", "255.255.255.0").unwrap(),
+            (101, 150)
+        );
     }
 
     #[test]

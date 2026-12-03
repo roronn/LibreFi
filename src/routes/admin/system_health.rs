@@ -1,5 +1,5 @@
-use crate::network::server::{Request, Response, Server};
 use super::auth::parse_admin_payload;
+use crate::network::server::{Request, Response, Server};
 use redb::ReadableDatabase;
 use serde::Serialize;
 #[cfg(not(windows))]
@@ -55,7 +55,11 @@ fn capacity(total: u64, available: u64) -> Capacity {
         total_bytes: total,
         used_bytes: used,
         available_bytes: available,
-        used_pct: if total == 0 { 0.0 } else { (used as f64 / total as f64) * 100.0 },
+        used_pct: if total == 0 {
+            0.0
+        } else {
+            (used as f64 / total as f64) * 100.0
+        },
     }
 }
 
@@ -63,9 +67,15 @@ fn capacity(total: u64, available: u64) -> Capacity {
 fn cpu_used_pct() -> Option<f64> {
     let contents = fs::read_to_string("/proc/stat").ok()?;
     let line = contents.lines().find(|line| line.starts_with("cpu "))?;
-    let values: Vec<u64> = line.split_whitespace().skip(1)
-        .map(str::parse::<u64>).collect::<Result<_, _>>().ok()?;
-    if values.len() < 4 { return None; }
+    let values: Vec<u64> = line
+        .split_whitespace()
+        .skip(1)
+        .map(str::parse::<u64>)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    if values.len() < 4 {
+        return None;
+    }
     let total = values.iter().copied().sum::<u64>();
     let idle = values[3].saturating_add(values.get(4).copied().unwrap_or(0));
     let snapshot = CPU_SNAPSHOT.get_or_init(|| Mutex::new(None));
@@ -107,12 +117,22 @@ fn memory_capacity() -> Option<Capacity> {
 #[cfg(not(windows))]
 fn storage_capacity() -> Option<Capacity> {
     // OpenWrt's writable overlay is the important capacity to monitor.
-    let output = std::process::Command::new("df").args(["-Pk", "/overlay"])
-        .output().ok().filter(|output| output.status.success())
-        .or_else(|| std::process::Command::new("df").args(["-Pk", "/"]).output().ok())?;
+    let output = std::process::Command::new("df")
+        .args(["-Pk", "/overlay"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .or_else(|| {
+            std::process::Command::new("df")
+                .args(["-Pk", "/"])
+                .output()
+                .ok()
+        })?;
     let text = String::from_utf8_lossy(&output.stdout);
     let row = text.lines().last()?.split_whitespace().collect::<Vec<_>>();
-    if row.len() < 4 { return None; }
+    if row.len() < 4 {
+        return None;
+    }
     let total = row[1].parse::<u64>().ok()?.saturating_mul(1024);
     let used = row[2].parse::<u64>().ok()?.saturating_mul(1024);
     let available = row[3].parse::<u64>().ok()?.saturating_mul(1024);
@@ -122,7 +142,12 @@ fn storage_capacity() -> Option<Capacity> {
 
 #[cfg(not(windows))]
 fn system_uptime_seconds() -> Option<u64> {
-    fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()
+    fs::read_to_string("/proc/uptime")
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 #[cfg(not(windows))]
@@ -130,7 +155,9 @@ fn default_route_interface() -> Option<String> {
     let contents = fs::read_to_string("/proc/net/route").ok()?;
     contents.lines().skip(1).find_map(|line| {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 4 || fields[1] != "00000000" { return None; }
+        if fields.len() < 4 || fields[1] != "00000000" {
+            return None;
+        }
         let flags = u16::from_str_radix(fields[3], 16).ok()?;
         (flags & 1 != 0).then(|| fields[0].to_string())
     })
@@ -138,14 +165,24 @@ fn default_route_interface() -> Option<String> {
 
 #[cfg(not(windows))]
 fn wan_link_status(interface: Option<&str>) -> String {
-    let Some(interface) = interface else { return "no_default_route".to_string(); };
+    let Some(interface) = interface else {
+        return "no_default_route".to_string();
+    };
     let state_path = format!("/sys/class/net/{interface}/operstate");
-    match fs::read_to_string(state_path).ok().map(|s| s.trim().to_string()).as_deref() {
+    match fs::read_to_string(state_path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .as_deref()
+    {
         Some("up") => "up".to_string(),
         Some("down") => "down".to_string(),
         Some("unknown") => {
             let carrier_path = format!("/sys/class/net/{interface}/carrier");
-            match fs::read_to_string(carrier_path).ok().map(|s| s.trim().to_string()).as_deref() {
+            match fs::read_to_string(carrier_path)
+                .ok()
+                .map(|s| s.trim().to_string())
+                .as_deref()
+            {
                 Some("1") => "up".to_string(),
                 Some("0") => "down".to_string(),
                 _ => "unknown".to_string(),
@@ -168,8 +205,12 @@ struct WindowsMetrics {
 fn windows_metrics() -> Option<WindowsMetrics> {
     let script = r#"$os=Get-CimInstance Win32_OperatingSystem; $cpu=(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average; $d=Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'"; $route=Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1; [pscustomobject]@{cpu=$cpu;ram_total=[uint64]$os.TotalVisibleMemorySize*1024;ram_free=[uint64]$os.FreePhysicalMemory*1024;disk_total=[uint64]$d.Size;disk_free=[uint64]$d.FreeSpace;uptime=[uint64]((Get-Date)-$os.LastBootUpTime).TotalSeconds;iface=$route.InterfaceAlias} | ConvertTo-Json -Compress"#;
     let output = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script]).output().ok()?;
-    if !output.status.success() { return None; }
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
     let number = |key: &str| value.get(key).and_then(|v| v.as_f64());
     let integer = |key: &str| value.get(key).and_then(|v| v.as_u64());
@@ -178,7 +219,10 @@ fn windows_metrics() -> Option<WindowsMetrics> {
         ram: Some(capacity(integer("ram_total")?, integer("ram_free")?)),
         storage: Some(capacity(integer("disk_total")?, integer("disk_free")?)),
         system_uptime_seconds: integer("uptime"),
-        wan_interface: value.get("iface").and_then(|v| v.as_str()).map(str::to_string),
+        wan_interface: value
+            .get("iface")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
     })
 }
 
@@ -188,7 +232,11 @@ fn internet_reachable() -> bool {
 }
 
 fn database_status() -> &'static str {
-    if crate::utils::db::get_db().begin_read().is_ok() { "available" } else { "unavailable" }
+    if crate::utils::db::get_db().begin_read().is_ok() {
+        "available"
+    } else {
+        "unavailable"
+    }
 }
 
 fn build_report() -> HealthReport {
@@ -196,30 +244,58 @@ fn build_report() -> HealthReport {
     let (cpu, ram, storage, system_uptime, wan_interface, wan_link) = {
         let interface = default_route_interface();
         let link = wan_link_status(interface.as_deref());
-        (cpu_used_pct(), memory_capacity(), storage_capacity(),
-         system_uptime_seconds(), interface, link)
+        (
+            cpu_used_pct(),
+            memory_capacity(),
+            storage_capacity(),
+            system_uptime_seconds(),
+            interface,
+            link,
+        )
     };
 
     #[cfg(windows)]
     let (cpu, ram, storage, system_uptime, wan_interface, wan_link) = {
         let metrics = windows_metrics();
         let interface = metrics.as_ref().and_then(|m| m.wan_interface.clone());
-        let link = (if interface.is_some() { "route_available" } else { "unknown" }).to_string();
-        (metrics.as_ref().and_then(|m| m.cpu_used_pct),
-         metrics.as_ref().and_then(|m| m.ram.as_ref()).map(|m| Capacity {
-             total_bytes: m.total_bytes, used_bytes: m.used_bytes,
-             available_bytes: m.available_bytes, used_pct: m.used_pct
-         }),
-         metrics.as_ref().and_then(|m| m.storage.as_ref()).map(|m| Capacity {
-             total_bytes: m.total_bytes, used_bytes: m.used_bytes,
-             available_bytes: m.available_bytes, used_pct: m.used_pct
-         }),
-         metrics.and_then(|m| m.system_uptime_seconds), interface, link)
+        let link = (if interface.is_some() {
+            "route_available"
+        } else {
+            "unknown"
+        })
+        .to_string();
+        (
+            metrics.as_ref().and_then(|m| m.cpu_used_pct),
+            metrics
+                .as_ref()
+                .and_then(|m| m.ram.as_ref())
+                .map(|m| Capacity {
+                    total_bytes: m.total_bytes,
+                    used_bytes: m.used_bytes,
+                    available_bytes: m.available_bytes,
+                    used_pct: m.used_pct,
+                }),
+            metrics
+                .as_ref()
+                .and_then(|m| m.storage.as_ref())
+                .map(|m| Capacity {
+                    total_bytes: m.total_bytes,
+                    used_bytes: m.used_bytes,
+                    available_bytes: m.available_bytes,
+                    used_pct: m.used_pct,
+                }),
+            metrics.and_then(|m| m.system_uptime_seconds),
+            interface,
+            link,
+        )
     };
 
     HealthReport {
         ok: true,
-        sampled_at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+        sampled_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
         server_status: "online",
         app_uptime_seconds: app_uptime_seconds(),
         system_uptime_seconds: system_uptime,
@@ -236,18 +312,23 @@ fn build_report() -> HealthReport {
 }
 
 pub fn handle_system_health(server: &mut Server) {
-    server.get("/api/admin/system-health", |req: &Request, res: &mut Response| {
-        if let Err((status, body)) = parse_admin_payload(req) {
-            res.status = status;
-            res.body = body;
+    server.get(
+        "/api/admin/system-health",
+        |req: &Request, res: &mut Response| {
+            if let Err((status, body)) = parse_admin_payload(req) {
+                res.status = status;
+                res.body = body;
+                res.content_type = "application/json".to_string();
+                return;
+            }
+            res.status = 200;
+            res.body =
+                serde_json::to_vec(&build_report()).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
             res.content_type = "application/json".to_string();
-            return;
-        }
-        res.status = 200;
-        res.body = serde_json::to_vec(&build_report()).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
-        res.content_type = "application/json".to_string();
-        res.headers.insert("Cache-Control".to_string(), "no-store".to_string());
-    });
+            res.headers
+                .insert("Cache-Control".to_string(), "no-store".to_string());
+        },
+    );
 }
 
 #[cfg(test)]

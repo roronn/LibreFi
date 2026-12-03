@@ -66,10 +66,14 @@ fn parse_payload<T: for<'de> Deserialize<'de>>(req: &Request, res: &mut Response
     match serde_json::from_str(&json) {
         Ok(payload) => Some(payload),
         Err(error) => {
-            json_response(res, 400, serde_json::json!({
-                "ok": false,
-                "error": format!("Invalid access point payload: {error}")
-            }));
+            json_response(
+                res,
+                400,
+                serde_json::json!({
+                    "ok": false,
+                    "error": format!("Invalid access point payload: {error}")
+                }),
+            );
             None
         }
     }
@@ -78,30 +82,48 @@ fn parse_payload<T: for<'de> Deserialize<'de>>(req: &Request, res: &mut Response
 fn validate_access_point(name: &str, ip: &str, location: &str) -> Result<(), String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
-        return Err("Access point name must contain 1-64 characters and no control characters".to_string());
+        return Err(
+            "Access point name must contain 1-64 characters and no control characters".to_string(),
+        );
     }
 
     if location.chars().count() > 128 || location.chars().any(char::is_control) {
         return Err("Access point location must be 128 characters or fewer".to_string());
     }
 
-    let address: Ipv4Addr = ip.trim().parse()
+    let address: Ipv4Addr = ip
+        .trim()
+        .parse()
         .map_err(|_| "Access point IP must be a valid IPv4 address".to_string())?;
-    if address.is_unspecified() || address.is_loopback() || address.is_multicast() || address == Ipv4Addr::BROADCAST {
+    if address.is_unspecified()
+        || address.is_loopback()
+        || address.is_multicast()
+        || address == Ipv4Addr::BROADCAST
+    {
         return Err("Access point IP must be a usable IPv4 address".to_string());
     }
 
     let network_config = load_network_config();
-    let gateway: Ipv4Addr = network_config.portal_ip.parse()
+    let gateway: Ipv4Addr = network_config
+        .portal_ip
+        .parse()
         .map_err(|_| "Configured LAN gateway address is invalid".to_string())?;
-    let mask: Ipv4Addr = network_config.lan_netmask.parse()
+    let mask: Ipv4Addr = network_config
+        .lan_netmask
+        .parse()
         .map_err(|_| "Configured LAN subnet mask is invalid".to_string())?;
     let mask_bits = u32::from(mask);
     let address_bits = u32::from(address);
     let network_bits = u32::from(gateway) & mask_bits;
     let broadcast_bits = network_bits | !mask_bits;
-    if (address_bits & mask_bits) != network_bits || address_bits == network_bits || address_bits == broadcast_bits {
-        return Err("Access point IP must be a usable address within the configured LibreFi LAN subnet".to_string());
+    if (address_bits & mask_bits) != network_bits
+        || address_bits == network_bits
+        || address_bits == broadcast_bits
+    {
+        return Err(
+            "Access point IP must be a usable address within the configured LibreFi LAN subnet"
+                .to_string(),
+        );
     }
     if address == gateway {
         return Err("Access point IP cannot be the LibreFi gateway address".to_string());
@@ -113,7 +135,9 @@ fn validate_access_point(name: &str, ip: &str, location: &str) -> Result<(), Str
 fn list_records() -> Result<Vec<AccessPoint>, String> {
     let db = get_db();
     let read_txn = db.begin_read().map_err(|error| error.to_string())?;
-    let table = read_txn.open_table(ACCESS_POINTS_TABLE).map_err(|error| error.to_string())?;
+    let table = read_txn
+        .open_table(ACCESS_POINTS_TABLE)
+        .map_err(|error| error.to_string())?;
     let mut records = Vec::new();
 
     for entry in table.iter().map_err(|error| error.to_string())? {
@@ -121,7 +145,9 @@ fn list_records() -> Result<Vec<AccessPoint>, String> {
         records.push(serde_json::from_str(value.value()).map_err(|error| error.to_string())?);
     }
 
-    records.sort_by(|left: &AccessPoint, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+    records.sort_by(|left: &AccessPoint, right| {
+        left.name.to_lowercase().cmp(&right.name.to_lowercase())
+    });
     Ok(records)
 }
 
@@ -135,7 +161,11 @@ pub fn handle_access_points(server: &mut Server) {
         }
 
         match list_records() {
-            Ok(access_points) => json_response(res, 200, serde_json::json!({"ok": true, "access_points": access_points})),
+            Ok(access_points) => json_response(
+                res,
+                200,
+                serde_json::json!({"ok": true, "access_points": access_points}),
+            ),
             Err(error) => json_response(res, 500, serde_json::json!({"ok": false, "error": error})),
         }
     });
@@ -320,12 +350,18 @@ pub fn handle_access_points(server: &mut Server) {
     });
 
     server.delete("/api/admin/access-points", |req, res| {
-        let Some(payload) = parse_payload::<AccessPointIdPayload>(req, res) else { return; };
+        let Some(payload) = parse_payload::<AccessPointIdPayload>(req, res) else {
+            return;
+        };
         let db = get_db();
         let write_txn = match db.begin_write() {
             Ok(txn) => txn,
             Err(error) => {
-                json_response(res, 500, serde_json::json!({"ok": false, "error": error.to_string()}));
+                json_response(
+                    res,
+                    500,
+                    serde_json::json!({"ok": false, "error": error.to_string()}),
+                );
                 return;
             }
         };
@@ -334,27 +370,43 @@ pub fn handle_access_points(server: &mut Server) {
             let mut table = match write_txn.open_table(ACCESS_POINTS_TABLE) {
                 Ok(table) => table,
                 Err(error) => {
-                    json_response(res, 500, serde_json::json!({"ok": false, "error": error.to_string()}));
+                    json_response(
+                        res,
+                        500,
+                        serde_json::json!({"ok": false, "error": error.to_string()}),
+                    );
                     return;
                 }
             };
             match table.remove(payload.ap_id.as_str()) {
                 Ok(value) => value.is_some(),
                 Err(error) => {
-                    json_response(res, 500, serde_json::json!({"ok": false, "error": error.to_string()}));
+                    json_response(
+                        res,
+                        500,
+                        serde_json::json!({"ok": false, "error": error.to_string()}),
+                    );
                     return;
                 }
             }
         };
 
         if !removed {
-            json_response(res, 404, serde_json::json!({"ok": false, "error": "Access point not found"}));
+            json_response(
+                res,
+                404,
+                serde_json::json!({"ok": false, "error": "Access point not found"}),
+            );
             return;
         }
 
         match write_txn.commit() {
             Ok(()) => json_response(res, 200, serde_json::json!({"ok": true, "deleted": true})),
-            Err(error) => json_response(res, 500, serde_json::json!({"ok": false, "error": error.to_string()})),
+            Err(error) => json_response(
+                res,
+                500,
+                serde_json::json!({"ok": false, "error": error.to_string()}),
+            ),
         }
     });
 }

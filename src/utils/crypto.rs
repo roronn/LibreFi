@@ -1,6 +1,6 @@
 use aes_gcm::{
-    aead::{Aead, KeyInit},
     Aes256Gcm, Key, Nonce,
+    aead::{Aead, KeyInit},
 };
 
 /// Encrypts UTF-8 plaintext as [12-byte nonce + AES-256-GCM ciphertext].
@@ -70,8 +70,7 @@ pub fn vendo_auth_proof(
     vendo_id: &str,
     challenge: &[u8; 32],
 ) -> Result<[u8; 32], String> {
-    let id_len = u32::try_from(vendo_id.len())
-        .map_err(|_| "Vendo ID is too long".to_string())?;
+    let id_len = u32::try_from(vendo_id.len()).map_err(|_| "Vendo ID is too long".to_string())?;
 
     let mut mac = <HmacSha256 as hmac::digest::KeyInit>::new_from_slice(verifier)
         .map_err(|_| "Invalid authentication verifier".to_string())?;
@@ -116,8 +115,7 @@ pub fn derive_vendo_session_key(
     vendo_id: &str,
     challenge: &[u8; 32],
 ) -> Result<[u8; 32], String> {
-    let id_len = u32::try_from(vendo_id.len())
-        .map_err(|_| "Vendo ID is too long".to_string())?;
+    let id_len = u32::try_from(vendo_id.len()).map_err(|_| "Vendo ID is too long".to_string())?;
 
     let mut mac = <HmacSha256 as hmac::digest::KeyInit>::new_from_slice(verifier)
         .map_err(|_| "Invalid authentication verifier".to_string())?;
@@ -153,7 +151,8 @@ mod vendo_crypto_tests {
 
         assert_eq!(encrypted.len(), 36, "Unexpected encrypted payload length");
         assert_eq!(
-            decrypt_payload(&encrypted, &key).expect("Rust AES-GCM must decrypt fixed browser vector"),
+            decrypt_payload(&encrypted, &key)
+                .expect("Rust AES-GCM must decrypt fixed browser vector"),
             r#"{"id":1}"#
         );
     }
@@ -229,17 +228,9 @@ mod vendo_crypto_tests {
         let verifier = [7u8; 32];
         let challenge = [9u8; 32];
 
-        let first = derive_vendo_session_key(
-            &verifier,
-            "vendo-001",
-            &challenge
-        ).unwrap();
+        let first = derive_vendo_session_key(&verifier, "vendo-001", &challenge).unwrap();
 
-        let second = derive_vendo_session_key(
-            &verifier,
-            "vendo-001",
-            &challenge
-        ).unwrap();
+        let second = derive_vendo_session_key(&verifier, "vendo-001", &challenge).unwrap();
 
         assert_eq!(first, second);
     }
@@ -249,23 +240,12 @@ mod vendo_crypto_tests {
         let verifier = [7u8; 32];
         let challenge = [9u8; 32];
 
-        let original = derive_vendo_session_key(
-            &verifier,
-            "vendo-001",
-            &challenge
-        ).unwrap();
+        let original = derive_vendo_session_key(&verifier, "vendo-001", &challenge).unwrap();
 
-        let changed_challenge = derive_vendo_session_key(
-            &verifier,
-            "vendo-001",
-            &[10u8; 32]
-        ).unwrap();
+        let changed_challenge =
+            derive_vendo_session_key(&verifier, "vendo-001", &[10u8; 32]).unwrap();
 
-        let changed_vendo = derive_vendo_session_key(
-            &verifier,
-            "vendo-002",
-            &challenge
-        ).unwrap();
+        let changed_vendo = derive_vendo_session_key(&verifier, "vendo-002", &challenge).unwrap();
 
         assert_ne!(original, changed_challenge);
         assert_ne!(original, changed_vendo);
@@ -277,17 +257,9 @@ mod vendo_crypto_tests {
         let verifier = [7u8; 32];
         let challenge = [9u8; 32];
 
-        let proof = vendo_auth_proof(
-            &verifier,
-            "vendo-001",
-            &challenge
-        ).unwrap();
+        let proof = vendo_auth_proof(&verifier, "vendo-001", &challenge).unwrap();
 
-        let session_key = derive_vendo_session_key(
-            &verifier,
-            "vendo-001",
-            &challenge
-        ).unwrap();
+        let session_key = derive_vendo_session_key(&verifier, "vendo-001", &challenge).unwrap();
 
         assert_ne!(proof, session_key);
     }

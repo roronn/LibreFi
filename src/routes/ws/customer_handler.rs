@@ -3,14 +3,14 @@ use axum::{
     response::IntoResponse,
 };
 use serde::Deserialize;
-use serde_json::{json, Value};
-use tokio::time::{timeout, Duration};
+use serde_json::{Value, json};
+use tokio::time::{Duration, timeout};
 
 use crate::utils::db::{
-    find_session_by_browser_token, get_session, get_vendo,
+    Vendo, find_session_by_browser_token, get_session, get_vendo,
     get_vendo_reservation_for_session, list_available_vendos,
     mark_vendo_reservation_closing_for_session, reserve_vendo_for_customer_session,
-    set_session_wifi_connected, Vendo,
+    set_session_wifi_connected,
 };
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -23,7 +23,6 @@ struct CustomerMessage {
     value: Option<Value>,
     vendo_id: Option<String>,
 }
-
 
 fn unregister_customer_and_update_connectivity(session_id: &str, connection_id: u64) {
     if crate::routes::ws::state::unregister_customer_connection(session_id, connection_id) {
@@ -98,9 +97,11 @@ async fn restore_existing_vendo_reservation(
     socket: &mut WebSocket,
     session_id: &str,
 ) -> Result<bool, ()> {
-    let assignment = existing_vendo_assignment(session_id).map_err(|error| {
-        eprintln!("Failed to restore customer vendo reservation: {}", error);
-    }).map_err(|_| ())?;
+    let assignment = existing_vendo_assignment(session_id)
+        .map_err(|error| {
+            eprintln!("Failed to restore customer vendo reservation: {}", error);
+        })
+        .map_err(|_| ())?;
 
     match assignment {
         Some(message) => {
@@ -112,39 +113,68 @@ async fn restore_existing_vendo_reservation(
 }
 
 async fn send_vendo_options(socket: &mut WebSocket, session_id: &str) -> Result<(), ()> {
-    let available = list_available_vendos().map_err(|error| {
-        eprintln!("Failed to list available vendos: {}", error);
-    }).map_err(|_| ())?;
+    let available = list_available_vendos()
+        .map_err(|error| {
+            eprintln!("Failed to list available vendos: {}", error);
+        })
+        .map_err(|_| ())?;
 
     match plan_vendo_discovery(available) {
-        VendoDiscoveryPlan::NoneAvailable => send_json(socket, json!({
-            "type": "VENDO_OPTIONS",
-            "available": [],
-        })).await,
+        VendoDiscoveryPlan::NoneAvailable => {
+            send_json(
+                socket,
+                json!({
+                    "type": "VENDO_OPTIONS",
+                    "available": [],
+                }),
+            )
+            .await
+        }
         VendoDiscoveryPlan::AutoAssign(vendo) => {
             match reserve_vendo_for_customer_session(&vendo.vendo_id, session_id) {
-                Ok(reservation) => send_json(socket, json!({
-                    "type": "VENDO_ASSIGNED",
-                    "vendo_id": reservation.vendo_id,
-                    "vendo_name": vendo.name,
-                })).await,
-                Err(error) => send_json(socket, json!({
-                    "type": "VENDO_ASSIGNMENT_FAILED",
-                    "reason": error,
-                })).await,
+                Ok(reservation) => {
+                    send_json(
+                        socket,
+                        json!({
+                            "type": "VENDO_ASSIGNED",
+                            "vendo_id": reservation.vendo_id,
+                            "vendo_name": vendo.name,
+                        }),
+                    )
+                    .await
+                }
+                Err(error) => {
+                    send_json(
+                        socket,
+                        json!({
+                            "type": "VENDO_ASSIGNMENT_FAILED",
+                            "reason": error,
+                        }),
+                    )
+                    .await
+                }
             }
         }
         VendoDiscoveryPlan::Choose(available) => {
-            let choices: Vec<Value> = available.iter().map(|vendo| json!({
-                "vendo_id": vendo.vendo_id,
-                "name": vendo.name,
-            })).collect();
+            let choices: Vec<Value> = available
+                .iter()
+                .map(|vendo| {
+                    json!({
+                        "vendo_id": vendo.vendo_id,
+                        "name": vendo.name,
+                    })
+                })
+                .collect();
 
-            send_json(socket, json!({
-                "type": "VENDO_OPTIONS",
-                "prompt": "Want to choose another vendo?",
-                "available": choices,
-            })).await
+            send_json(
+                socket,
+                json!({
+                    "type": "VENDO_OPTIONS",
+                    "prompt": "Want to choose another vendo?",
+                    "available": choices,
+                }),
+            )
+            .await
         }
     }
 }
@@ -213,10 +243,16 @@ async fn handle_customer_socket(mut socket: WebSocket) {
         }
     }
 
-    if send_json(&mut socket, json!({
-        "type": "CUSTOMER_AUTH_OK",
-        "status": "ok",
-    })).await.is_err() {
+    if send_json(
+        &mut socket,
+        json!({
+            "type": "CUSTOMER_AUTH_OK",
+            "status": "ok",
+        }),
+    )
+    .await
+    .is_err()
+    {
         unregister_customer_and_update_connectivity(&session_id, connection_id);
         return;
     }
@@ -378,7 +414,9 @@ async fn handle_customer_socket(mut socket: WebSocket) {
 
 #[cfg(test)]
 mod tests {
-    use super::{existing_vendo_assignment, plan_vendo_discovery, valid_browser_token, VendoDiscoveryPlan};
+    use super::{
+        VendoDiscoveryPlan, existing_vendo_assignment, plan_vendo_discovery, valid_browser_token,
+    };
     use crate::utils::db::Vendo;
 
     fn test_vendo(id: &str) -> Vendo {
@@ -393,14 +431,14 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn customer_websocket_disconnect_and_reconnect_persist_wifi_state() {
         use crate::utils::db::{
-            create_session, current_timestamp, generate_browser_token, generate_secure_id,
-            get_session, init_test_db_once, Session,
+            Session, create_session, current_timestamp, generate_browser_token, generate_secure_id,
+            get_session, init_test_db_once,
         };
         use axum::routing::get;
         use std::sync::mpsc;
         use std::thread;
         use tokio::net::TcpListener;
-        use tokio::time::{sleep, Duration};
+        use tokio::time::{Duration, sleep};
         use tungstenite::Message;
 
         fn start_client(
@@ -452,10 +490,7 @@ mod tests {
             (ready_rx, close_tx, handle)
         }
 
-        async fn wait_for_connectivity(
-            session_id: &str,
-            connected: bool,
-        ) -> Session {
+        async fn wait_for_connectivity(session_id: &str, connected: bool) -> Session {
             for _ in 0..100 {
                 if let Some(session) = get_session(session_id).unwrap() {
                     if session.wifi_connected == connected {
@@ -493,14 +528,11 @@ mod tests {
         let url = format!("ws://{address}/ws");
 
         // Initial browser connection must mark the persisted session online.
-        let (ready_rx, close_tx, first_client) =
-            start_client(url.clone(), browser_token.clone());
-        tokio::task::spawn_blocking(move || {
-            ready_rx.recv_timeout(Duration::from_secs(5)).unwrap()
-        })
-        .await
-        .unwrap()
-        .unwrap();
+        let (ready_rx, close_tx, first_client) = start_client(url.clone(), browser_token.clone());
+        tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .await
+            .unwrap()
+            .unwrap();
         let connected = wait_for_connectivity(&session_id, true).await;
         assert!(connected.disconnected_at.is_none());
 
@@ -512,14 +544,11 @@ mod tests {
 
         // Reusing the same browser token must restore connectivity and clear
         // the old grace-period timestamp.
-        let (ready_rx, close_tx, second_client) =
-            start_client(url, browser_token);
-        tokio::task::spawn_blocking(move || {
-            ready_rx.recv_timeout(Duration::from_secs(5)).unwrap()
-        })
-        .await
-        .unwrap()
-        .unwrap();
+        let (ready_rx, close_tx, second_client) = start_client(url, browser_token);
+        tokio::task::spawn_blocking(move || ready_rx.recv_timeout(Duration::from_secs(5)).unwrap())
+            .await
+            .unwrap()
+            .unwrap();
         let reconnected = wait_for_connectivity(&session_id, true).await;
         assert!(reconnected.disconnected_at.is_none());
 
@@ -532,15 +561,13 @@ mod tests {
     #[test]
     fn customer_reconnect_restores_its_existing_vendo_reservation() {
         use crate::utils::db::{
-            create_session, init_test_db_once, register_vendo,
-            reserve_vendo_for_customer_session,
+            create_session, init_test_db_once, register_vendo, reserve_vendo_for_customer_session,
         };
 
         init_test_db_once();
 
         let (vendo, _credential) = register_vendo("Reconnect Test Vendo").unwrap();
-        let _generation =
-            crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
+        let _generation = crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
 
         let session_id = format!("reconnect-session-{}", vendo.vendo_id);
         let session = crate::utils::db::Session::new(
@@ -556,8 +583,7 @@ mod tests {
         )
         .unwrap();
 
-        let reservation =
-            reserve_vendo_for_customer_session(&vendo.vendo_id, &session_id).unwrap();
+        let reservation = reserve_vendo_for_customer_session(&vendo.vendo_id, &session_id).unwrap();
 
         let assignment = existing_vendo_assignment(&session_id)
             .unwrap()
@@ -567,26 +593,22 @@ mod tests {
         assert_eq!(assignment["vendo_id"], reservation.vendo_id);
         assert_eq!(assignment["vendo_name"], vendo.name);
 
-        assert!(
-            crate::routes::ws::state::unregister_vendo_connection(
-                &vendo.vendo_id,
-                _generation,
-            )
-        );
+        assert!(crate::routes::ws::state::unregister_vendo_connection(
+            &vendo.vendo_id,
+            _generation,
+        ));
     }
 
     #[test]
     fn customer_reconnect_restores_reservation_when_vendo_is_offline() {
         use crate::utils::db::{
-            create_session, init_test_db_once, register_vendo,
-            reserve_vendo_for_customer_session,
+            create_session, init_test_db_once, register_vendo, reserve_vendo_for_customer_session,
         };
 
         init_test_db_once();
 
         let (vendo, _credential) = register_vendo("Offline Reconnect Test Vendo").unwrap();
-        let generation =
-            crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
+        let generation = crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
 
         let session_id = format!("offline-reconnect-session-{}", vendo.vendo_id);
         let session = crate::utils::db::Session::new(
@@ -602,8 +624,7 @@ mod tests {
         )
         .unwrap();
 
-        let reservation =
-            reserve_vendo_for_customer_session(&vendo.vendo_id, &session_id).unwrap();
+        let reservation = reserve_vendo_for_customer_session(&vendo.vendo_id, &session_id).unwrap();
 
         assert!(crate::routes::ws::state::unregister_vendo_connection(
             &vendo.vendo_id,
@@ -649,8 +670,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn stress_test_100_concurrent_customer_websocket_connections() {
         use crate::utils::db::{
-            create_session, current_timestamp, generate_browser_token, generate_secure_id,
-            init_test_db_once, Session,
+            Session, create_session, current_timestamp, generate_browser_token, generate_secure_id,
+            init_test_db_once,
         };
         use axum::routing::get;
         use std::sync::{Arc, Barrier, mpsc};
@@ -732,7 +753,9 @@ mod tests {
             match result_rx.recv_timeout(std::time::Duration::from_secs(30)) {
                 Ok((index, Ok(()))) => {}
                 Ok((index, Err(error))) => failures.push(format!("Customer {index}: {error}")),
-                Err(error) => failures.push(format!("Timed out waiting for customer result: {error}")),
+                Err(error) => {
+                    failures.push(format!("Timed out waiting for customer result: {error}"))
+                }
             }
         }
 
@@ -755,10 +778,7 @@ mod tests {
 
     #[test]
     fn customer_vendo_discovery_offers_a_choice_when_multiple_are_available() {
-        match plan_vendo_discovery(vec![
-            test_vendo("vendo-one"),
-            test_vendo("vendo-two"),
-        ]) {
+        match plan_vendo_discovery(vec![test_vendo("vendo-one"), test_vendo("vendo-two")]) {
             VendoDiscoveryPlan::Choose(vendos) => {
                 assert_eq!(vendos.len(), 2);
                 assert_eq!(vendos[0].vendo_id, "vendo-one");

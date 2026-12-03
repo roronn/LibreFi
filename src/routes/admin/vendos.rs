@@ -1,9 +1,9 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    delete_vendo, get_vendo_auth_verifier, list_vendos, register_vendo, rename_vendo,
-    revoke_vendo_credential, rotate_vendo_credential, set_vendo_enabled,
-    get_vendo_coin_value_per_pulse, set_vendo_coin_value_per_pulse,
-    get_vendo_coin_settings, set_vendo_coin_settings, VendoCoinSettings,
+    VendoCoinSettings, delete_vendo, get_vendo_auth_verifier, get_vendo_coin_settings,
+    get_vendo_coin_value_per_pulse, list_vendos, register_vendo, rename_vendo,
+    revoke_vendo_credential, rotate_vendo_credential, set_vendo_coin_settings,
+    set_vendo_coin_value_per_pulse, set_vendo_enabled,
 };
 use serde::{Deserialize, Serialize};
 
@@ -158,16 +158,23 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match crate::routes::ws::state::mutate_vendo_connection(
-            &payload.vendo_id,
-            || delete_vendo(&payload.vendo_id),
-        ) {
+        match crate::routes::ws::state::mutate_vendo_connection(&payload.vendo_id, || {
+            delete_vendo(&payload.vendo_id)
+        }) {
             Ok(()) => {
-                json_response(res, 200, serde_json::json!({"ok": true, "vendo_id": payload.vendo_id}));
+                json_response(
+                    res,
+                    200,
+                    serde_json::json!({"ok": true, "vendo_id": payload.vendo_id}),
+                );
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -209,7 +216,11 @@ pub fn handle_vendos(server: &mut Server) {
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 400 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -226,7 +237,11 @@ pub fn handle_vendos(server: &mut Server) {
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -240,16 +255,24 @@ pub fn handle_vendos(server: &mut Server) {
 
         match set_vendo_coin_value_per_pulse(&payload.vendo_id, payload.coin_value_per_pulse) {
             Ok(value) => {
-                json_response(res, 200, serde_json::json!({
-                    "ok": true,
-                    "vendo_id": payload.vendo_id,
-                    "coin_value_per_pulse": value,
-                    "applies": "next_reservation",
-                }));
+                json_response(
+                    res,
+                    200,
+                    serde_json::json!({
+                        "ok": true,
+                        "vendo_id": payload.vendo_id,
+                        "coin_value_per_pulse": value,
+                        "applies": "next_reservation",
+                    }),
+                );
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 400 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -267,18 +290,26 @@ pub fn handle_vendos(server: &mut Server) {
         };
         match set_vendo_coin_settings(&payload.vendo_id, settings) {
             Ok(saved) => {
-                json_response(res, 200, serde_json::json!({
-                    "ok": true,
-                    "vendo_id": payload.vendo_id,
-                    "coin_value_per_pulse": saved.coin_value_per_pulse,
-                    "pulse_debounce_ms": saved.pulse_debounce_ms,
-                    "pulse_batch_delay_ms": saved.pulse_batch_delay_ms,
-                    "applies": "next_reservation",
-                }));
+                json_response(
+                    res,
+                    200,
+                    serde_json::json!({
+                        "ok": true,
+                        "vendo_id": payload.vendo_id,
+                        "coin_value_per_pulse": saved.coin_value_per_pulse,
+                        "pulse_debounce_ms": saved.pulse_debounce_ms,
+                        "pulse_batch_delay_ms": saved.pulse_batch_delay_ms,
+                        "applies": "next_reservation",
+                    }),
+                );
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 400 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -289,10 +320,9 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match crate::routes::ws::state::mutate_vendo_connection(
-            &payload.vendo_id,
-            || rotate_vendo_credential(&payload.vendo_id),
-        ) {
+        match crate::routes::ws::state::mutate_vendo_connection(&payload.vendo_id, || {
+            rotate_vendo_credential(&payload.vendo_id)
+        }) {
             Ok(credential) => {
                 json_response(
                     res,
@@ -306,8 +336,16 @@ pub fn handle_vendos(server: &mut Server) {
                 );
             }
             Err(error) => {
-                let status = if error == "Vendo credential not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                let status = if error == "Vendo credential not found" {
+                    404
+                } else {
+                    500
+                };
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });
@@ -318,10 +356,9 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         };
 
-        match crate::routes::ws::state::mutate_vendo_connection(
-            &payload.vendo_id,
-            || revoke_vendo_credential(&payload.vendo_id),
-        ) {
+        match crate::routes::ws::state::mutate_vendo_connection(&payload.vendo_id, || {
+            revoke_vendo_credential(&payload.vendo_id)
+        }) {
             Ok(()) => {
                 json_response(
                     res,
@@ -330,8 +367,16 @@ pub fn handle_vendos(server: &mut Server) {
                 );
             }
             Err(error) => {
-                let status = if error == "Vendo credential not found" { 404 } else { 500 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                let status = if error == "Vendo credential not found" {
+                    404
+                } else {
+                    500
+                };
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });

@@ -1635,6 +1635,62 @@ pub fn get_session(session_id: &str) -> Result<Option<Session>, String> {
     }
 }
 
+/// Returns customer sessions for gateway-side traffic monitoring.
+pub fn list_customer_sessions() -> Result<Vec<(String, Session)>, String> {
+    let db = get_db();
+    let read_txn = db.begin_read().map_err(|error| error.to_string())?;
+    let table = read_txn
+        .open_table(SESSIONS_TABLE)
+        .map_err(|error| error.to_string())?;
+
+    table
+        .iter()
+        .map_err(|error| error.to_string())?
+        .map(|entry| {
+            let (key, value) = entry.map_err(|error| error.to_string())?;
+            let session =
+                serde_json::from_str::<Session>(value.value()).map_err(|error| error.to_string())?;
+            Ok((key.value().to_string(), session))
+        })
+        .collect()
+}
+
+/// Refreshes the observed LAN address after an authenticated customer request.
+/// The IP is a traffic-monitoring hint, never an identity credential.
+pub fn update_customer_session_ip(session_id: &str, ip: &str) -> Result<(), String> {
+    let Ok(parsed_ip) = ip.parse::<std::net::Ipv4Addr>() else {
+        return Ok(());
+    };
+
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let mut session = {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        let value = sessions
+            .get(session_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Customer session not found".to_string())?;
+        serde_json::from_str::<Session>(value.value()).map_err(|error| error.to_string())?
+    };
+    let current_ip = session.ip.parse::<std::net::Ipv4Addr>().ok();
+    if current_ip == Some(parsed_ip) {
+        return Ok(());
+    }
+    session.ip = parsed_ip.to_string();
+    let json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
+    {
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .insert(session_id, json.as_str())
+            .map_err(|error| error.to_string())?;
+    }
+    write_txn.commit().map_err(|error| error.to_string())
+}
+
 /// Permanently deletes one customer session and revokes all credentials tied to it.
 pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
     let db = get_db();

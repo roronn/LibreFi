@@ -53,7 +53,7 @@ pub fn configured_settings() -> WifiDetectionSettings {
             .ok()
             .flatten()
             .and_then(|value| value.value().parse::<u64>().ok())
-            .filter(|value| (*min..=*max).contains(value))
+            .filter(|value| (min..=max).contains(value))
             .unwrap_or(default)
     };
 

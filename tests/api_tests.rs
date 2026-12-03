@@ -1,3 +1,4 @@
+use std::net::Ipv4Addr;
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 use std::sync::OnceLock;
@@ -209,9 +210,59 @@ fn test_sales_monitoring_monthly_report() {
 #[test]
 fn test_external_access_point_registry_lifecycle() {
     let base_url = format!("{BASE_URL}/api/admin/access-points");
+
+    let network_payload = query_payload(json!({"action": "get"}));
+    let network_url = format!(
+        "{BASE_URL}/api/admin/network?payload={}",
+        query_string(&network_payload)
+    );
+    let network: Value = admin_get(&network_url)
+        .expect("Failed to load LAN settings for access point test")
+        .into_json()
+        .expect("Invalid LAN settings response");
+    let gateway: Ipv4Addr = network["portal_ip"]
+        .as_str()
+        .expect("Missing portal IP")
+        .parse()
+        .expect("Invalid portal IP");
+    let netmask: Ipv4Addr = network["lan_netmask"]
+        .as_str()
+        .expect("Missing LAN netmask")
+        .parse()
+        .expect("Invalid LAN netmask");
+    let mask_bits = u32::from(netmask);
+    let network_bits = u32::from(gateway) & mask_bits;
+    let broadcast_bits = network_bits | !mask_bits;
+
+    let list_payload = query_payload(json!({"action": "get"}));
+    let list_url = format!("{base_url}?payload={}", query_string(&list_payload));
+    let initial_list: Value = admin_get(&list_url)
+        .expect("Failed to list existing access points")
+        .into_json()
+        .expect("Invalid access point list");
+    let mut used_ips: Vec<String> = initial_list["access_points"]
+        .as_array()
+        .expect("Access point list is not an array")
+        .iter()
+        .filter_map(|item| item["ip"].as_str().map(str::to_string))
+        .collect();
+
+    let find_unused_ip = |used: &[String]| {
+        (network_bits.saturating_add(1)..broadcast_bits).find_map(|bits| {
+            let candidate = Ipv4Addr::from(bits).to_string();
+            if candidate != gateway.to_string() && !used.iter().any(|ip| ip == &candidate) {
+                Some(candidate)
+            } else {
+                None
+            }
+        })
+    };
+
+    let create_ip = find_unused_ip(&used_ips)
+        .expect("No unused host IP available for access point test");
     let created = admin_post(&base_url, json!({
         "name": format!("AP Test {}", rand::random::<u32>()),
-        "ip": "10.0.0.2",
+        "ip": create_ip,
         "location": "Test room",
         "enabled": true
     })).expect("Failed to register external access point");
@@ -220,25 +271,26 @@ fn test_external_access_point_registry_lifecycle() {
     let ap_id = created_json["access_point"]["ap_id"].as_str()
         .expect("Missing access point ID").to_string();
 
-    let list_payload = query_payload(json!({"action": "get"}));
-    let list_url = format!("{base_url}?payload={}", query_string(&list_payload));
     let listed: Value = admin_get(&list_url).expect("Failed to list access points")
         .into_json().expect("Invalid access point list");
     assert!(listed["access_points"].as_array().unwrap()
-        .iter().any(|item| item["ap_id"] == ap_id && item["ip"] == "10.0.0.2"));
+        .iter().any(|item| item["ap_id"] == ap_id && item["ip"] == create_ip));
 
     let duplicate = admin_post(&base_url, json!({
         "name": "Duplicate AP",
-        "ip": "10.0.0.2",
+        "ip": create_ip,
         "location": "",
         "enabled": true
     }));
     assert!(matches!(duplicate, Err(ureq::Error::Status(409, _))));
 
+    used_ips.push(create_ip);
+    let update_ip = find_unused_ip(&used_ips)
+        .expect("No second unused host IP available for access point update test");
     let updated = admin_put(&base_url, json!({
         "ap_id": ap_id,
         "name": "Updated AP",
-        "ip": "10.0.0.3",
+        "ip": update_ip,
         "location": "Second floor",
         "enabled": false
     })).expect("Failed to update access point");
@@ -250,7 +302,6 @@ fn test_external_access_point_registry_lifecycle() {
     let deleted_json: Value = deleted.into_json().expect("Invalid access point deletion response");
     assert_eq!(deleted_json["deleted"], true);
 }
-
 #[test]
 fn test_network_settings_validation_and_persistence() {
     let base_url = format!("{BASE_URL}/api/admin/network");

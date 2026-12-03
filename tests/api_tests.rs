@@ -1,9 +1,17 @@
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use serde_json::{Value, json};
 use std::net::Ipv4Addr;
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 const BASE_URL: &str = "http://127.0.0.1:8080";
+
+// These tests share one running server and database. Serialize them so tests
+// that change persistent network settings cannot interfere with other requests.
+static API_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn api_test_guard() -> MutexGuard<'static, ()> {
+    API_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn admin_cookie() -> &'static str {
     static COOKIE: OnceLock<String> = OnceLock::new();
@@ -50,6 +58,7 @@ fn query_string(payload: &str) -> String {
 
 #[test]
 fn test_get_dashboard() {
+    let _guard = api_test_guard();
     let payload = query_payload(json!({"id": 1}));
     let url = format!("{BASE_URL}/api/admin/dashboard?payload={}", query_string(&payload));
     let response = admin_get(&url).expect("Failed to reach dashboard endpoint");
@@ -58,6 +67,7 @@ fn test_get_dashboard() {
 
 #[test]
 fn test_rates_crud() {
+    let _guard = api_test_guard();
     let url = format!("{BASE_URL}/api/admin/rates");
     let post_res = admin_post(&url, json!({"price": 10.0, "time": 3600}))
         .expect("Failed to POST rate");
@@ -73,6 +83,7 @@ fn test_rates_crud() {
 
 #[test]
 fn test_get_users() {
+    let _guard = api_test_guard();
     let payload = query_payload(json!({"id": 1}));
     let url = format!("{BASE_URL}/api/admin/users?payload={}", query_string(&payload));
     let response = admin_get(&url).expect("Failed to GET users");
@@ -81,6 +92,7 @@ fn test_get_users() {
 
 #[test]
 fn test_post_qos() {
+    let _guard = api_test_guard();
     let url = format!("{BASE_URL}/api/admin/qos");
     let _ = admin_post(&url, json!({
         "download": 10.0, "upload": 5.0,
@@ -90,6 +102,7 @@ fn test_post_qos() {
 
 #[test]
 fn test_post_wifi() {
+    let _guard = api_test_guard();
     let url = format!("{BASE_URL}/api/admin/wifi");
     let _ = admin_post(&url, json!({
         "ssid_2g": "TestWiFi_2G", "key_2g": "testpassword",
@@ -100,6 +113,7 @@ fn test_post_wifi() {
 
 #[test]
 fn test_vouchers() {
+    let _guard = api_test_guard();
     let payload = query_payload(json!({"id": 1}));
     let url = format!("{BASE_URL}/api/admin/vouchers?payload={}", query_string(&payload));
     let _ = admin_get(&url);
@@ -125,6 +139,7 @@ fn test_vouchers() {
 
 #[test]
 fn test_admin_api_requires_login() {
+    let _guard = api_test_guard();
     let url = format!("{BASE_URL}/api/admin/dashboard");
     let result = ureq::get(&url).call();
     match result {
@@ -135,6 +150,7 @@ fn test_admin_api_requires_login() {
 
 #[test]
 fn test_admin_vendo_management_lifecycle() {
+    let _guard = api_test_guard();
     let base_url = format!("{BASE_URL}/api/admin/vendos");
     let create_response = admin_post(&base_url, json!({"name": format!("API Test Vendo {}", rand::random::<u32>())}))
         .expect("Failed to register vendo");
@@ -191,6 +207,7 @@ fn test_admin_vendo_management_lifecycle() {
 
 #[test]
 fn test_sales_monitoring_monthly_report() {
+    let _guard = api_test_guard();
     let payload = query_payload(json!({"id": 1}));
     let url = format!(
         "{BASE_URL}/api/admin/sales-monitoring?payload={}",
@@ -209,6 +226,7 @@ fn test_sales_monitoring_monthly_report() {
 
 #[test]
 fn test_external_access_point_registry_lifecycle() {
+    let _guard = api_test_guard();
     let base_url = format!("{BASE_URL}/api/admin/access-points");
 
     let network_payload = query_payload(json!({"action": "get"}));
@@ -317,6 +335,7 @@ fn test_external_access_point_registry_lifecycle() {
 
 #[test]
 fn test_network_settings_validation_and_persistence() {
+    let _guard = api_test_guard();
     let base_url = format!("{BASE_URL}/api/admin/network");
     let get_payload = query_payload(json!({"action": "get"}));
     let get_url = format!("{base_url}?payload={}", query_string(&get_payload));
@@ -371,6 +390,7 @@ fn test_network_settings_validation_and_persistence() {
 
 #[test]
 fn test_system_health_report_requires_admin_and_returns_metrics() {
+    let _guard = api_test_guard();
     let unauthenticated = ureq::get(&format!("{BASE_URL}/api/admin/system-health")).call();
     assert!(matches!(unauthenticated, Err(ureq::Error::Status(401, _))));
 

@@ -118,6 +118,71 @@ function User() {
     }, [init]);
 
     useEffect(() => {
+        const browserToken = user?.browser_token;
+        if (!browserToken || !/^[0-9a-fA-F]{64}$/.test(browserToken)) return;
+
+        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const socketUrl = `${protocol}//${window.location.host}/ws/session`;
+        let socket: WebSocket | null = null;
+        let reconnectTimer: number | null = null;
+        let pingTimer: number | null = null;
+        let stopped = false;
+        let reconnectDelay = 1000;
+
+        const clearPing = () => {
+            if (pingTimer !== null) {
+                window.clearInterval(pingTimer);
+                pingTimer = null;
+            }
+        };
+
+        const connect = () => {
+            if (stopped) return;
+
+            socket = new WebSocket(socketUrl);
+
+            socket.onopen = () => {
+                reconnectDelay = 1000;
+                socket?.send(JSON.stringify({
+                    type: "ACK",
+                    value: browserToken
+                }));
+
+                clearPing();
+                pingTimer = window.setInterval(() => {
+                    if (socket?.readyState === WebSocket.OPEN) {
+                        socket.send(JSON.stringify({ type: "ping" }));
+                    }
+                }, 20000);
+            };
+
+            socket.onclose = () => {
+                clearPing();
+                if (stopped) return;
+
+                reconnectTimer = window.setTimeout(connect, reconnectDelay);
+                reconnectDelay = Math.min(reconnectDelay * 2, 10000);
+            };
+
+            socket.onerror = () => {
+                socket?.close();
+            };
+        };
+
+        connect();
+
+        return () => {
+            stopped = true;
+            clearPing();
+            if (reconnectTimer !== null) {
+                window.clearTimeout(reconnectTimer);
+            }
+            socket?.close();
+        };
+    }, [user?.browser_token]);
+
+
+    useEffect(() => {
         (async () => {
             if (user && user.paused) {
                 setStatus("Paused");

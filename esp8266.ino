@@ -855,7 +855,8 @@ void manageNetwork() {
     return;
   }
 
-  if (activeNetwork == ActiveNetwork::ETHERNET) {
+  const bool ethernetWasActive = activeNetwork == ActiveNetwork::ETHERNET;
+  if (ethernetWasActive) {
     markNetworkChanged(ActiveNetwork::NONE);
   }
 
@@ -863,8 +864,7 @@ void manageNetwork() {
   // later, start the Wi-Fi fallback immediately.
   const bool ethernetStartupExpired =
       (uint32_t)(now - networkStartedAt) >= ETHERNET_STARTUP_GRACE_MS;
-  if (!wifiStarted &&
-      (ethernetStartupExpired || activeNetwork != ActiveNetwork::ETHERNET)) {
+  if (!wifiStarted && (ethernetStartupExpired || ethernetWasActive)) {
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASS);
     wifiStarted = true;

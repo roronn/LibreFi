@@ -145,6 +145,9 @@ impl Session {
 
     pub fn add_credit(&mut self, seconds: u64, now: u64, validity_enabled: bool) {
         if seconds == 0 { return; }
+        // Account for time elapsed on existing credits before adding this one.
+        // Otherwise resetting last_accounted_at below can give the session free time.
+        self.settle(now);
         // Grandfather pre-feature balances rather than starting their validity clock now.
         if self.credits.is_empty() && self.remaining_seconds > 0 {
             self.credits.push(SessionCredit { remaining_seconds: self.remaining_seconds, credited_at: now, expires_at: None });

@@ -33,6 +33,35 @@ fn default_upstream_dns() -> Vec<String> {
 }
 
 pub fn handle_network(server: &mut Server) {
+
+    server.get("/api/admin/credit-validity-settings", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status; res.body = body; res.content_type = "application/json".to_string(); return;
+        }
+        let enabled = crate::utils::db::credit_validity_enabled();
+        res.status = 200;
+        res.body = serde_json::to_vec(&json!({"enabled": enabled})).unwrap();
+        res.content_type = "application/json".to_string();
+    });
+    server.post("/api/admin/credit-validity-settings", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status; res.body = body; res.content_type = "application/json".to_string(); return;
+        }
+        let value: serde_json::Value = match serde_json::from_slice(&req.body) {
+            Ok(value) => value,
+            Err(_) => { res.status = 400; res.body = b"{\"error\":\"Invalid credit validity settings\"}".to_vec(); res.content_type = "application/json".to_string(); return; }
+        };
+        let Some(enabled) = value.get("enabled").and_then(|value| value.as_bool()) else {
+            res.status = 400; res.body = b"{\"error\":\"Enabled must be true or false\"}".to_vec(); res.content_type = "application/json".to_string(); return;
+        };
+        if let Err(error) = crate::utils::db::set_credit_validity_enabled(enabled) {
+            res.status = 500;
+            res.body = serde_json::to_vec(&json!({"error": error})).unwrap_or_else(|_| b"{\"error\":\"Unable to save credit validity settings\"}".to_vec());
+            res.content_type = "application/json".to_string();
+            return;
+        }
+        res.status = 200; res.body = b"{\"ok\":true}".to_vec(); res.content_type = "application/json".to_string();
+    });
     server.get("/api/admin/session-settings", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) { res.status = status; res.body = body; res.content_type = "application/json".to_string(); return; }
         let mut seconds = 420u64;

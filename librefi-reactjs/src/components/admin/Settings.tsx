@@ -21,6 +21,8 @@ export default function AdminSettings() {
     const [loadingNetwork, setLoadingNetwork] = useState(false);
     const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
     const [loadingSessionSettings, setLoadingSessionSettings] = useState(false);
+    const [creditValidityEnabled, setCreditValidityEnabled] = useState(false);
+    const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
 
     const [loadingQos, setLoadingQos] = useState(false);
@@ -63,6 +65,12 @@ export default function AdminSettings() {
                 wan_iface: data.wan_iface || "",
                 max_dhcp_clients: data.max_dhcp_clients || 150
             });
+        }
+
+        const resCreditValidity = await fetch(`/api/admin/credit-validity-settings?payload=${encodeURIComponent(query)}`);
+        if (resCreditValidity.ok) {
+            const data = await resCreditValidity.json();
+            setCreditValidityEnabled(data.enabled === true);
         }
 
         const resSession = await fetch(`/api/admin/session-settings?payload=${encodeURIComponent(query)}`);
@@ -116,6 +124,24 @@ export default function AdminSettings() {
         } catch (error) {
             toast.error("Error", { position: "top-center", description: error instanceof Error ? error.message : "Failed to save customer session settings." });
         } finally { setLoadingSessionSettings(false); }
+    }
+
+
+    async function saveCreditValidity() {
+        setLoadingCreditValidity(true);
+        try {
+            const response = await fetch("/api/admin/credit-validity-settings", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ enabled: creditValidityEnabled })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Failed to save credit validity settings.");
+            toast.success("Saved", { position: "top-center", description: creditValidityEnabled
+                ? "Validity is enabled for new coin payments and voucher redemptions."
+                : "Validity is disabled. Existing and new credits will not expire by validity." });
+        } catch (error) {
+            toast.error("Error", { position: "top-center", description: error instanceof Error ? error.message : "Failed to save credit validity settings." });
+        } finally { setLoadingCreditValidity(false); }
     }
 
     async function saveQos() {
@@ -234,6 +260,20 @@ export default function AdminSettings() {
                     <p className="text-xs text-foreground/50">Allowed range: 420–3600 seconds (7–60 minutes).</p>
                 </div>
                 <div className="flex justify-end"><Button disabled={loadingSessionSettings} onClick={saveSessionSettings}>{loadingSessionSettings ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Session Settings</Button></div>
+            </div>
+
+
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
+                <div>
+                    <h2 className="text-lg font-semibold">Coin and Voucher Credit Validity</h2>
+                    <p className="text-sm text-foreground/60">When enabled, each coin payment and voucher redemption has its own validity period: 1.5 times the purchased time, with a minimum of 1 day. Validity starts when the credit is added to the customer session. Credit expiring soonest is used first.</p>
+                    <p className="text-xs text-foreground/50">Disabling validity clears existing credit deadlines and prevents new deadlines. This setting is off by default. Sales record retention is separate.</p>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                    <div><Label>Enable credit validity</Label><p className="text-xs text-foreground/50">{creditValidityEnabled ? "Enabled for new purchases" : "Disabled — coin and voucher credit does not expire by validity"}</p></div>
+                    <Switch checked={creditValidityEnabled} onCheckedChange={setCreditValidityEnabled} />
+                </div>
+                <div className="flex justify-end"><Button disabled={loadingCreditValidity} onClick={saveCreditValidity}>{loadingCreditValidity ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Credit Validity</Button></div>
             </div>
 
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">

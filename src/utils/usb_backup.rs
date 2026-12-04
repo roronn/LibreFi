@@ -178,13 +178,23 @@ fn create_backup_with_retention(prune: bool) -> Result<String, String> {
         return Err("A backup with this timestamp already exists; retry shortly".to_string());
     }
     let source_snapshot = get_db().begin_read().map_err(|e| e.to_string())?;
-    let destination_db = Database::create(&temp_path).map_err(|e| e.to_string())?;
-    let write_txn = destination_db.begin_write().map_err(|e| e.to_string())?;
+    let destination_db = match Database::create(&temp_path) {
+        Ok(db) => db,
+        Err(error) => { let _ = fs::remove_file(&temp_path); return Err(error.to_string()); }
+    };
+    let write_txn = match destination_db.begin_write() {
+        Ok(txn) => txn,
+        Err(error) => { drop(destination_db); let _ = fs::remove_file(&temp_path); return Err(error.to_string()); }
+    };
     if let Err(error) = copy_all_tables(&source_snapshot, &write_txn) {
         drop(write_txn); drop(destination_db); let _ = fs::remove_file(&temp_path);
         return Err(format!("Backup snapshot failed: {error}"));
     }
-    write_txn.commit().map_err(|e| e.to_string())?;
+    if let Err(error) = write_txn.commit() {
+        drop(destination_db);
+        let _ = fs::remove_file(&temp_path);
+        return Err(error.to_string());
+    }
     drop(source_snapshot); drop(destination_db);
     let validation = (|| -> Result<(), String> {
         let db = ReadOnlyDatabase::open(&temp_path).map_err(|e| e.to_string())?;

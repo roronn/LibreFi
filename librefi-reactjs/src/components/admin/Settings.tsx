@@ -297,7 +297,7 @@ export default function AdminSettings() {
                         ))}
                     </div>
                 )}
-                <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. The current USB's backup files are not overwritten by restore.</p>
+                <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. Restart LibreFi after restore so runtime session state reloads. The current USB's backup files are not overwritten by restore.</p>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>

@@ -64,7 +64,7 @@ pub fn handle_usb_backup(server: &mut Server) {
             respond(res, 400, json!({"error":"Select a backup file"})); return;
         };
         match usb_backup::restore_backup(filename) {
-            Ok(()) => respond(res, 200, json!({"ok":true,"message":"Database restored. Please sign in again if Admin requests it."})),
+            Ok(()) => respond(res, 200, json!({"ok":true,"message":"Database restored. Restart LibreFi before normal use so runtime session state reloads; Admin may also require sign-in."})),
             Err(error) => respond(res, 503, json!({"error":error})),
         }
     });

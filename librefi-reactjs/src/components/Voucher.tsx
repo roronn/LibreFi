@@ -32,17 +32,6 @@ function Voucher({
     const [recoveryStatus, setRecoveryStatus] = useState<boolean | null>(null);
     const [isCheckingRecovery, setIsCheckingRecovery] = useState(false);
 
-    function handleOpenChange(open: boolean) {
-        if (open === false) {
-            onOpenChange?.(false);
-        } else {
-            onOpenChange?.(true);
-        }
-        if (open !== undefined && open !== null && open !== isOpen && open !== (open ?? internalOpen)) {
-            setInternalOpen(open);
-        }
-    }
-
     useEffect(() => {
         if (!isOpen) return;
 

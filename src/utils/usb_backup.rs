@@ -258,7 +258,7 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
     let source_txn = source_db.begin_read().map_err(|e| e.to_string())?;
     macro_rules! validate { ($definition:expr) => {{
         let table = source_txn.open_table($definition).map_err(|e| format!("Backup is incompatible: {e}"))?;
-        let _ = table.iter().map_err(|e| e.to_string())?.count();
+        for item in table.iter().map_err(|e| e.to_string())? { let _ = item.map_err(|e| e.to_string())?; }
     }}; }
     validate!(USERS_TABLE); validate!(RATES_TABLE); validate!(VOUCHERS_TABLE); validate!(CONFIG_TABLE);
     validate!(ADMIN_AUTH_TABLE); validate!(ADMIN_SESSIONS_TABLE); validate!(SALES_TABLE);

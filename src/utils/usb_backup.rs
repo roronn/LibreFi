@@ -18,6 +18,26 @@ use std::{
 
 const ENABLED_KEY: &str = "usb_backup_enabled";
 const LAST_DAY_KEY_PREFIX: &str = "usb_backup_last_day_";
+const LAST_FAILED_DAY_KEY_PREFIX: &str = "usb_backup_last_failed_day_";
+const MAX_BACKUP_ATTEMPTS: u8 = 12;
+const RETRY_DELAYS_SECONDS: [u64; 12] = [10, 10, 30, 30, 60, 60, 300, 300, 300, 300, 300, 300];
+#[derive(Clone)]
+pub struct BackupStatus { pub active: bool, pub attempts: u8, pub failed: bool, pub message: String }
+static BACKUP_STATUS: Mutex<BackupStatus> = Mutex::new(BackupStatus {
+    active: false, attempts: 0, failed: false, message: "USB backup has not run yet".to_string()
+});
+fn update_status(active: bool, attempts: u8, failed: bool, message: String) {
+    if let Ok(mut status) = BACKUP_STATUS.lock() {
+        *status = BackupStatus { active, attempts, failed, message };
+    }
+}
+pub fn status() -> BackupStatus {
+    BACKUP_STATUS.lock().map(|s| s.clone()).unwrap_or(BackupStatus {
+        active: false, attempts: 0, failed: true, message: "USB backup status is unavailable".to_string()
+    })
+}
+fn last_failed_day_key(uuid: &str) -> String { format!("{LAST_FAILED_DAY_KEY_PREFIX}{uuid}") }
+
 fn last_day_key(uuid: &str) -> String { format!("{LAST_DAY_KEY_PREFIX}{uuid}") }
 const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
@@ -313,28 +333,75 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub fn start_scheduler() {
-    thread::spawn(|| {
-        let mut waiting_notice = false;
-        loop {
-            thread::sleep(Duration::from_secs(10));
-            if !enabled() { waiting_notice = false; continue; }
-            let today = ph_day(now());
-            let Some((uuid, _)) = usb_partitions().first().cloned() else {
-                if !waiting_notice { eprintln!("USB backup is waiting for a connected USB storage device"); waiting_notice = true; }
-                continue;
-            };
-            let last_day = config_value(&last_day_key(&uuid)).and_then(|v| v.parse::<u64>().ok());
-            if last_day.is_some_and(|day| day >= today) { waiting_notice = false; continue; }
+fn run_backup_operation(uuid: String, scheduled_day: Option<u64>) {
+    thread::spawn(move || {
+        for attempt in 1..=MAX_BACKUP_ATTEMPTS {
+            if !enabled() {
+                update_status(false, attempt - 1, false, "USB backup was disabled; retry cycle stopped".to_string());
+                return;
+            }
+            while enabled() && !usb_partitions().iter().any(|(found_uuid, _)| found_uuid == &uuid) {
+                update_status(true, attempt - 1, false, "USB disconnected. Waiting for the same USB drive to reconnect; attempt count is paused.".to_string());
+                thread::sleep(Duration::from_secs(10));
+            }
+            if !enabled() { return; }
+            update_status(true, attempt, false, format!("Creating and validating backup (attempt {attempt} of {MAX_BACKUP_ATTEMPTS})"));
             match create_backup() {
-                Ok(filename) => { println!("USB backup completed: {filename}"); waiting_notice = false; }
+                Ok(filename) => {
+                    update_status(false, 0, false, format!("Backup successful: {filename}"));
+                    println!("USB backup completed: {filename}");
+                    return;
+                }
                 Err(error) => {
-                    if !waiting_notice {
-                        eprintln!("USB backup is waiting for a usable USB drive: {error}");
-                        waiting_notice = true;
+                    let permanent = error.to_ascii_lowercase().contains("no space left")
+                        || error.to_ascii_lowercase().contains("enospc");
+                    if permanent {
+                        update_status(false, attempt, true, format!("Backup stopped: USB storage is full. Free space and start a new backup. Details: {error}"));
+                        if let Some(day) = scheduled_day { let _ = set_config(&last_failed_day_key(&uuid), &day.to_string()); }
+                        return;
+                    }
+                    if attempt == MAX_BACKUP_ATTEMPTS {
+                        update_status(false, attempt, true, format!("Backup failed after {MAX_BACKUP_ATTEMPTS} consecutive attempts. Previous valid backups were kept. Last error: {error}"));
+                        if let Some(day) = scheduled_day { let _ = set_config(&last_failed_day_key(&uuid), &day.to_string()); }
+                        eprintln!("USB backup failed after {MAX_BACKUP_ATTEMPTS} attempts: {error}");
+                        return;
+                    }
+                    let delay = RETRY_DELAYS_SECONDS[(attempt - 1) as usize];
+                    update_status(true, attempt, false, format!("Backup attempt {attempt} failed: {error}. Retrying after {delay} seconds."));
+                    // Check the enable switch periodically so OFF stops retries promptly.
+                    for _ in 0..delay {
+                        if !enabled() {
+                            update_status(false, attempt, false, "USB backup was disabled; retry cycle stopped".to_string());
+                            return;
+                        }
+                        thread::sleep(Duration::from_secs(1));
                     }
                 }
             }
         }
+    });
+}
+
+pub fn start_manual_backup() -> Result<(), String> {
+    if !enabled() { return Err("USB backup is disabled in Admin Settings".to_string()); }
+    let uuid = usb_partitions().first().map(|(uuid, _)| uuid.clone())
+        .ok_or_else(|| "Connect the USB drive before starting a manual backup".to_string())?;
+    if status().active { return Err("A USB backup operation is already running".to_string()); }
+    update_status(true, 0, false, "Manual backup started".to_string());
+    run_backup_operation(uuid, None);
+    Ok(())
+}
+
+pub fn start_scheduler() {
+    thread::spawn(|| loop {
+        thread::sleep(Duration::from_secs(10));
+        if !enabled() || status().active { continue; }
+        let today = ph_day(now());
+        let Some((uuid, _)) = usb_partitions().first().cloned() else { continue; };
+        let last_day = config_value(&last_day_key(&uuid)).and_then(|v| v.parse::<u64>().ok());
+        let failed_day = config_value(&last_failed_day_key(&uuid)).and_then(|v| v.parse::<u64>().ok());
+        if last_day.is_some_and(|day| day >= today) || failed_day.is_some_and(|day| day >= today) { continue; }
+        update_status(true, 0, false, "Daily USB backup started".to_string());
+        run_backup_operation(uuid, Some(today));
     });
 }

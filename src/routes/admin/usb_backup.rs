@@ -20,13 +20,14 @@ pub fn handle_usb_backup(server: &mut Server) {
     server.get("/api/admin/usb-backup", |req, res| {
         if !authorize(req, res) { return; }
         let enabled = usb_backup::enabled();
+        let status = usb_backup::status();
         if !enabled {
-            respond(res, 200, json!({"enabled":false,"connected":false,"backups":[],"message":"USB backup is disabled"}));
+            respond(res, 200, json!({"enabled":false,"connected":false,"backups":[],"message":"USB backup is disabled","backup_active":false,"attempts":status.attempts,"failed":false}));
             return;
         }
         match usb_backup::list_backups() {
-            Ok(backups) => respond(res, 200, json!({"enabled":true,"connected":true,"backups":backups,"message":"USB storage is ready"})),
-            Err(error) => respond(res, 200, json!({"enabled":true,"connected":false,"backups":[],"message":error})),
+            Ok(backups) => respond(res, 200, json!({"enabled":true,"connected":true,"backups":backups,"message":status.message,"backup_active":status.active,"attempts":status.attempts,"failed":status.failed})),
+            Err(error) => respond(res, 200, json!({"enabled":true,"connected":false,"backups":[],"message":error,"backup_active":status.active,"attempts":status.attempts,"failed":status.failed})),
         }
     });
 
@@ -46,8 +47,8 @@ pub fn handle_usb_backup(server: &mut Server) {
 
     server.post("/api/admin/usb-backup/run", |req, res| {
         if !authorize(req, res) { return; }
-        match usb_backup::create_backup() {
-            Ok(filename) => respond(res, 200, json!({"ok":true,"filename":filename})),
+        match usb_backup::start_manual_backup() {
+            Ok(()) => respond(res, 202, json!({"ok":true,"message":"Manual backup started. Refresh USB status to follow progress."})),
             Err(error) => respond(res, 503, json!({"error":error})),
         }
     });

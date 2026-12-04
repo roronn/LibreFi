@@ -34,7 +34,7 @@ export default function AdminSettings() {
     const [newAdminPassword, setNewAdminPassword] = useState("");
     const [confirmAdminPassword, setConfirmAdminPassword] = useState("");
     const [changingAdminPassword, setChangingAdminPassword] = useState(false);
-    const [usbBackup, setUsbBackup] = useState<{ enabled: boolean; connected: boolean; backups: string[]; message: string }>({ enabled: false, connected: false, backups: [], message: "Loading USB backup status..." });
+    const [usbBackup, setUsbBackup] = useState<{ enabled: boolean; connected: boolean; backups: string[]; message: string; backup_active?: boolean; attempts?: number; failed?: boolean }>({ enabled: false, connected: false, backups: [], message: "Loading USB backup status..." });
     const [usbBackupBusy, setUsbBackupBusy] = useState(false);
 
     async function loadSettings() {
@@ -114,7 +114,7 @@ export default function AdminSettings() {
             if (!response.ok) throw new Error(data.error || "Unable to update USB backup setting.");
             await refreshUsbBackup();
             toast.success("Saved", { position: "top-center", description: enabled
-                ? "USB backup enabled. LibreFi will retry until today's backup succeeds."
+                ? "USB backup enabled. Each operation allows up to 12 consecutive failed attempts."
                 : "USB backup disabled. Existing backup files will be left untouched." });
         } catch (error) {
             toast.error("Error", { position: "top-center", description: error instanceof Error ? error.message : "Unable to update USB backup setting." });
@@ -128,7 +128,7 @@ export default function AdminSettings() {
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || "Backup failed.");
             await refreshUsbBackup();
-            toast.success("Backup complete", { position: "top-center", description: `Saved ${data.filename} to the USB drive.` });
+            toast.success("Backup started", { position: "top-center", description: "Backup runs in the background with a hard-coded limit of 12 consecutive failed attempts." });
         } catch (error) {
             toast.error("Backup failed", { position: "top-center", description: error instanceof Error ? error.message : "Backup failed." });
         } finally { setUsbBackupBusy(false); }
@@ -271,13 +271,14 @@ export default function AdminSettings() {
                 <div className="flex items-start justify-between gap-4">
                     <div>
                         <h2 className="text-lg font-semibold">USB Database Backup</h2>
-                        <p className="text-sm text-foreground/60">When enabled, LibreFi saves a consistent database snapshot to USB once per Philippine calendar day. Automatic retries continue every 10 seconds until a valid backup succeeds. Backups older than 7 days are removed from the current USB only.</p>
+                        <p className="text-sm text-foreground/60">When enabled, LibreFi saves a consistent database snapshot to USB once per Philippine calendar day. Each backup has a hard-coded limit of 12 consecutive failed attempts. Retry intervals increase from 10 seconds to 30 seconds, 1 minute, then 5 minutes. Backups older than 7 days are removed from the current USB only.</p>
                     </div>
                     <Switch checked={usbBackup.enabled} disabled={usbBackupBusy} onCheckedChange={setUsbBackupEnabled} />
                 </div>
                 <div className="rounded-md border border-border p-3 text-sm">
-                    <p className="font-medium">{usbBackup.enabled ? (usbBackup.connected ? "USB storage connected" : "Waiting for USB storage") : "USB backup is off"}</p>
+                    <p className={`font-medium ${usbBackup.failed ? "text-destructive" : ""}`}>{usbBackup.enabled ? (usbBackup.connected ? "USB storage connected" : "Waiting for USB storage") : "USB backup is off"}</p>
                     <p className="text-foreground/60 mt-1">{usbBackup.message}</p>
+                    {usbBackup.backup_active && <p className="mt-1 text-xs text-foreground/60">Consecutive failed attempts: {usbBackup.attempts || 0} / 12</p>}
                     {usbBackup.enabled && <p className="text-xs text-foreground/50 mt-2">Backup folder: librefi-backups. USB drives are identified by filesystem UUID; LibreFi does not format drives or delete unrelated files.</p>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

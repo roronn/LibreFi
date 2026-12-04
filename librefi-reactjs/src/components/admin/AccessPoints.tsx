@@ -4,7 +4,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { toast } from "../ui/toast";
-import { Loader2, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Loader2, Pencil, Plus, Radar, RefreshCw, Trash2, X } from "lucide-react";
 
 type AccessPoint = {
     ap_id: string;
@@ -13,6 +13,14 @@ type AccessPoint = {
     location: string;
     enabled: boolean;
     created_at: number;
+};
+
+type DiscoveredDevice = {
+    ip: string;
+    mac: string | null;
+    online: boolean;
+    web_management_ports: number[];
+    ssh_available: boolean;
 };
 
 const emptyForm = { name: "", ip: "", location: "", enabled: true };
@@ -24,6 +32,9 @@ export default function AdminAccessPoints() {
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [busyId, setBusyId] = useState("");
+    const [scanning, setScanning] = useState(false);
+    const [discovered, setDiscovered] = useState<DiscoveredDevice[]>([]);
+    const [scanNote, setScanNote] = useState("");
 
     const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
 
@@ -48,6 +59,42 @@ export default function AdminAccessPoints() {
     useEffect(() => {
         void loadAccessPoints();
     }, [loadAccessPoints]);
+
+    async function scanLan() {
+        setScanning(true);
+        setDiscovered([]);
+        setScanNote("");
+        try {
+            const response = await fetch("/api/admin/access-points/scan", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({}),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || `Scan failed (HTTP ${response.status})`);
+            setDiscovered(data.devices || []);
+            setScanNote(data.note || "");
+            toast.success(`LAN scan complete: ${(data.devices || []).length} reachable device(s)`, { position: "top-center" });
+        } catch (error) {
+            toast.error("Could not scan the LAN", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Network error.",
+            });
+        } finally {
+            setScanning(false);
+        }
+    }
+
+    function prepareDiscoveredDevice(device: DiscoveredDevice) {
+        setEditingId("");
+        setForm({
+            name: `Access point ${device.ip}`,
+            ip: device.ip,
+            location: "",
+            enabled: true,
+        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+    }
 
     function resetForm() {
         setForm(emptyForm);
@@ -117,7 +164,7 @@ export default function AdminAccessPoints() {
                 <div>
                     <h2 className="text-lg font-semibold">{editingId ? "Edit registered access point" : "Register an external access point"}</h2>
                     <p className="text-sm text-foreground/60">
-                        Keep an inventory of external APs connected to the LibreFi LAN. Registration does not remotely configure the AP or change its settings.
+                        Register Ethernet-connected APs on the LibreFi LAN. Registration stores the device in the inventory; it does not change the AP settings.
                     </p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -145,6 +192,57 @@ export default function AdminAccessPoints() {
                         {editingId ? "Save changes" : "Register AP"}
                     </Button>
                 </div>
+            </section>
+
+            <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 className="text-lg font-semibold">Discover devices on the LibreFi LAN</h2>
+                        <p className="text-sm text-foreground/60">
+                            Scan the configured LAN subnet for responding devices. Discovery does not register devices or change their settings.
+                        </p>
+                    </div>
+                    <Button variant="outline" onClick={() => void scanLan()} disabled={scanning}>
+                        {scanning ? <Loader2 className="mr-2 animate-spin" size={15} /> : <Radar className="mr-2" size={15} />}
+                        {scanning ? "Scanning LAN..." : "Scan LAN"}
+                    </Button>
+                </div>
+                {discovered.length > 0 ? (
+                    <div className="flex flex-col gap-3">
+                        {discovered.map(device => (
+                            <article key={device.ip} className="rounded-lg border border-border p-4 flex flex-col gap-2">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                        <p className="font-mono font-semibold">{device.ip}</p>
+                                        <p className="text-xs text-foreground/60">
+                                            {device.mac ? `MAC: ${device.mac}` : "MAC address not available"}
+                                        </p>
+                                    </div>
+                                    <span className="rounded-full bg-emerald-500/10 px-2 py-1 text-xs text-emerald-600">Responding</span>
+                                </div>
+                                <p className="text-xs text-foreground/70">
+                                    {device.web_management_ports.length
+                                        ? `Web interface port(s): ${device.web_management_ports.join(", ")}`
+                                        : "No common web-management port detected"}
+                                    {device.ssh_available ? " · SSH port detected" : ""}
+                                </p>
+                                <p className="text-xs text-foreground/50">
+                                    Device type, manufacturer, model, Wi-Fi bands, channels, and remote configuration support are not confirmed by this scan.
+                                </p>
+                                <div>
+                                    <Button size="sm" variant="outline" onClick={() => prepareDiscoveredDevice(device)}>
+                                        Use this device for registration
+                                    </Button>
+                                </div>
+                            </article>
+                        ))}
+                    </div>
+                ) : (
+                    <p className="rounded-lg bg-foreground/5 p-4 text-center text-sm text-foreground/60">
+                        {scanning ? "Checking devices in the configured LAN subnet..." : "No scan results yet. Run a scan to find reachable devices."}
+                    </p>
+                )}
+                {scanNote && <p className="text-xs text-foreground/50">{scanNote}</p>}
             </section>
 
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">

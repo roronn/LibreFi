@@ -344,7 +344,10 @@ fn run_backup_operation(uuid: String, scheduled_day: Option<u64>) {
                 update_status(true, attempt - 1, false, "USB disconnected. Waiting for the same USB drive to reconnect; attempt count is paused.".to_string());
                 thread::sleep(Duration::from_secs(10));
             }
-            if !enabled() { return; }
+            if !enabled() {
+                update_status(false, attempt - 1, false, "USB backup was disabled; retry cycle stopped".to_string());
+                return;
+            }
             update_status(true, attempt, false, format!("Creating and validating backup (attempt {attempt} of {MAX_BACKUP_ATTEMPTS})"));
             match create_backup() {
                 Ok(filename) => {

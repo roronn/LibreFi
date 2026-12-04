@@ -166,7 +166,7 @@ function Voucher({
 
                                 {recoveryStatus === true && (
                                     <p className="mt-2">
-                                        Your voucher can recover this session on the originally registered phone after the seven-minute disconnect grace period. It cannot transfer your session to another phone.
+                                        Your voucher can immediately recover this session on the originally registered phone, even while it is still connected to Wi-Fi. It cannot transfer your session to another phone.
                                     </p>
                                 )}
 

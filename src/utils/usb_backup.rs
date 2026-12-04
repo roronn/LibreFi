@@ -166,7 +166,7 @@ fn copy_all_tables(
     Ok(())
 }
 
-pub fn create_backup() -> Result<String, String> {
+fn create_backup_with_retention(prune: bool) -> Result<String, String> {
     if !enabled() { return Err("USB backup is disabled in Admin Settings".to_string()); }
     let _guard = BACKUP_LOCK.lock().map_err(|_| "Backup lock is unavailable".to_string())?;
     let (directory, uuid) = usb_backup_directory()?;
@@ -191,7 +191,7 @@ pub fn create_backup() -> Result<String, String> {
         let txn = db.begin_read().map_err(|e| e.to_string())?;
         macro_rules! check { ($definition:expr) => {{
             let table = txn.open_table($definition).map_err(|e| e.to_string())?;
-            let _ = table.iter().map_err(|e| e.to_string())?.count();
+            for item in table.iter().map_err(|e| e.to_string())? { let _ = item.map_err(|e| e.to_string())?; }
         }}; }
         check!(USERS_TABLE); check!(RATES_TABLE); check!(VOUCHERS_TABLE); check!(CONFIG_TABLE);
         check!(ADMIN_AUTH_TABLE); check!(ADMIN_SESSIONS_TABLE); check!(SALES_TABLE);
@@ -209,10 +209,12 @@ pub fn create_backup() -> Result<String, String> {
     })?;
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&final_path, fs::Permissions::from_mode(0o600)); }
-    prune_old_backups(&directory)?;
+    if prune { prune_old_backups(&directory)?; }
     set_config(&last_day_key(&uuid), &ph_day(timestamp).to_string())?;
     Ok(filename)
 }
+
+pub fn create_backup() -> Result<String, String> { create_backup_with_retention(true) }
 
 fn prune_old_backups(directory: &Path) -> Result<(), String> {
     let cutoff = now().saturating_sub(RETENTION_SECONDS);
@@ -247,7 +249,8 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
     if filename.contains('/') || filename.contains('\\') || !filename.starts_with("librefi-") || !filename.ends_with(".redb") {
         return Err("Invalid backup filename".to_string());
     }
-    create_backup()?;
+    // Preserve the selected source file until the restore transaction has committed.
+    create_backup_with_retention(false)?;
     let (directory, uuid) = usb_backup_directory()?;
     let source_path = directory.join(filename);
     if !source_path.is_file() { return Err("Selected backup was not found on the connected USB drive".to_string()); }
@@ -296,6 +299,7 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
     write_txn.commit().map_err(|e| format!("Restore transaction was not committed: {e}"))?;
     set_config(ENABLED_KEY, "true")?;
     set_config(&last_day_key(&uuid), &ph_day(now()).to_string())?;
+    prune_old_backups(&directory)?;
     Ok(())
 }
 

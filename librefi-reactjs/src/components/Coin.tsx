@@ -24,7 +24,7 @@ function Progress({ timeLeft, totalCoins }: { timeLeft: number; totalCoins: numb
     </>)
 }
 
-function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, onClose?: () => void, onVendoAssigned?: (name: string) => void }) {
+function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { children: ReactElement, onClose?: () => void, onVendoAssigned?: (name: string) => void, onVendoUnavailable?: () => void }) {
     const [isOpen, setIsOpen] = useState(false);
     const [timeLeft, setTimeLeft] = useState(30);
     const [totalCoins, setTotalCoins] = useState(0);
@@ -159,18 +159,7 @@ function Coin({ children, onClose, onVendoAssigned }: { children: ReactElement, 
                     if (options.length === 0) {
                         clearTimeout(timeoutId);
                         toast.dismiss(loadingToast);
-                        toast.warning(
-                            <span className="text-xs font-normal">Vendo offline</span>,
-                            {
-                                description: (
-                                    <span className="text-base font-bold opacity-100">
-                                        Buy a Voucher instead
-                                    </span>
-                                ),
-                                icon: null,
-                                position: "top-center"
-                            }
-                        );
+                        onVendoUnavailable?.();
                         ws.close();
                         if (wsRef.current === ws) wsRef.current = null;
                         return;

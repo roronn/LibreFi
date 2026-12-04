@@ -29,7 +29,7 @@ function Voucher({
     const [isRedeeming, setIsRedeeming] = useState(false);
     const [code, setCode] = useState("");
     const [lastVoucher, setLastVoucher] = useState("");
-    const [recoveryStatus, setRecoveryStatus] = useState<boolean | null>(null);
+    const [, setRecoveryStatus] = useState<boolean | null>(null);
     const [isCheckingRecovery, setIsCheckingRecovery] = useState(false);
 
     function handleOpenChange(nextOpen: boolean) {

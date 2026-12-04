@@ -91,6 +91,8 @@ export default function AdminSettings() {
     useEffect(() => {
         loadSettings();
         refreshUsbBackup();
+        const statusInterval = window.setInterval(refreshUsbBackup, 5000);
+        return () => window.clearInterval(statusInterval);
     }, []);
 
     async function refreshUsbBackup() {

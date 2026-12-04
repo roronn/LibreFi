@@ -24,7 +24,7 @@ const RETRY_DELAYS_SECONDS: [u64; 12] = [10, 10, 30, 30, 60, 60, 300, 300, 300, 
 #[derive(Clone)]
 pub struct BackupStatus { pub active: bool, pub attempts: u8, pub failed: bool, pub message: String }
 static BACKUP_STATUS: Mutex<BackupStatus> = Mutex::new(BackupStatus {
-    active: false, attempts: 0, failed: false, message: "USB backup has not run yet".to_string()
+    active: false, attempts: 0, failed: false, message: String::new()
 });
 fn update_status(active: bool, attempts: u8, failed: bool, message: String) {
     if let Ok(mut status) = BACKUP_STATUS.lock() {

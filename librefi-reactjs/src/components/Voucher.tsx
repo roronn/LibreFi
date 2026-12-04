@@ -195,25 +195,9 @@ function Voucher({
                                     </p>
                                 )}
 
-                                {vendoOfflineNotice ? (
-                                    <p className="mt-2">
-                                        Keep this voucher for recovery.
-                                    </p>
-                                ) : (
-                                    <>
-                                        {recoveryStatus === true && (
-                                            <p className="mt-2">
-                                                Your voucher can immediately recover this session on the originally registered phone, even while it is still connected to Wi-Fi. It cannot transfer your session to another phone.
-                                            </p>
-                                        )}
-
-                                        {recoveryStatus === false && (
-                                            <p className="mt-2">
-                                                Keep this voucher. You can use it to recover your session if you get disconnected.
-                                            </p>
-                                        )}
-                                    </>
-                                )}
+                                <p className="mt-2">
+                                    Keep this voucher. You can use it to recover your session if you get disconnected.
+                                </p>
                             </div>
                         )}
 

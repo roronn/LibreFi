@@ -90,7 +90,66 @@ export default function AdminSettings() {
 
     useEffect(() => {
         loadSettings();
+        refreshUsbBackup();
     }, []);
+
+    async function refreshUsbBackup() {
+        try {
+            const query = adminQuery({ action: "get" });
+            const response = await fetch(`/api/admin/usb-backup?payload=${encodeURIComponent(query)}`);
+            const data = await response.json();
+            if (response.ok) setUsbBackup(data);
+        } catch {
+            setUsbBackup(current => ({ ...current, connected: false, message: "Unable to read USB backup status." }));
+        }
+    }
+
+    async function setUsbBackupEnabled(enabled: boolean) {
+        setUsbBackupBusy(true);
+        try {
+            const response = await fetch("/api/admin/usb-backup", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to update USB backup setting.");
+            await refreshUsbBackup();
+            toast.success("Saved", { position: "top-center", description: enabled
+                ? "USB backup enabled. LibreFi will retry until today's backup succeeds."
+                : "USB backup disabled. Existing backup files will be left untouched." });
+        } catch (error) {
+            toast.error("Error", { position: "top-center", description: error instanceof Error ? error.message : "Unable to update USB backup setting." });
+        } finally { setUsbBackupBusy(false); }
+    }
+
+    async function runUsbBackup() {
+        setUsbBackupBusy(true);
+        try {
+            const response = await fetch("/api/admin/usb-backup/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Backup failed.");
+            await refreshUsbBackup();
+            toast.success("Backup complete", { position: "top-center", description: `Saved ${data.filename} to the USB drive.` });
+        } catch (error) {
+            toast.error("Backup failed", { position: "top-center", description: error instanceof Error ? error.message : "Backup failed." });
+        } finally { setUsbBackupBusy(false); }
+    }
+
+    async function restoreUsbBackup(filename: string) {
+        if (!window.confirm(`Restore ${filename}? This replaces the current LibreFi database. LibreFi will first create a safety backup of the current database on this USB drive.`)) return;
+        setUsbBackupBusy(true);
+        try {
+            const response = await fetch("/api/admin/usb-backup/restore", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ filename, confirm: true })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Restore failed.");
+            toast.success("Restore complete", { position: "top-center", description: "Database restored. Admin may require you to sign in again." });
+            await refreshUsbBackup();
+        } catch (error) {
+            toast.error("Restore failed", { position: "top-center", description: error instanceof Error ? error.message : "Restore failed." });
+        } finally { setUsbBackupBusy(false); }
+    }
 
     async function saveNetwork() {
         setLoadingNetwork(true);

@@ -24,6 +24,8 @@ import {
 function User() {
     const [user, setUser] = useState<UserType>();
     const [status, setStatus] = useState("--");
+    const [voucherOpen, setVoucherOpen] = useState(false);
+    const [vendoOfflineNotice, setVendoOfflineNotice] = useState(false);
     const [selectedVendoName, setSelectedVendoName] = useState(
         () => localStorage.getItem("librefi_selected_vendo_name") || ""
     );
@@ -296,7 +298,14 @@ function User() {
                 </section>
 
                 <div className="mt-6">
-                    <Coin onClose={init} onVendoAssigned={handleVendoAssigned}>
+                    <Coin
+                        onClose={init}
+                        onVendoAssigned={handleVendoAssigned}
+                        onVendoUnavailable={() => {
+                            setVendoOfflineNotice(true);
+                            setVoucherOpen(true);
+                        }}
+                    >
                         <Button
                             className="w-full h-14 rounded-xl text-base font-bold tracking-wide shadow-sm"
                         >
@@ -327,6 +336,12 @@ function User() {
 
                     <div className="flex flex-col items-center">
                         <Voucher
+                            open={voucherOpen}
+                            onOpenChange={(nextOpen) => {
+                                setVoucherOpen(nextOpen);
+                                if (!nextOpen) setVendoOfflineNotice(false);
+                            }}
+                            vendoOfflineNotice={vendoOfflineNotice}
                             onRedeemed={async (browserToken, redeemedCode) => {
                                 if (
                                     browserToken &&

@@ -17,7 +17,8 @@ use std::{
 };
 
 const ENABLED_KEY: &str = "usb_backup_enabled";
-const LAST_DAY_KEY: &str = "usb_backup_last_day";
+const LAST_DAY_KEY_PREFIX: &str = "usb_backup_last_day_";
+fn last_day_key(uuid: &str) -> String { format!("{LAST_DAY_KEY_PREFIX}{uuid}") }
 const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
 const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
 static BACKUP_LOCK: Mutex<()> = Mutex::new(());
@@ -88,7 +89,7 @@ fn mounted_path(device: &Path) -> Option<PathBuf> {
 #[cfg(not(target_os = "linux"))]
 fn mounted_path(_device: &Path) -> Option<PathBuf> { None }
 
-fn usb_backup_directory() -> Result<PathBuf, String> {
+fn usb_backup_directory() -> Result<(PathBuf, String), String> {
     #[cfg(not(target_os = "linux"))]
     { return Err("USB backup is supported on the Linux/OpenWrt installation only".to_string()); }
     #[cfg(target_os = "linux")]
@@ -113,7 +114,7 @@ fn usb_backup_directory() -> Result<PathBuf, String> {
         };
         let directory = mount_path.join("librefi-backups");
         fs::create_dir_all(&directory).map_err(|e| format!("Cannot create backup folder on USB: {e}"))?;
-        Ok(directory)
+        Ok((directory, uuid.clone()))
     }
 }
 
@@ -168,7 +169,7 @@ fn copy_all_tables(
 pub fn create_backup() -> Result<String, String> {
     if !enabled() { return Err("USB backup is disabled in Admin Settings".to_string()); }
     let _guard = BACKUP_LOCK.lock().map_err(|_| "Backup lock is unavailable".to_string())?;
-    let directory = usb_backup_directory()?;
+    let (directory, uuid) = usb_backup_directory()?;
     let timestamp = now();
     let filename = format!("librefi-{timestamp}.redb");
     let final_path = directory.join(&filename);
@@ -209,7 +210,7 @@ pub fn create_backup() -> Result<String, String> {
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&final_path, fs::Permissions::from_mode(0o600)); }
     prune_old_backups(&directory)?;
-    set_config(LAST_DAY_KEY, &ph_day(timestamp).to_string())?;
+    set_config(&last_day_key(&uuid), &ph_day(timestamp).to_string())?;
     Ok(filename)
 }
 
@@ -229,7 +230,7 @@ fn prune_old_backups(directory: &Path) -> Result<(), String> {
 }
 
 pub fn list_backups() -> Result<Vec<String>, String> {
-    let directory = usb_backup_directory()?;
+    let (directory, _uuid) = usb_backup_directory()?;
     let mut backups = Vec::new();
     for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -247,7 +248,7 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
         return Err("Invalid backup filename".to_string());
     }
     create_backup()?;
-    let directory = usb_backup_directory()?;
+    let (directory, uuid) = usb_backup_directory()?;
     let source_path = directory.join(filename);
     if !source_path.is_file() { return Err("Selected backup was not found on the connected USB drive".to_string()); }
     let source_db = ReadOnlyDatabase::open(&source_path).map_err(|e| format!("Backup cannot be opened: {e}"))?;
@@ -294,7 +295,7 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
     }
     write_txn.commit().map_err(|e| format!("Restore transaction was not committed: {e}"))?;
     set_config(ENABLED_KEY, "true")?;
-    set_config(LAST_DAY_KEY, &ph_day(now()).to_string())?;
+    set_config(&last_day_key(&uuid), &ph_day(now()).to_string())?;
     Ok(())
 }
 
@@ -305,7 +306,11 @@ pub fn start_scheduler() {
             thread::sleep(Duration::from_secs(10));
             if !enabled() { waiting_notice = false; continue; }
             let today = ph_day(now());
-            let last_day = config_value(LAST_DAY_KEY).and_then(|v| v.parse::<u64>().ok());
+            let Some((uuid, _)) = usb_partitions().first().cloned() else {
+                if !waiting_notice { eprintln!("USB backup is waiting for a connected USB storage device"); waiting_notice = true; }
+                continue;
+            };
+            let last_day = config_value(&last_day_key(&uuid)).and_then(|v| v.parse::<u64>().ok());
             if last_day.is_some_and(|day| day >= today) { waiting_notice = false; continue; }
             match create_backup() {
                 Ok(filename) => { println!("USB backup completed: {filename}"); waiting_notice = false; }

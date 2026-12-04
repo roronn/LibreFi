@@ -8,6 +8,7 @@ pub mod network_config;
 pub mod sales_retention;
 pub mod setup_captive_portal;
 pub mod wifi_monitor;
+pub mod usb_backup;
 
 #[macro_export]
 macro_rules! debug_println {

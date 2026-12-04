@@ -1,0 +1,321 @@
+use crate::utils::db::{
+    get_db, USERS_TABLE, RATES_TABLE, VOUCHERS_TABLE, CONFIG_TABLE, ADMIN_AUTH_TABLE,
+    ADMIN_SESSIONS_TABLE, SALES_TABLE, SESSIONS_TABLE, DEVICE_SESSIONS_TABLE,
+    BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, VENDOS_TABLE, ACCESS_POINTS_TABLE,
+    VENDO_CREDENTIALS_TABLE, VENDO_TRANSACTIONS_TABLE, VENDO_PAYMENT_DEDUP_TABLE,
+    VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_RESERVATIONS_TABLE,
+    VENDO_COIN_CONFIG_TABLE,
+};
+use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Mutex,
+    thread,
+    time::Duration,
+};
+
+const ENABLED_KEY: &str = "usb_backup_enabled";
+const LAST_DAY_KEY: &str = "usb_backup_last_day";
+const RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
+const PH_OFFSET_SECONDS: u64 = 8 * 60 * 60;
+static BACKUP_LOCK: Mutex<()> = Mutex::new(());
+
+fn now() -> u64 { crate::utils::db::current_timestamp() }
+
+fn config_value(key: &str) -> Option<String> {
+    let txn = get_db().begin_read().ok()?;
+    let table = txn.open_table(CONFIG_TABLE).ok()?;
+    table.get(key).ok().flatten().map(|v| v.value().to_string())
+}
+
+fn set_config(key: &str, value: &str) -> Result<(), String> {
+    let txn = get_db().begin_write().map_err(|e| e.to_string())?;
+    {
+        let mut table = txn.open_table(CONFIG_TABLE).map_err(|e| e.to_string())?;
+        table.insert(key, value).map_err(|e| e.to_string())?;
+    }
+    txn.commit().map_err(|e| e.to_string())
+}
+
+pub fn enabled() -> bool { config_value(ENABLED_KEY).as_deref() == Some("true") }
+pub fn set_enabled(value: bool) -> Result<(), String> {
+    set_config(ENABLED_KEY, if value { "true" } else { "false" })
+}
+fn ph_day(timestamp: u64) -> u64 { timestamp.saturating_add(PH_OFFSET_SECONDS) / 86_400 }
+
+#[cfg(target_os = "linux")]
+fn usb_partitions() -> Vec<(String, PathBuf)> {
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir("/sys/class/block") else { return found };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let sys_path = entry.path();
+        if !sys_path.join("partition").exists() { continue; }
+        let Ok(device_path) = fs::canonicalize(sys_path.join("device")) else { continue };
+        if !device_path.to_string_lossy().contains("/usb") { continue; }
+        let dev = PathBuf::from("/dev").join(&name);
+        let Ok(real_dev) = fs::canonicalize(&dev) else { continue };
+        let Ok(uuids) = fs::read_dir("/dev/disk/by-uuid") else { continue };
+        for uuid_entry in uuids.flatten() {
+            let uuid = uuid_entry.file_name().to_string_lossy().to_string();
+            if fs::canonicalize(uuid_entry.path()).ok().as_ref() == Some(&real_dev) {
+                found.push((uuid, dev.clone()));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+#[cfg(not(target_os = "linux"))]
+fn usb_partitions() -> Vec<(String, PathBuf)> { Vec::new() }
+
+#[cfg(target_os = "linux")]
+fn mounted_path(device: &Path) -> Option<PathBuf> {
+    let wanted = fs::canonicalize(device).ok()?;
+    let mounts = fs::read_to_string("/proc/mounts").ok()?;
+    for line in mounts.lines() {
+        let mut fields = line.split_whitespace();
+        let source = fields.next()?;
+        let target = fields.next()?;
+        if fs::canonicalize(source).ok().as_ref() == Some(&wanted) {
+            return Some(PathBuf::from(target.replace("\\040", " ")));
+        }
+    }
+    None
+}
+#[cfg(not(target_os = "linux"))]
+fn mounted_path(_device: &Path) -> Option<PathBuf> { None }
+
+fn usb_backup_directory() -> Result<PathBuf, String> {
+    #[cfg(not(target_os = "linux"))]
+    { return Err("USB backup is supported on the Linux/OpenWrt installation only".to_string()); }
+    #[cfg(target_os = "linux")]
+    {
+        let devices = usb_partitions();
+        let Some((uuid, device)) = devices.first() else {
+            return Err("Connect a USB storage device with a supported filesystem".to_string());
+        };
+        let mount_path = if let Some(existing) = mounted_path(device) {
+            existing
+        } else {
+            let mount_point = PathBuf::from("/mnt/librefi-usb").join(uuid);
+            fs::create_dir_all(&mount_point).map_err(|e| format!("Cannot create USB mount point: {e}"))?;
+            let output = Command::new("mount")
+                .args(["-o", "noatime,nodev,nosuid"])
+                .arg(device).arg(&mount_point).output()
+                .map_err(|e| format!("Unable to run mount: {e}"))?;
+            if !output.status.success() {
+                return Err(format!("Unable to mount USB storage: {}", String::from_utf8_lossy(&output.stderr).trim()));
+            }
+            mount_point
+        };
+        let directory = mount_path.join("librefi-backups");
+        fs::create_dir_all(&directory).map_err(|e| format!("Cannot create backup folder on USB: {e}"))?;
+        Ok(directory)
+    }
+}
+
+macro_rules! copy_table {
+    ($source:expr, $destination:expr, $definition:expr) => {{
+        let source_table = $source.open_table($definition).map_err(|e| e.to_string())?;
+        let mut destination_table = $destination.open_table($definition).map_err(|e| e.to_string())?;
+        for item in source_table.iter().map_err(|e| e.to_string())? {
+            let (key, value) = item.map_err(|e| e.to_string())?;
+            destination_table.insert(key.value(), value.value()).map_err(|e| e.to_string())?;
+        }
+    }};
+}
+macro_rules! replace_table {
+    ($source:expr, $destination:expr, $definition:expr) => {{
+        let source_table = $source.open_table($definition).map_err(|e| e.to_string())?;
+        let mut destination_table = $destination.open_table($definition).map_err(|e| e.to_string())?;
+        destination_table.retain(|_, _| false).map_err(|e| e.to_string())?;
+        for item in source_table.iter().map_err(|e| e.to_string())? {
+            let (key, value) = item.map_err(|e| e.to_string())?;
+            destination_table.insert(key.value(), value.value()).map_err(|e| e.to_string())?;
+        }
+    }};
+}
+fn copy_all_tables(
+    source: &redb::ReadTransaction,
+    destination: &redb::WriteTransaction,
+) -> Result<(), String> {
+    copy_table!(source, destination, USERS_TABLE);
+    copy_table!(source, destination, RATES_TABLE);
+    copy_table!(source, destination, VOUCHERS_TABLE);
+    copy_table!(source, destination, CONFIG_TABLE);
+    copy_table!(source, destination, ADMIN_AUTH_TABLE);
+    copy_table!(source, destination, ADMIN_SESSIONS_TABLE);
+    copy_table!(source, destination, SALES_TABLE);
+    copy_table!(source, destination, SESSIONS_TABLE);
+    copy_table!(source, destination, DEVICE_SESSIONS_TABLE);
+    copy_table!(source, destination, BROWSER_TOKENS_TABLE);
+    copy_table!(source, destination, CUSTOMERS_TABLE);
+    copy_table!(source, destination, VENDOS_TABLE);
+    copy_table!(source, destination, ACCESS_POINTS_TABLE);
+    copy_table!(source, destination, VENDO_CREDENTIALS_TABLE);
+    copy_table!(source, destination, VENDO_TRANSACTIONS_TABLE);
+    copy_table!(source, destination, VENDO_PAYMENT_DEDUP_TABLE);
+    copy_table!(source, destination, VENDO_SALES_ARCHIVE_TABLE);
+    copy_table!(source, destination, VENDO_SEQUENCES_TABLE);
+    copy_table!(source, destination, VENDO_RESERVATIONS_TABLE);
+    copy_table!(source, destination, VENDO_COIN_CONFIG_TABLE);
+    Ok(())
+}
+
+pub fn create_backup() -> Result<String, String> {
+    if !enabled() { return Err("USB backup is disabled in Admin Settings".to_string()); }
+    let _guard = BACKUP_LOCK.lock().map_err(|_| "Backup lock is unavailable".to_string())?;
+    let directory = usb_backup_directory()?;
+    let timestamp = now();
+    let filename = format!("librefi-{timestamp}.redb");
+    let final_path = directory.join(&filename);
+    let temp_path = directory.join(format!(".{filename}.incomplete"));
+    if final_path.exists() || temp_path.exists() {
+        return Err("A backup with this timestamp already exists; retry shortly".to_string());
+    }
+    let source_snapshot = get_db().begin_read().map_err(|e| e.to_string())?;
+    let destination_db = Database::create(&temp_path).map_err(|e| e.to_string())?;
+    let write_txn = destination_db.begin_write().map_err(|e| e.to_string())?;
+    if let Err(error) = copy_all_tables(&source_snapshot, &write_txn) {
+        drop(write_txn); drop(destination_db); let _ = fs::remove_file(&temp_path);
+        return Err(format!("Backup snapshot failed: {error}"));
+    }
+    write_txn.commit().map_err(|e| e.to_string())?;
+    drop(source_snapshot); drop(destination_db);
+    let validation = (|| -> Result<(), String> {
+        let db = ReadOnlyDatabase::open(&temp_path).map_err(|e| e.to_string())?;
+        let txn = db.begin_read().map_err(|e| e.to_string())?;
+        macro_rules! check { ($definition:expr) => {{
+            let table = txn.open_table($definition).map_err(|e| e.to_string())?;
+            let _ = table.iter().map_err(|e| e.to_string())?.count();
+        }}; }
+        check!(USERS_TABLE); check!(RATES_TABLE); check!(VOUCHERS_TABLE); check!(CONFIG_TABLE);
+        check!(ADMIN_AUTH_TABLE); check!(ADMIN_SESSIONS_TABLE); check!(SALES_TABLE);
+        check!(SESSIONS_TABLE); check!(DEVICE_SESSIONS_TABLE); check!(BROWSER_TOKENS_TABLE);
+        check!(CUSTOMERS_TABLE); check!(VENDOS_TABLE); check!(ACCESS_POINTS_TABLE);
+        check!(VENDO_CREDENTIALS_TABLE); check!(VENDO_TRANSACTIONS_TABLE);
+        check!(VENDO_PAYMENT_DEDUP_TABLE); check!(VENDO_SALES_ARCHIVE_TABLE);
+        check!(VENDO_SEQUENCES_TABLE); check!(VENDO_RESERVATIONS_TABLE); check!(VENDO_COIN_CONFIG_TABLE);
+        Ok(())
+    })();
+    if let Err(error) = validation { let _ = fs::remove_file(&temp_path); return Err(format!("Backup validation failed: {error}")); }
+    fs::rename(&temp_path, &final_path).map_err(|e| {
+        let _ = fs::remove_file(&temp_path);
+        format!("Unable to publish completed backup: {e}")
+    })?;
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&final_path, fs::Permissions::from_mode(0o600)); }
+    prune_old_backups(&directory)?;
+    set_config(LAST_DAY_KEY, &ph_day(timestamp).to_string())?;
+    Ok(filename)
+}
+
+fn prune_old_backups(directory: &Path) -> Result<(), String> {
+    let cutoff = now().saturating_sub(RETENTION_SECONDS);
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("librefi-") || !name.ends_with(".redb") { continue; }
+        let modified = entry.metadata().and_then(|m| m.modified()).ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        if modified.is_some_and(|value| value < cutoff) {
+            fs::remove_file(entry.path()).map_err(|e| format!("Unable to remove expired LibreFi backup {name}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn list_backups() -> Result<Vec<String>, String> {
+    let directory = usb_backup_directory()?;
+    let mut backups = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("librefi-") && name.ends_with(".redb") && entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            backups.push(name);
+        }
+    }
+    backups.sort(); backups.reverse(); Ok(backups)
+}
+
+pub fn restore_backup(filename: &str) -> Result<(), String> {
+    if !enabled() { return Err("USB backup is disabled in Admin Settings".to_string()); }
+    if filename.contains('/') || filename.contains('\\') || !filename.starts_with("librefi-") || !filename.ends_with(".redb") {
+        return Err("Invalid backup filename".to_string());
+    }
+    create_backup()?;
+    let directory = usb_backup_directory()?;
+    let source_path = directory.join(filename);
+    if !source_path.is_file() { return Err("Selected backup was not found on the connected USB drive".to_string()); }
+    let source_db = ReadOnlyDatabase::open(&source_path).map_err(|e| format!("Backup cannot be opened: {e}"))?;
+    let source_txn = source_db.begin_read().map_err(|e| e.to_string())?;
+    macro_rules! validate { ($definition:expr) => {{
+        let table = source_txn.open_table($definition).map_err(|e| format!("Backup is incompatible: {e}"))?;
+        let _ = table.iter().map_err(|e| e.to_string())?.count();
+    }}; }
+    validate!(USERS_TABLE); validate!(RATES_TABLE); validate!(VOUCHERS_TABLE); validate!(CONFIG_TABLE);
+    validate!(ADMIN_AUTH_TABLE); validate!(ADMIN_SESSIONS_TABLE); validate!(SALES_TABLE);
+    validate!(SESSIONS_TABLE); validate!(DEVICE_SESSIONS_TABLE); validate!(BROWSER_TOKENS_TABLE);
+    validate!(CUSTOMERS_TABLE); validate!(VENDOS_TABLE); validate!(ACCESS_POINTS_TABLE);
+    validate!(VENDO_CREDENTIALS_TABLE); validate!(VENDO_TRANSACTIONS_TABLE);
+    validate!(VENDO_PAYMENT_DEDUP_TABLE); validate!(VENDO_SALES_ARCHIVE_TABLE);
+    validate!(VENDO_SEQUENCES_TABLE); validate!(VENDO_RESERVATIONS_TABLE); validate!(VENDO_COIN_CONFIG_TABLE);
+
+    let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
+    let result = (|| -> Result<(), String> {
+        replace_table!(&source_txn, &write_txn, USERS_TABLE);
+        replace_table!(&source_txn, &write_txn, RATES_TABLE);
+        replace_table!(&source_txn, &write_txn, VOUCHERS_TABLE);
+        replace_table!(&source_txn, &write_txn, CONFIG_TABLE);
+        replace_table!(&source_txn, &write_txn, ADMIN_AUTH_TABLE);
+        replace_table!(&source_txn, &write_txn, ADMIN_SESSIONS_TABLE);
+        replace_table!(&source_txn, &write_txn, SALES_TABLE);
+        replace_table!(&source_txn, &write_txn, SESSIONS_TABLE);
+        replace_table!(&source_txn, &write_txn, DEVICE_SESSIONS_TABLE);
+        replace_table!(&source_txn, &write_txn, BROWSER_TOKENS_TABLE);
+        replace_table!(&source_txn, &write_txn, CUSTOMERS_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDOS_TABLE);
+        replace_table!(&source_txn, &write_txn, ACCESS_POINTS_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDO_CREDENTIALS_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDO_TRANSACTIONS_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDO_PAYMENT_DEDUP_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDO_SALES_ARCHIVE_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDO_SEQUENCES_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDO_RESERVATIONS_TABLE);
+        replace_table!(&source_txn, &write_txn, VENDO_COIN_CONFIG_TABLE);
+        Ok(())
+    })();
+    if let Err(error) = result {
+        drop(write_txn);
+        return Err(format!("Restore was not committed; the live database remains unchanged: {error}"));
+    }
+    write_txn.commit().map_err(|e| format!("Restore transaction was not committed: {e}"))?;
+    set_config(ENABLED_KEY, "true")?;
+    set_config(LAST_DAY_KEY, &ph_day(now()).to_string())?;
+    Ok(())
+}
+
+pub fn start_scheduler() {
+    thread::spawn(|| {
+        let mut waiting_notice = false;
+        loop {
+            thread::sleep(Duration::from_secs(10));
+            if !enabled() { waiting_notice = false; continue; }
+            let today = ph_day(now());
+            let last_day = config_value(LAST_DAY_KEY).and_then(|v| v.parse::<u64>().ok());
+            if last_day.is_some_and(|day| day >= today) { waiting_notice = false; continue; }
+            match create_backup() {
+                Ok(filename) => { println!("USB backup completed: {filename}"); waiting_notice = false; }
+                Err(error) => {
+                    if !waiting_notice {
+                        eprintln!("USB backup is waiting for a usable USB drive: {error}");
+                        waiting_notice = true;
+                    }
+                }
+            }
+        }
+    });
+}

@@ -10,6 +10,7 @@ pub mod users;
 pub mod vendos;
 pub mod vouchers;
 pub mod wifi;
+pub mod usb_backup;
 
 use crate::network::server::Server;
 use access_points::handle_access_points;
@@ -23,6 +24,7 @@ use users::handle_users;
 use vendos::handle_vendos;
 use vouchers::handle_vouchers;
 use wifi::handle_wifi;
+use usb_backup::handle_usb_backup;
 
 pub fn admin(server: &mut Server) {
     auth::handle_auth(server);
@@ -37,4 +39,5 @@ pub fn admin(server: &mut Server) {
     handle_vendos(server);
     handle_network(server);
     handle_access_points(server);
+    handle_usb_backup(server);
 }

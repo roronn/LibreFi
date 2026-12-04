@@ -34,6 +34,8 @@ export default function AdminSettings() {
     const [newAdminPassword, setNewAdminPassword] = useState("");
     const [confirmAdminPassword, setConfirmAdminPassword] = useState("");
     const [changingAdminPassword, setChangingAdminPassword] = useState(false);
+    const [usbBackup, setUsbBackup] = useState<{ enabled: boolean; connected: boolean; backups: string[]; message: string }>({ enabled: false, connected: false, backups: [], message: "Loading USB backup status..." });
+    const [usbBackupBusy, setUsbBackupBusy] = useState(false);
 
     async function loadSettings() {
         const query = adminQuery({ action: "get" });
@@ -206,6 +208,38 @@ export default function AdminSettings() {
 
     return (
         <div className="p-4 pt-0 flex flex-col gap-6 pb-20 mx-auto">
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <h2 className="text-lg font-semibold">USB Database Backup</h2>
+                        <p className="text-sm text-foreground/60">When enabled, LibreFi saves a consistent database snapshot to USB once per Philippine calendar day. Automatic retries continue every 10 seconds until a valid backup succeeds. Backups older than 7 days are removed from the current USB only.</p>
+                    </div>
+                    <Switch checked={usbBackup.enabled} disabled={usbBackupBusy} onCheckedChange={setUsbBackupEnabled} />
+                </div>
+                <div className="rounded-md border border-border p-3 text-sm">
+                    <p className="font-medium">{usbBackup.enabled ? (usbBackup.connected ? "USB storage connected" : "Waiting for USB storage") : "USB backup is off"}</p>
+                    <p className="text-foreground/60 mt-1">{usbBackup.message}</p>
+                    {usbBackup.enabled && <p className="text-xs text-foreground/50 mt-2">Backup folder: librefi-backups. USB drives are identified by filesystem UUID; LibreFi does not format drives or delete unrelated files.</p>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <Button disabled={!usbBackup.enabled || !usbBackup.connected || usbBackupBusy} onClick={runUsbBackup}>
+                        {usbBackupBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Back Up Now
+                    </Button>
+                    <Button variant="outline" disabled={usbBackupBusy} onClick={refreshUsbBackup}>Refresh USB Status</Button>
+                </div>
+                {usbBackup.enabled && usbBackup.backups.length > 0 && (
+                    <div className="space-y-2">
+                        <h3 className="font-semibold text-sm">Available backups</h3>
+                        {usbBackup.backups.map(filename => (
+                            <div key={filename} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border p-3">
+                                <span className="text-sm font-mono">{filename}</span>
+                                <Button size="sm" variant="outline" disabled={usbBackupBusy || !usbBackup.connected} onClick={() => restoreUsbBackup(filename)}>Restore</Button>
+                            </div>
+                        ))}
+                    </div>
+                )}
+                <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. The current USB's backup files are not overwritten by restore.</p>
+            </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Installation Network</h2>

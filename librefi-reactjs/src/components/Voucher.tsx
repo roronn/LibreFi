@@ -99,7 +99,7 @@ function Voucher({
             setIsRedeeming(true);
 
             try {
-                const normalizedCode = code.replace(/\s/g, "");
+                const normalizedCode = code.replace(/\\s/g, "");
                 const res = await fetch("/api/redeem", {
                     method: "POST",
                     headers: {
@@ -173,10 +173,14 @@ function Voucher({
                                 <p className="text-left text-xl font-bold">Buy a Voucher Instead</p>
                             </div>
                         )}
-                        <DialogTitle>Redeem Voucher</DialogTitle>
-                        <DialogDescription>
-                            Enter your voucher and click redeem.
-                        </DialogDescription>
+                        {!vendoOfflineNotice && (
+                            <>
+                                <DialogTitle>Redeem Voucher</DialogTitle>
+                                <DialogDescription>
+                                    Enter your voucher and click redeem.
+                                </DialogDescription>
+                            </>
+                        )}
                     </DialogHeader>
 
                     <div className="flex flex-col gap-3">
@@ -191,22 +195,30 @@ function Voucher({
                                     </p>
                                 )}
 
-                                {recoveryStatus === true && (
+                                {vendoOfflineNotice ? (
                                     <p className="mt-2">
-                                        Your voucher can immediately recover this session on the originally registered phone, even while it is still connected to Wi-Fi. It cannot transfer your session to another phone.
+                                        Keep this voucher for recovery.
                                     </p>
-                                )}
+                                ) : (
+                                    <>
+                                        {recoveryStatus === true && (
+                                            <p className="mt-2">
+                                                Your voucher can immediately recover this session on the originally registered phone, even while it is still connected to Wi-Fi. It cannot transfer your session to another phone.
+                                            </p>
+                                        )}
 
-                                {recoveryStatus === false && (
-                                    <p className="mt-2">
-                                        This voucher is saved for session recovery. You can use it to recover your session if you get disconnected.
-                                    </p>
+                                        {recoveryStatus === false && (
+                                            <p className="mt-2">
+                                                This voucher is saved for session recovery. You can use it to recover your session if you get disconnected.
+                                            </p>
+                                        )}
+                                    </>
                                 )}
                             </div>
                         )}
 
                         <Input
-                            onChange={(e) => setCode(e.target.value.replace(/\s/g, ""))}
+                            onChange={(e) => setCode(e.target.value.replace(/\\s/g, ""))}
                             value={code}
                             type="text"
                             placeholder="E.g xrm123"

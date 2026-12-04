@@ -266,26 +266,26 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
 
     let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
     let result = (|| -> Result<(), String> {
-        replace_table!(&source_txn, &write_txn, USERS_TABLE);
-        replace_table!(&source_txn, &write_txn, RATES_TABLE);
-        replace_table!(&source_txn, &write_txn, VOUCHERS_TABLE);
-        replace_table!(&source_txn, &write_txn, CONFIG_TABLE);
-        replace_table!(&source_txn, &write_txn, ADMIN_AUTH_TABLE);
-        replace_table!(&source_txn, &write_txn, ADMIN_SESSIONS_TABLE);
-        replace_table!(&source_txn, &write_txn, SALES_TABLE);
-        replace_table!(&source_txn, &write_txn, SESSIONS_TABLE);
-        replace_table!(&source_txn, &write_txn, DEVICE_SESSIONS_TABLE);
-        replace_table!(&source_txn, &write_txn, BROWSER_TOKENS_TABLE);
-        replace_table!(&source_txn, &write_txn, CUSTOMERS_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDOS_TABLE);
-        replace_table!(&source_txn, &write_txn, ACCESS_POINTS_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDO_CREDENTIALS_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDO_TRANSACTIONS_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDO_PAYMENT_DEDUP_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDO_SALES_ARCHIVE_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDO_SEQUENCES_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDO_RESERVATIONS_TABLE);
-        replace_table!(&source_txn, &write_txn, VENDO_COIN_CONFIG_TABLE);
+        replace_table!(source_txn, write_txn, USERS_TABLE);
+        replace_table!(source_txn, write_txn, RATES_TABLE);
+        replace_table!(source_txn, write_txn, VOUCHERS_TABLE);
+        replace_table!(source_txn, write_txn, CONFIG_TABLE);
+        replace_table!(source_txn, write_txn, ADMIN_AUTH_TABLE);
+        replace_table!(source_txn, write_txn, ADMIN_SESSIONS_TABLE);
+        replace_table!(source_txn, write_txn, SALES_TABLE);
+        replace_table!(source_txn, write_txn, SESSIONS_TABLE);
+        replace_table!(source_txn, write_txn, DEVICE_SESSIONS_TABLE);
+        replace_table!(source_txn, write_txn, BROWSER_TOKENS_TABLE);
+        replace_table!(source_txn, write_txn, CUSTOMERS_TABLE);
+        replace_table!(source_txn, write_txn, VENDOS_TABLE);
+        replace_table!(source_txn, write_txn, ACCESS_POINTS_TABLE);
+        replace_table!(source_txn, write_txn, VENDO_CREDENTIALS_TABLE);
+        replace_table!(source_txn, write_txn, VENDO_TRANSACTIONS_TABLE);
+        replace_table!(source_txn, write_txn, VENDO_PAYMENT_DEDUP_TABLE);
+        replace_table!(source_txn, write_txn, VENDO_SALES_ARCHIVE_TABLE);
+        replace_table!(source_txn, write_txn, VENDO_SEQUENCES_TABLE);
+        replace_table!(source_txn, write_txn, VENDO_RESERVATIONS_TABLE);
+        replace_table!(source_txn, write_txn, VENDO_COIN_CONFIG_TABLE);
         Ok(())
     })();
     if let Err(error) = result {

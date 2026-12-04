@@ -187,7 +187,7 @@ function Voucher({
                         {lastVoucher && (
                             <div className="rounded-md border p-3 text-sm">
                                 <p className="font-medium">Your last voucher</p>
-                                <p className="mt-1 break-all font-mono text-base">{lastVoucher}</p>
+                                <p className="mt-1 break-all font-mono text-lg">{lastVoucher}</p>
 
                                 {isCheckingRecovery && (
                                     <p className="mt-2 text-muted-foreground">

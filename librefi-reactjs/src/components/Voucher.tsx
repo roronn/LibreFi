@@ -32,6 +32,15 @@ function Voucher({
     const [recoveryStatus, setRecoveryStatus] = useState<boolean | null>(null);
     const [isCheckingRecovery, setIsCheckingRecovery] = useState(false);
 
+    function handleOpenChange(nextOpen: boolean) {
+        if (open === undefined) setInternalOpen(nextOpen);
+        onOpenChange?.(nextOpen);
+    }
+
+    function closeDialog() {
+        handleOpenChange(false);
+    }
+
     useEffect(() => {
         if (!isOpen) return;
 
@@ -124,7 +133,7 @@ function Voucher({
                 );
 
                 setCode("");
-                setIsOpen(false);
+                closeDialog();
             } finally {
                 setIsRedeeming(false);
             }
@@ -152,10 +161,7 @@ function Voucher({
 
     return (
         <>
-            <Dialog open={isOpen} onOpenChange={(nextOpen) => {
-                if (open === undefined) setInternalOpen(nextOpen);
-                onOpenChange?.(nextOpen);
-            }}>
+            <Dialog open={isOpen} onOpenChange={handleOpenChange}>
                 <DialogTrigger render={children}>
                     Subscribe
                 </DialogTrigger>
@@ -216,7 +222,7 @@ function Voucher({
                         </Button>
 
                         <Button
-                            onClick={() => setIsOpen(false)}
+                            onClick={closeDialog}
                             variant="ghost"
                             className="w-full cursor-pointer -mt-2"
                         >

@@ -200,19 +200,8 @@ pub fn redeem(server: &mut Server) {
                 return Ok("expired");
             }
 
-            // A valid voucher must be retained while the customer is connected
-            // or within the seven-minute disconnect grace period. It becomes
-            // usable for transfer only after that period has elapsed.
-            let Some(disconnected_at) = session.disconnected_at else {
-                return Ok("pending");
-            };
-            if session.wifi_connected
-                || current_timestamp().saturating_sub(disconnected_at)
-                    < crate::utils::db::WIFI_GRACE_SECONDS
-            {
-                return Ok("pending");
-            }
-
+            // The registered device and original voucher permit immediate
+            // restoration of this same session, even while Wi-Fi is connected.
             Ok("recoverable")
         })();
 
@@ -324,14 +313,6 @@ pub fn redeem(server: &mut Server) {
                 set_fail_count(&client_key, fail_count.saturating_add(1));
                 if error == "Voucher not found" {
                     json_error(404, "Voucher not found", res);
-                } else if error.contains("seven-minute disconnect grace period")
-                    || error == "Voucher recovery is not yet eligible"
-                {
-                    json_error(
-                        409,
-                        "This voucher can recover your session after the seven-minute disconnect grace period.",
-                        res,
-                    );
                 } else if error == "Voucher session expired"
                     || error == "Original voucher session not found"
                 {

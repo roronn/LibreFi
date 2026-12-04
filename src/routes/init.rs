@@ -1,8 +1,8 @@
 use crate::network::server::Server;
 use crate::utils::db::{
     Session, bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
-    find_session_by_browser_token, generate_browser_token, generate_secure_id,
-    settle_and_get_session,
+    find_session_by_browser_token, find_session_by_mac,
+    generate_browser_token, generate_secure_id, settle_and_get_session,
 };
 
 fn json_error(status: u16, message: &str, res: &mut crate::network::server::Response) {
@@ -31,9 +31,12 @@ pub fn init(server: &mut Server) {
             .next()
             .filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
 
-        // A browser token is the only credential that can restore an existing
-        // customer session. MAC associations are recorded as supporting
-        // evidence, but never restore or claim an existing session.
+        let current_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip)
+            .map(|mac| mac.trim().to_ascii_lowercase());
+
+        // The browser token is the primary session credential. MAC is only
+        // supporting fallback evidence for voucher-based recovery when the
+        // browser token has been lost; it must never block a valid token.
         let existing_session_id = if let Some(token) = supplied_token {
             match find_session_by_browser_token(token) {
                 Ok(id) => id,
@@ -46,9 +49,19 @@ pub fn init(server: &mut Server) {
             None
         };
 
+        if existing_session_id.is_none() {
+            if let Some(mac) = current_mac.as_deref() {
+                match find_session_by_mac(mac) {
+                    Ok(Some(_)) => { json_error(409, "An existing customer session is registered to this device. Enter your original voucher to recover it; a new session was not created.", res); return; }
+                    Ok(None) => {}
+                    Err(_) => { json_error(500, "Could not check registered customer device", res); return; }
+                }
+            }
+        }
+
         if let Some(existing_id) = existing_session_id.as_deref() {
-            if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
-                let _ = bind_device_to_session_if_unclaimed(existing_id, &mac);
+            if let Some(mac) = current_mac.as_deref() {
+                let _ = bind_device_to_session_if_unclaimed(existing_id, mac);
             }
         }
 
@@ -83,8 +96,8 @@ pub fn init(server: &mut Server) {
                 // Record the first server-observed device association for this
                 // newly-created session. Never overwrite an existing MAC link:
                 // a new browser on the same phone must not steal or replace it.
-                if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
-                    let _ = bind_device_to_session_if_unclaimed(&id, &mac);
+                if let Some(mac) = current_mac.as_deref() {
+                    let _ = bind_device_to_session_if_unclaimed(&id, mac);
                 }
 
                 (id, token)

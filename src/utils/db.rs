@@ -1871,6 +1871,7 @@ pub fn find_session_by_mac(mac: &str) -> Result<Option<String>, String> {
         .map(|value| value.map(|v| v.value().to_string()))
 }
 
+
 /// Associates a MAC address with a session only when it has never been
 /// associated with another session. Existing associations are never replaced
 /// by a new browser's automatically-created session.
@@ -2811,10 +2812,9 @@ pub struct Voucher {
 /// Redeem a voucher once, or recover the session linked to an already-used voucher.
 /// Voucher crediting and voucher association are committed in one transaction.
 /// Redeem an unused voucher for the session authenticated by its browser token,
-/// or recover an active session with its original used voucher after the
-/// seven-minute disconnect grace period, with a matching original device
-/// association required for used-voucher recovery. MAC addresses are supporting
-/// evidence only and are never sufficient without the original voucher.
+/// or immediately recover an active session with its original used voucher when
+/// the server verifies the original device association. Recovery never credits
+/// the voucher again and never creates a replacement session.
 pub fn redeem_voucher_for_customer_session(
     code: &str,
     browser_token: Option<&str>,
@@ -2892,18 +2892,6 @@ pub fn redeem_voucher_for_customer_session(
         session.settle(now);
         if session.expired_at.is_some() {
             return Err("Voucher session expired".to_string());
-        }
-
-        let disconnected_at = session
-            .disconnected_at
-            .ok_or_else(|| "Voucher recovery is not yet eligible".to_string())?;
-        if session.wifi_connected
-            || now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
-        {
-            return Err(
-                "Voucher recovery is available after the configured Wi-Fi disconnect grace period"
-                    .to_string(),
-            );
         }
 
         // The original voucher authorizes one recovery transfer. Revoke every
@@ -3439,45 +3427,14 @@ mod session_logic_tests {
             assert_eq!(customer.active_session_id, "test-voucher-session");
         }
 
-        // 4. Recovering a used voucher must not credit its time again.
-        set_session_wifi_connected("test-voucher-session", false).unwrap();
-        assert!(
-            redeem_voucher_for_customer_session(
-                "TESTVOUCHER1",
-                None,
-                Some(voucher_test_mac.as_str())
-            )
-            .is_err(),
-            "A used voucher must not transfer during the seven-minute grace period"
-        );
-        {
-            let write_txn = get_db().begin_write().unwrap();
-            {
-                let mut sessions = write_txn.open_table(SESSIONS_TABLE).unwrap();
-                let mut session: Session = serde_json::from_str(
-                    sessions
-                        .get("test-voucher-session")
-                        .unwrap()
-                        .unwrap()
-                        .value(),
-                )
-                .unwrap();
-                session.disconnected_at =
-                    Some(current_timestamp().saturating_sub(WIFI_GRACE_SECONDS + 1));
-                let session_json = serde_json::to_string(&session).unwrap();
-                sessions
-                    .insert("test-voucher-session", session_json.as_str())
-                    .unwrap();
-            }
-            write_txn.commit().unwrap();
-        }
-
+        // 4. A used voucher immediately recovers the same active session from
+        // its originally registered device, even while Wi-Fi is still connected.
+        set_session_wifi_connected("test-voucher-session", true).unwrap();
         assert!(
             redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some("02:00:00:00:00:12"),)
                 .is_err(),
             "A different device MAC must not recover the used voucher"
         );
-
         let (recovered_id, recovered_session, credited_again, recovery_token) =
             redeem_voucher_for_customer_session(
                 "TESTVOUCHER1",
@@ -3485,9 +3442,9 @@ mod session_logic_tests {
                 Some(voucher_test_mac.as_str()),
             )
             .unwrap();
-
         assert_eq!(recovered_id, "test-voucher-session");
         assert_eq!(recovered_session.remaining_seconds, 500);
+        assert!(recovered_session.wifi_connected);
         assert!(!credited_again);
         let recovery_token = recovery_token.expect("Recovery must issue a fresh browser token");
         assert_eq!(

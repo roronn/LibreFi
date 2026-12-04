@@ -3440,6 +3440,7 @@ mod session_logic_tests {
 
         // 4. A used voucher immediately recovers the same active session from
         // its originally registered device, even while Wi-Fi is still connected.
+        set_session_wifi_connected("test-voucher-session", true).unwrap();
         assert!(
             redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some("02:00:00:00:00:12"),)
                 .is_err(),

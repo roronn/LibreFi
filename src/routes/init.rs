@@ -1,7 +1,7 @@
 use crate::network::server::Server;
 use crate::utils::db::{
     Session, bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
-    find_session_by_browser_token, find_session_by_mac, session_has_device_association,
+    find_session_by_browser_token, find_session_by_mac,
     generate_browser_token, generate_secure_id, settle_and_get_session,
 };
 
@@ -34,28 +34,12 @@ pub fn init(server: &mut Server) {
         let current_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip)
             .map(|mac| mac.trim().to_ascii_lowercase());
 
-        // A browser token may restore a session only from its already-registered
-        // device. This prevents a copied bearer token from being accepted by a
-        // different LAN device.
+        // The browser token is the primary session credential. MAC is only
+        // supporting fallback evidence for voucher-based recovery when the
+        // browser token has been lost; it must never block a valid token.
         let existing_session_id = if let Some(token) = supplied_token {
             match find_session_by_browser_token(token) {
-                Ok(Some(id)) => {
-                    let has_registered_device = match session_has_device_association(&id) {
-                        Ok(value) => value,
-                        Err(_) => { json_error(500, "Could not verify registered customer device", res); return; }
-                    };
-                    if has_registered_device {
-                        let Some(mac) = current_mac.as_deref() else {
-                            json_error(403, "Customer device could not be verified. Enter your original voucher to recover this session.", res); return;
-                        };
-                        match find_session_by_mac(mac) {
-                            Ok(Some(registered_id)) if registered_id == id => {}
-                            _ => { json_error(403, "This browser token is not registered to this device. Enter your original voucher to recover the session.", res); return; }
-                        }
-                    }
-                    Some(id)
-                }
-                Ok(None) => None,
+                Ok(id) => id,
                 Err(_) => {
                     json_error(500, "Could not look up browser session", res);
                     return;

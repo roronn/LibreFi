@@ -1871,17 +1871,6 @@ pub fn find_session_by_mac(mac: &str) -> Result<Option<String>, String> {
         .map(|value| value.map(|v| v.value().to_string()))
 }
 
-/// Returns whether a session already has a registered physical-device MAC.
-pub fn session_has_device_association(session_id: &str) -> Result<bool, String> {
-    let db = get_db();
-    let read_txn = db.begin_read().map_err(|error| error.to_string())?;
-    let devices = read_txn.open_table(DEVICE_SESSIONS_TABLE).map_err(|error| error.to_string())?;
-    for entry in devices.iter().map_err(|error| error.to_string())? {
-        let (_, value) = entry.map_err(|error| error.to_string())?;
-        if value.value() == session_id { return Ok(true); }
-    }
-    Ok(false)
-}
 
 /// Associates a MAC address with a session only when it has never been
 /// associated with another session. Existing associations are never replaced

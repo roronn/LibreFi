@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import {
@@ -13,23 +13,41 @@ import { toast } from "./ui/toast";
 
 function Voucher({
     onRedeemed,
-    children
+    children,
+    open,
+    onOpenChange,
+    vendoOfflineNotice = false
 }: {
     onRedeemed: (browserToken?: string, redeemedCode?: string) => void | Promise<void>;
     children: ReactElement;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    vendoOfflineNotice?: boolean;
 }) {
-    const [isOpen, setIsOpen] = useState(false);
+    const [internalOpen, setInternalOpen] = useState(false);
+    const isOpen = open ?? internalOpen;
     const [isRedeeming, setIsRedeeming] = useState(false);
     const [code, setCode] = useState("");
     const [lastVoucher, setLastVoucher] = useState("");
     const [recoveryStatus, setRecoveryStatus] = useState<boolean | null>(null);
     const [isCheckingRecovery, setIsCheckingRecovery] = useState(false);
 
-    async function handleOpenChange(open: boolean) {
-        setIsOpen(open);
+    function handleOpenChange(open: boolean) {
+        if (open === false) {
+            onOpenChange?.(false);
+        } else {
+            onOpenChange?.(true);
+        }
+        if (open !== undefined && open !== null && open !== isOpen && open !== (open ?? internalOpen)) {
+            setInternalOpen(open);
+        }
+    }
 
-        if (!open) return;
+    useEffect(() => {
+        if (!isOpen) return;
 
+        let cancelled = false;
+        async function loadRecoveryStatus() {
         const savedVoucher = localStorage.getItem("librefi_last_voucher") || "";
         setLastVoucher("");
         setRecoveryStatus(null);
@@ -69,9 +87,14 @@ function Voucher({
             // Keep the voucher in localStorage, but do not display it until
             // the backend can confirm its current status.
         } finally {
-            setIsCheckingRecovery(false);
+            if (!cancelled) setIsCheckingRecovery(false);
         }
-    }
+        }
+        void loadRecoveryStatus();
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen]);
 
     async function handleRedeem() {
         const redeemRequest = async () => {
@@ -140,12 +163,21 @@ function Voucher({
 
     return (
         <>
-            <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+            <Dialog open={isOpen} onOpenChange={(nextOpen) => {
+                if (open === undefined) setInternalOpen(nextOpen);
+                onOpenChange?.(nextOpen);
+            }}>
                 <DialogTrigger render={children}>
                     Subscribe
                 </DialogTrigger>
                 <DialogContent>
-                    <DialogHeader>
+                    <DialogHeader className="text-left">
+                        {vendoOfflineNotice && (
+                            <div className="mb-2 text-left">
+                                <p className="text-sm font-normal text-muted-foreground">Vendo Offline</p>
+                                <p className="text-left text-xl font-bold">Buy a Voucher Instead</p>
+                            </div>
+                        )}
                         <DialogTitle>Redeem Voucher</DialogTitle>
                         <DialogDescription>
                             Enter your voucher and click redeem.

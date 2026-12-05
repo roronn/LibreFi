@@ -288,6 +288,7 @@ export default function AdminSystemHealth() {
                         <RefreshCw size={15} className={telemetryLoading ? "animate-spin" : ""} />
                         Refresh graph
                     </button>
+                    <a href={`/admin/system-logs?start=${Math.floor(new Date(rangeStart).getTime()/1000)}&end=${Math.floor(new Date(rangeEnd).getTime()/1000)}`} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">View logs for this period</a>
                 </div>
                 <form className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onSubmit={event => { event.preventDefault(); fetchTelemetry(rangeStart, rangeEnd); }}>
                     <label className="flex flex-col gap-1 text-xs text-muted-foreground">

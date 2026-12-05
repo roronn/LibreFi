@@ -914,7 +914,9 @@ fn create_session_internal(
             .map_err(|e| e.to_string())?;
     }
 
-    write_txn.commit().map_err(|e| e.to_string())
+    write_txn.commit().map_err(|e| e.to_string())?;
+    crate::utils::system_logs::log_event("Info", "Customer sessions", "Session created", "session_store", "Success", "Customer session and recovery association created", Some(&format!("session_id={session_id}")));
+    Ok(())
 }
 
 /// Creates a session with a legacy device mapping. New customer identity flows
@@ -2105,7 +2107,9 @@ pub fn set_session_wifi_connected(session_id: &str, connected: bool) -> Result<(
             .map_err(|error| error.to_string())?;
     }
 
-    write_txn.commit().map_err(|error| error.to_string())
+    write_txn.commit().map_err(|error| error.to_string())?;
+    crate::utils::system_logs::log_event("Info", "Customer sessions", if connected { "Session connected" } else { "Session disconnected" }, "session_store", "Success", "Customer Wi-Fi connection state changed", Some(&format!("session_id={session_id}")));
+    Ok(())
 }
 
 /// A process restart drops all in-memory WebSocket connections. Mark any

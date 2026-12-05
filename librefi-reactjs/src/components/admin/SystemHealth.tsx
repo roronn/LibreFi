@@ -147,6 +147,7 @@ export default function AdminSystemHealth() {
     const [systemLogsError, setSystemLogsError] = useState("");
     const [rangeStart, setRangeStart] = useState(() => toLocalDateTimeInput(new Date(Date.now() - 12 * 60 * 60 * 1000)));
     const [rangeEnd, setRangeEnd] = useState(() => toLocalDateTimeInput(new Date()));
+    const [appliedRange, setAppliedRange] = useState(() => ({ start: rangeStart, end: rangeEnd }));
     const initialTelemetryRange = useRef({ start: rangeStart, end: rangeEnd });
 
     const fetchTelemetry = useCallback(async (startValue: string, endValue: string) => {
@@ -181,11 +182,19 @@ export default function AdminSystemHealth() {
         }
     }, []);
 
-    const refreshSystemLogs = useCallback(async () => {
+    const refreshSystemLogs = useCallback(async (startValue: string, endValue: string) => {
+        const startMs = new Date(startValue).getTime();
+        const endMs = new Date(endValue).getTime();
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) return;
         setSystemLogsLoading(true);
         setSystemLogsError("");
         try {
-            const payload = encodeURIComponent(adminQuery({ id: 1, limit: 200 }));
+            const payload = encodeURIComponent(adminQuery({
+                id: 1,
+                start: Math.floor(startMs / 1000),
+                end: Math.floor(endMs / 1000),
+                limit: 200,
+            }));
             const response = await fetch("/api/admin/system-logs?payload=" + payload, { cache: "no-store" });
             const data = await response.json() as SystemLogsReport & { error?: string };
             if (!response.ok) {
@@ -210,7 +219,9 @@ export default function AdminSystemHealth() {
         const endValue = toLocalDateTimeInput(end);
         setRangeStart(startValue);
         setRangeEnd(endValue);
+        setAppliedRange({ start: startValue, end: endValue });
         fetchTelemetry(startValue, endValue);
+        refreshSystemLogs(startValue, endValue);
     };
 
     const refresh = useCallback(async () => {
@@ -233,14 +244,15 @@ export default function AdminSystemHealth() {
 
     useEffect(() => {
         refresh();
-        refreshSystemLogs();
         const timer = window.setInterval(refresh, 30000);
         return () => window.clearInterval(timer);
     }, [refresh, refreshSystemLogs]);
 
     useEffect(() => {
-        fetchTelemetry(initialTelemetryRange.current.start, initialTelemetryRange.current.end);
-    }, [fetchTelemetry]);
+        const { start, end } = initialTelemetryRange.current;
+        fetchTelemetry(start, end);
+        refreshSystemLogs(start, end);
+    }, [fetchTelemetry, refreshSystemLogs]);
 
     const resourceWarning = !!report && (
         (report.cpu_used_pct != null && report.cpu_used_pct > 90) ||
@@ -313,12 +325,12 @@ export default function AdminSystemHealth() {
                         <h2 className="font-semibold">System resource history</h2>
                         <p className="mt-1 text-xs text-muted-foreground">CPU, RAM, and storage · one sample per minute · last 120 days retained</p>
                     </div>
-                    <button type="button" onClick={() => fetchTelemetry(rangeStart, rangeEnd)} disabled={telemetryLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
+                    <button type="button" onClick={applySelectedRange} disabled={telemetryLoading || systemLogsLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
                         <RefreshCw size={15} className={telemetryLoading ? "animate-spin" : ""} />
                         Refresh graph
                     </button>
                 </div>
-                <form className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onSubmit={event => { event.preventDefault(); fetchTelemetry(rangeStart, rangeEnd); }}>
+                <form className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onSubmit={event => { event.preventDefault(); applySelectedRange(); }}>
                     <label className="flex flex-col gap-1 text-xs text-muted-foreground">
                         Start date & time
                         <input type="datetime-local" value={rangeStart} max={rangeEnd} onChange={event => setRangeStart(event.target.value)} className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground" />
@@ -376,14 +388,13 @@ export default function AdminSystemHealth() {
             </section>
 
             <section className="rounded-2xl border border-border bg-card p-5">
-            <section className="rounded-2xl border border-border bg-card p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h2 className="font-semibold">System event history</h2>
                         <p className="mt-1 text-xs text-muted-foreground">Latest events · newest first · 120-day retention</p>
                     </div>
                     <div className="flex items-center gap-2">
-                        <button type="button" onClick={refreshSystemLogs} disabled={systemLogsLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
+                        <button type="button" onClick={() => refreshSystemLogs(appliedRange.start, appliedRange.end)} disabled={systemLogsLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
                             <RefreshCw size={15} className={systemLogsLoading ? "animate-spin" : ""} />
                             Refresh
                         </button>
@@ -418,6 +429,7 @@ export default function AdminSystemHealth() {
                 <p className="mt-2 text-xs text-muted-foreground">Showing the latest events. Scroll within this panel to view older entries.</p>
             </section>
 
+            <section className="rounded-2xl border border-border bg-card p-5">
                 <h2 className="font-semibold mb-1">Service and connectivity checks</h2>
                 <p className="text-xs text-muted-foreground mb-2">WAN internet test uses a short TCP connection check.</p>
                 <StatusLine label="LibreFi HTTP server" value={report?.server_status === "online" ? "Online" : "Checking"} good={report?.server_status === "online"} />

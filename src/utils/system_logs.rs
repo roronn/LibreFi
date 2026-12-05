@@ -1,5 +1,5 @@
 use crate::utils::db::{current_timestamp,get_db,SYSTEM_LOGS_TABLE};
-use redb::ReadableTable;
+use redb::{ReadableDatabase, ReadableTable};
 use serde::{Deserialize,Serialize};
 use std::{collections::HashMap,sync::{Mutex,OnceLock},sync::atomic::{AtomicU64,Ordering}};
 pub const RETENTION_SECONDS:u64=120*24*60*60;

@@ -351,6 +351,7 @@ fn run_backup_operation(uuid: String, scheduled_day: Option<u64>) {
             update_status(true, attempt, false, format!("Creating and validating backup (attempt {attempt} of {MAX_BACKUP_ATTEMPTS})"));
             match create_backup() {
                 Ok(filename) => {
+                    crate::utils::system_logs::log_event("Info", "USB backups", "Backup completed", "usb_backup", "Success", "USB database backup completed and validated", Some(&filename));
                     update_status(false, 0, false, format!("Backup successful: {filename}"));
                     println!("USB backup completed: {filename}");
                     return;
@@ -359,17 +360,20 @@ fn run_backup_operation(uuid: String, scheduled_day: Option<u64>) {
                     let permanent = error.to_ascii_lowercase().contains("no space left")
                         || error.to_ascii_lowercase().contains("enospc");
                     if permanent {
+                        crate::utils::system_logs::log_event("Error", "USB backups", "Insufficient storage", "usb_backup", "Failed", "USB backup stopped because storage is full; previous backups were preserved", None);
                         update_status(false, attempt, true, format!("Backup stopped: USB storage is full. Free space and start a new backup. Details: {error}"));
                         if let Some(day) = scheduled_day { let _ = set_config(&last_failed_day_key(&uuid), &day.to_string()); }
                         return;
                     }
                     if attempt == MAX_BACKUP_ATTEMPTS {
+                        crate::utils::system_logs::log_event("Critical", "USB backups", "Maximum retry limit reached", "usb_backup", "Failed", "USB backup failed after the maximum attempts; previous valid backups were preserved", None);
                         update_status(false, attempt, true, format!("Backup failed after {MAX_BACKUP_ATTEMPTS} consecutive attempts. Previous valid backups were kept. Last error: {error}"));
                         if let Some(day) = scheduled_day { let _ = set_config(&last_failed_day_key(&uuid), &day.to_string()); }
                         eprintln!("USB backup failed after {MAX_BACKUP_ATTEMPTS} attempts: {error}");
                         return;
                     }
                     let delay = RETRY_DELAYS_SECONDS[(attempt - 1) as usize];
+                    crate::utils::system_logs::log_event("Warning", "USB backups", "Backup retry scheduled", "usb_backup", "Retrying", "USB backup attempt failed; a retry was scheduled", Some(&format!("attempt={attempt}; delay_seconds={delay}")));
                     update_status(true, attempt, false, format!("Backup attempt {attempt} failed: {error}. Retrying after {delay} seconds."));
                     // Check the enable switch periodically so OFF stops retries promptly.
                     for _ in 0..delay {

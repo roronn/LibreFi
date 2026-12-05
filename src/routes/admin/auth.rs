@@ -327,11 +327,12 @@ pub fn handle_auth(server: &mut Server) {
             return;
         };
         if !verify_password(&payload.password, &encoded) {
+            crate::utils::system_logs::log_event("Warning", "Admin and security", "Admin login failed", "admin_auth", "Rejected", "Admin login rejected: incorrect password", None);
             json_response(res, 401, serde_json::json!({"error":"Incorrect admin password"}));
             return;
         }
         match issue_session(res) {
-            Ok(()) => json_response(res, 200, serde_json::json!({"ok":true})),
+            Ok(()) => { crate::utils::system_logs::log_event("Info", "Admin and security", "Admin login successful", "admin_auth", "Success", "Admin authenticated successfully", None); json_response(res, 200, serde_json::json!({"ok":true})) },
             Err(error) => json_response(res, 500, serde_json::json!({"error":error})),
         }
     });
@@ -364,6 +365,7 @@ pub fn handle_auth(server: &mut Server) {
             }
         }
         clear_cookie(res);
+        crate::utils::system_logs::log_event("Info", "Admin and security", "Admin logout", "admin_auth", "Success", "Admin session ended", None);
         json_response(res, 200, serde_json::json!({"ok":true}));
     });
 

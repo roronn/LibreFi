@@ -144,6 +144,8 @@ fn main() {
         utils::setup_captive_portal::restore_qos_settings();
     }
 
+    crate::utils::system_logs::log_event("Info", "Service and system", "LibreFi started", "main", "Success", "LibreFi service initialized", None);
+    let _ = crate::utils::system_logs::prune_expired();
     routes::admin::system_health::initialize();
 
     if let Err(error) = utils::db::mark_all_customer_sessions_disconnected() {

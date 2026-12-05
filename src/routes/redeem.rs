@@ -288,6 +288,7 @@ pub fn redeem(server: &mut Server) {
             device_mac.as_deref(),
         ) {
             Ok((session_id, session, credited, new_browser_token)) => {
+                crate::utils::system_logs::log_event("Info", "Voucher events", if credited { "Voucher redeemed" } else { "Voucher recovery successful" }, "redeem", "Success", if credited { "Voucher credit added to customer session" } else { "Customer session recovered using a previously redeemed voucher" }, Some(&format!("session_id={session_id}")));
                 clear_fail_count(&client_key);
                 let now = current_timestamp();
 
@@ -318,6 +319,7 @@ pub fn redeem(server: &mut Server) {
                 res.content_type = "application/json".to_string();
             }
             Err(error) => {
+                crate::utils::system_logs::log_event("Warning", "Voucher events", "Voucher operation failed", "redeem", "Rejected", "Voucher redemption or recovery was rejected", None);
                 // Count every failed redemption or recovery attempt, not only
                 // unknown voucher codes. This also slows guessing valid codes
                 // that belong to another device.

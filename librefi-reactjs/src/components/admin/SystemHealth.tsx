@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
     Activity, Cpu, MemoryStick, HardDrive, Clock,
-    Server, Wifi, RefreshCw, CheckCircle2, AlertTriangle
+    Server, Wifi, RefreshCw, CheckCircle2, AlertTriangle, Info, CircleAlert, ShieldAlert
 } from "lucide-react";
 import { adminQuery } from "#lib/utils";
 
@@ -27,6 +27,9 @@ type TelemetryReport = {
     sample_interval_seconds: number;
     points: TelemetryPoint[];
 };
+
+type SystemLogEntry = { timestamp: number; severity: "Info" | "Warning" | "Error" | "Critical"; category: string; event: string; component: string; result: string; message: string; };
+type SystemLogsReport = { ok: boolean; entries: SystemLogEntry[] };
 
 type HealthReport = {
     ok: boolean;
@@ -139,6 +142,9 @@ export default function AdminSystemHealth() {
     const [telemetry, setTelemetry] = useState<TelemetryReport | null>(null);
     const [telemetryLoading, setTelemetryLoading] = useState(false);
     const [telemetryError, setTelemetryError] = useState("");
+    const [systemLogs, setSystemLogs] = useState<SystemLogEntry[]>([]);
+    const [systemLogsLoading, setSystemLogsLoading] = useState(false);
+    const [systemLogsError, setSystemLogsError] = useState("");
     const [rangeStart, setRangeStart] = useState(() => toLocalDateTimeInput(new Date(Date.now() - 12 * 60 * 60 * 1000)));
     const [rangeEnd, setRangeEnd] = useState(() => toLocalDateTimeInput(new Date()));
     const initialTelemetryRange = useRef({ start: rangeStart, end: rangeEnd });
@@ -175,6 +181,28 @@ export default function AdminSystemHealth() {
         }
     }, []);
 
+    const refreshSystemLogs = useCallback(async () => {
+        setSystemLogsLoading(true);
+        setSystemLogsError("");
+        try {
+            const payload = encodeURIComponent(adminQuery({ id: 1, limit: 200 }));
+            const response = await fetch("/api/admin/system-logs?payload=" + payload, { cache: "no-store" });
+            const data = await response.json() as SystemLogsReport & { error?: string };
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) {
+                    window.location.href = "/admin";
+                    return;
+                }
+                throw new Error(data.error || "Unable to load system event history.");
+            }
+            setSystemLogs(data.entries);
+        } catch (err) {
+            setSystemLogsError(err instanceof Error ? err.message : "Unable to load system event history.");
+        } finally {
+            setSystemLogsLoading(false);
+        }
+    }, []);
+
     const loadLatestTwelveHours = () => {
         const end = new Date();
         const start = new Date(end.getTime() - 12 * 60 * 60 * 1000);
@@ -205,9 +233,10 @@ export default function AdminSystemHealth() {
 
     useEffect(() => {
         refresh();
+        refreshSystemLogs();
         const timer = window.setInterval(refresh, 30000);
         return () => window.clearInterval(timer);
-    }, [refresh]);
+    }, [refresh, refreshSystemLogs]);
 
     useEffect(() => {
         fetchTelemetry(initialTelemetryRange.current.start, initialTelemetryRange.current.end);
@@ -348,6 +377,49 @@ export default function AdminSystemHealth() {
             </section>
 
             <section className="rounded-2xl border border-border bg-card p-5">
+            <section className="rounded-2xl border border-border bg-card p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 className="font-semibold">System event history</h2>
+                        <p className="mt-1 text-xs text-muted-foreground">Latest events · newest first · 120-day retention</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <a href="/admin/system-logs" className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">View all logs</a>
+                        <button type="button" onClick={refreshSystemLogs} disabled={systemLogsLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
+                            <RefreshCw size={15} className={systemLogsLoading ? "animate-spin" : ""} />
+                            Refresh
+                        </button>
+                    </div>
+                </div>
+                {systemLogsError ? <p role="alert" className="mt-3 text-sm text-destructive">{systemLogsError}</p> : (
+                    <div className="mt-4 max-h-[680px] overflow-y-auto overscroll-contain rounded-xl border border-border">
+                        {systemLogs.length === 0 && !systemLogsLoading ? (
+                            <p className="p-5 text-center text-sm text-muted-foreground">No system events recorded yet.</p>
+                        ) : systemLogs.map((entry, index) => {
+                            const Icon = entry.severity === "Critical" ? ShieldAlert
+                                : entry.severity === "Error" ? CircleAlert
+                                : entry.severity === "Warning" ? AlertTriangle : Info;
+                            const severityColor = entry.severity === "Critical" || entry.severity === "Error"
+                                ? "text-destructive" : entry.severity === "Warning" ? "text-amber-600" : "text-muted-foreground";
+                            return <article key={entry.timestamp + entry.event + index} className="border-b border-border p-4 last:border-0">
+                                <div className="flex items-start gap-3">
+                                    <Icon size={18} className={severityColor + " mt-0.5 shrink-0"} />
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                            <span className="text-sm font-semibold">{entry.event}</span>
+                                            <span className="text-xs text-muted-foreground">{entry.severity} · {entry.category}</span>
+                                        </div>
+                                        <p className="mt-1 text-sm">{entry.message}</p>
+                                        <p className="mt-1 text-xs text-muted-foreground">{new Date(entry.timestamp * 1000).toLocaleString()} · {entry.component} · {entry.result}</p>
+                                    </div>
+                                </div>
+                            </article>;
+                        })}
+                    </div>
+                )}
+                <p className="mt-2 text-xs text-muted-foreground">Showing the latest {systemLogs.length} events. Scroll within this panel to view older entries.</p>
+            </section>
+
                 <h2 className="font-semibold mb-1">Service and connectivity checks</h2>
                 <p className="text-xs text-muted-foreground mb-2">WAN internet test uses a short TCP connection check.</p>
                 <StatusLine label="LibreFi HTTP server" value={report?.server_status === "online" ? "Online" : "Checking"} good={report?.server_status === "online"} />

@@ -224,6 +224,12 @@ export default function AdminSystemHealth() {
         refreshSystemLogs(startValue, endValue);
     };
 
+    const applySelectedRange = () => {
+        setAppliedRange({ start: rangeStart, end: rangeEnd });
+        fetchTelemetry(rangeStart, rangeEnd);
+        refreshSystemLogs(rangeStart, rangeEnd);
+    };
+
     const refresh = useCallback(async () => {
         setLoading(true);
         try {

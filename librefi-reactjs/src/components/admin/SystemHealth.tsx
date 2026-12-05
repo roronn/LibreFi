@@ -317,7 +317,6 @@ export default function AdminSystemHealth() {
                         <RefreshCw size={15} className={telemetryLoading ? "animate-spin" : ""} />
                         Refresh graph
                     </button>
-                    <a href={`/admin/system-logs?start=${Math.floor(new Date(rangeStart).getTime()/1000)}&end=${Math.floor(new Date(rangeEnd).getTime()/1000)}`} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">View logs for this period</a>
                 </div>
                 <form className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onSubmit={event => { event.preventDefault(); fetchTelemetry(rangeStart, rangeEnd); }}>
                     <label className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -384,7 +383,6 @@ export default function AdminSystemHealth() {
                         <p className="mt-1 text-xs text-muted-foreground">Latest events · newest first · 120-day retention</p>
                     </div>
                     <div className="flex items-center gap-2">
-                        <a href="/admin/system-logs" className="rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted">View all logs</a>
                         <button type="button" onClick={refreshSystemLogs} disabled={systemLogsLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
                             <RefreshCw size={15} className={systemLogsLoading ? "animate-spin" : ""} />
                             Refresh
@@ -417,7 +415,7 @@ export default function AdminSystemHealth() {
                         })}
                     </div>
                 )}
-                <p className="mt-2 text-xs text-muted-foreground">Showing the latest {systemLogs.length} events. Scroll within this panel to view older entries.</p>
+                <p className="mt-2 text-xs text-muted-foreground">Showing the latest events. Scroll within this panel to view older entries.</p>
             </section>
 
                 <h2 className="font-semibold mb-1">Service and connectivity checks</h2>

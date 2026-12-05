@@ -1425,6 +1425,7 @@ pub fn set_vendo_enabled(vendo_id: &str, enabled: bool) -> Result<Vendo, String>
     drop(vendos);
 
     write_txn.commit().map_err(|e| e.to_string())?;
+    crate::utils::system_logs::log_event("Info", "Vendo monitoring", if enabled { "Vendo enabled" } else { "Vendo disabled" }, "vendo_config", "Success", "Vendo availability setting changed", Some(&format!("vendo_id={vendo_id}")));
 
     Ok(vendo)
 }

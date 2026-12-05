@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useState} from "react";
 import {RefreshCw,Search,AlertTriangle,Info,ShieldAlert,CircleAlert} from "lucide-react";
-import {adminQuery} from "#lib/admin";
+import {adminQuery} from "#lib/utils";
 type Entry={timestamp:number;severity:"Info"|"Warning"|"Error"|"Critical";category:string;event:string;component:string;result:string;message:string;context?:string};
 type Report={ok:boolean;retention_days:number;entries:Entry[]};const icons={Info,Warning:AlertTriangle,Error:CircleAlert,Critical:ShieldAlert};
 export default function AdminSystemLogs(){const[entries,setEntries]=useState<Entry[]>([]),[severity,setSeverity]=useState("All"),[category,setCategory]=useState("All"),[search,setSearch]=useState(""),[loading,setLoading]=useState(false),[error,setError]=useState("");

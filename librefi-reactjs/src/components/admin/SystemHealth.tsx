@@ -61,6 +61,26 @@ function telemetryLine(points: TelemetryPoint[], field: "cpu_used_pct" | "ram_us
     }).join(" ");
 }
 
+function telemetryTimeTicks(start: number, end: number) {
+    const hour = 60 * 60;
+    const durationHours = Math.max(1, (end - start) / hour);
+    // Keep the axis readable for long date ranges while retaining hourly divisions
+    // for the usual 12-hour view.
+    const stepHours = Math.max(1, Math.ceil(durationHours / 12));
+    const step = stepHours * hour;
+    const ticks: number[] = [];
+    for (let value = start; value < end; value += step) ticks.push(value);
+    if (ticks[ticks.length - 1] !== end) ticks.push(end);
+    return ticks;
+}
+
+function formatTelemetryTick(timestamp: number, rangeSeconds: number) {
+    const date = new Date(timestamp * 1000);
+    return rangeSeconds <= 24 * 60 * 60
+        ? date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+        : date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 function formatBytes(bytes?: number | null) {
     if (bytes == null) return "Unavailable";
     const units = ["B", "KB", "MB", "GB", "TB"];
@@ -301,8 +321,21 @@ export default function AdminSystemHealth() {
                             <polyline points={telemetryLine(telemetry.points, "ram_used_pct", telemetry.start, telemetry.end)} fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
                             <polyline points={telemetryLine(telemetry.points, "storage_used_pct", telemetry.start, telemetry.end)} fill="none" stroke="#f59e0b" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
                         </> : null}
-                        <text x="64" y="278" fontSize="12" fill="currentColor" opacity="0.65">{telemetry ? new Date(telemetry.start * 1000).toLocaleString() : "Start"}</text>
-                        <text x="980" y="278" textAnchor="end" fontSize="12" fill="currentColor" opacity="0.65">{telemetry ? new Date(telemetry.end * 1000).toLocaleString() : "End"}</text>
+                        {telemetry && telemetry.end >= telemetry.start ? telemetryTimeTicks(telemetry.start, telemetry.end).map((tick, index, ticks) => {
+                            const x = 64 + ((tick - telemetry.start) / Math.max(1, telemetry.end - telemetry.start)) * 916;
+                            const isFirst = index === 0;
+                            const isLast = index === ticks.length - 1;
+                            return <g key={tick}>
+                                <line x1={x} x2={x} y1="18" y2="250" stroke="currentColor" opacity="0.10" strokeDasharray="3 5" />
+                                <line x1={x} x2={x} y1="250" y2="255" stroke="currentColor" opacity="0.45" />
+                                <text x={x} y="278" textAnchor={isFirst ? "start" : isLast ? "end" : "middle"} fontSize="11" fill="currentColor" opacity="0.7">
+                                    {formatTelemetryTick(tick, telemetry.end - telemetry.start)}
+                                </text>
+                            </g>;
+                        }) : <>
+                            <text x="64" y="278" fontSize="12" fill="currentColor" opacity="0.65">Start</text>
+                            <text x="980" y="278" textAnchor="end" fontSize="12" fill="currentColor" opacity="0.65">End</text>
+                        </>}
                     </svg>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">

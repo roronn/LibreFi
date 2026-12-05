@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
     Activity, Cpu, MemoryStick, HardDrive, Clock,
     Server, Wifi, RefreshCw, CheckCircle2, AlertTriangle
@@ -10,6 +10,22 @@ type Capacity = {
     used_bytes: number;
     available_bytes: number;
     used_pct: number;
+};
+
+type TelemetryPoint = {
+    sampled_at: number;
+    cpu_used_pct: number | null;
+    ram_used_pct: number | null;
+    storage_used_pct: number | null;
+};
+
+type TelemetryReport = {
+    ok: boolean;
+    start: number;
+    end: number;
+    retention_days: number;
+    sample_interval_seconds: number;
+    points: TelemetryPoint[];
 };
 
 type HealthReport = {
@@ -28,6 +44,22 @@ type HealthReport = {
         internet_reachable: boolean;
     };
 };
+
+function toLocalDateTimeInput(date: Date) {
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 16);
+}
+
+function telemetryLine(points: TelemetryPoint[], field: "cpu_used_pct" | "ram_used_pct" | "storage_used_pct", start: number, end: number) {
+    const left = 64, right = 980, top = 18, bottom = 250;
+    const span = Math.max(1, end - start);
+    return points.filter(point => point[field] != null).map(point => {
+        const x = left + ((point.sampled_at - start) / span) * (right - left);
+        const value = Math.max(0, Math.min(100, Number(point[field])));
+        const y = bottom - (value / 100) * (bottom - top);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+}
 
 function formatBytes(bytes?: number | null) {
     if (bytes == null) return "Unavailable";
@@ -84,6 +116,54 @@ export default function AdminSystemHealth() {
     const [report, setReport] = useState<HealthReport | null>(null);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+    const [telemetry, setTelemetry] = useState<TelemetryReport | null>(null);
+    const [telemetryLoading, setTelemetryLoading] = useState(false);
+    const [telemetryError, setTelemetryError] = useState("");
+    const [rangeStart, setRangeStart] = useState(() => toLocalDateTimeInput(new Date(Date.now() - 12 * 60 * 60 * 1000)));
+    const [rangeEnd, setRangeEnd] = useState(() => toLocalDateTimeInput(new Date()));
+    const initialTelemetryRange = useRef({ start: rangeStart, end: rangeEnd });
+
+    const fetchTelemetry = useCallback(async (startValue: string, endValue: string) => {
+        const startMs = new Date(startValue).getTime();
+        const endMs = new Date(endValue).getTime();
+        if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
+            setTelemetryError("Choose a valid date/time range. Start must be before end.");
+            return;
+        }
+        setTelemetryLoading(true);
+        setTelemetryError("");
+        try {
+            const payload = encodeURIComponent(adminQuery({
+                id: 1,
+                start: Math.floor(startMs / 1000),
+                end: Math.floor(endMs / 1000),
+            }));
+            const response = await fetch(`/api/admin/system-health/telemetry?payload=${payload}`, { cache: "no-store" });
+            const data = await response.json() as TelemetryReport & { error?: string };
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) {
+                    window.location.href = "/admin";
+                    return;
+                }
+                throw new Error(data.error || "Unable to load telemetry history.");
+            }
+            setTelemetry(data);
+        } catch (err) {
+            setTelemetryError(err instanceof Error ? err.message : "Unable to load telemetry history.");
+        } finally {
+            setTelemetryLoading(false);
+        }
+    }, []);
+
+    const loadLatestTwelveHours = () => {
+        const end = new Date();
+        const start = new Date(end.getTime() - 12 * 60 * 60 * 1000);
+        const startValue = toLocalDateTimeInput(start);
+        const endValue = toLocalDateTimeInput(end);
+        setRangeStart(startValue);
+        setRangeEnd(endValue);
+        fetchTelemetry(startValue, endValue);
+    };
 
     const refresh = useCallback(async () => {
         setLoading(true);
@@ -108,6 +188,10 @@ export default function AdminSystemHealth() {
         const timer = window.setInterval(refresh, 30000);
         return () => window.clearInterval(timer);
     }, [refresh]);
+
+    useEffect(() => {
+        fetchTelemetry(initialTelemetryRange.current.start, initialTelemetryRange.current.end);
+    }, [fetchTelemetry]);
 
     const resourceWarning = !!report && (
         (report.cpu_used_pct != null && report.cpu_used_pct > 90) ||
@@ -173,6 +257,61 @@ export default function AdminSystemHealth() {
                         ? "Default route interface is available"
                         : `Link status: ${report?.network.wan_link ?? "checking"}`} />
             </div>
+
+            <section className="rounded-2xl border border-border bg-card p-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 className="font-semibold">System resource history</h2>
+                        <p className="mt-1 text-xs text-muted-foreground">CPU, RAM, and storage · one sample per minute · last 120 days retained</p>
+                    </div>
+                    <button type="button" onClick={() => fetchTelemetry(rangeStart, rangeEnd)} disabled={telemetryLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
+                        <RefreshCw size={15} className={telemetryLoading ? "animate-spin" : ""} />
+                        Refresh graph
+                    </button>
+                </div>
+                <form className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onSubmit={event => { event.preventDefault(); fetchTelemetry(rangeStart, rangeEnd); }}>
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                        Start date & time
+                        <input type="datetime-local" value={rangeStart} max={rangeEnd} onChange={event => setRangeStart(event.target.value)} className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground" />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                        End date & time
+                        <input type="datetime-local" value={rangeEnd} min={rangeStart} onChange={event => setRangeEnd(event.target.value)} className="min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground" />
+                    </label>
+                    <button type="submit" disabled={telemetryLoading} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">Apply range</button>
+                    <button type="button" onClick={loadLatestTwelveHours} disabled={telemetryLoading} className="rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted disabled:opacity-50">Latest 12 hours</button>
+                </form>
+                {telemetryError && <p role="alert" className="mt-3 text-sm text-destructive">{telemetryError}</p>}
+                <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                    <span className="inline-flex items-center gap-2"><span className="h-0.5 w-5 bg-blue-500" />CPU</span>
+                    <span className="inline-flex items-center gap-2"><span className="h-0.5 w-5 bg-emerald-500" />RAM</span>
+                    <span className="inline-flex items-center gap-2"><span className="h-0.5 w-5 bg-amber-500" />Storage</span>
+                </div>
+                <div className="mt-3 w-full overflow-hidden">
+                    <svg viewBox="0 0 1000 290" role="img" aria-label="Combined CPU, RAM, and storage usage line graph" className="h-auto w-full">
+                        {[0, 25, 50, 75, 100].map(value => {
+                            const y = 250 - (value / 100) * 232;
+                            return <g key={value}>
+                                <line x1="64" x2="980" y1={y} y2={y} stroke="currentColor" opacity="0.14" strokeDasharray="4 5" />
+                                <text x="52" y={y + 4} textAnchor="end" fontSize="12" fill="currentColor" opacity="0.65">{value}%</text>
+                            </g>;
+                        })}
+                        {telemetry?.points.length ? <>
+                            <polyline points={telemetryLine(telemetry.points, "cpu_used_pct", telemetry.start, telemetry.end)} fill="none" stroke="#3b82f6" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+                            <polyline points={telemetryLine(telemetry.points, "ram_used_pct", telemetry.start, telemetry.end)} fill="none" stroke="#10b981" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+                            <polyline points={telemetryLine(telemetry.points, "storage_used_pct", telemetry.start, telemetry.end)} fill="none" stroke="#f59e0b" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />
+                        </> : null}
+                        <text x="64" y="278" fontSize="12" fill="currentColor" opacity="0.65">{telemetry ? new Date(telemetry.start * 1000).toLocaleString() : "Start"}</text>
+                        <text x="980" y="278" textAnchor="end" fontSize="12" fill="currentColor" opacity="0.65">{telemetry ? new Date(telemetry.end * 1000).toLocaleString() : "End"}</text>
+                    </svg>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span>{telemetryLoading ? "Loading selected history…" : telemetry ? `${telemetry.points.length.toLocaleString()} plotted samples` : "No telemetry loaded"}</span>
+                    <span>Usage scale: 0–100%</span>
+                </div>
+                {telemetry && telemetry.points.length === 0 && <p className="mt-3 text-center text-sm text-muted-foreground">No telemetry samples are available for this date/time range.</p>}
+                <p className="mt-2 text-[11px] text-muted-foreground">Historical records are kept for 120 days. Older records are removed during collection or startup.</p>
+            </section>
 
             <section className="rounded-2xl border border-border bg-card p-5">
                 <h2 className="font-semibold mb-1">Service and connectivity checks</h2>

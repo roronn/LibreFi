@@ -1,7 +1,7 @@
 use super::auth::parse_admin_payload;
 use crate::network::server::{Request, Response, Server};
-use redb::ReadableDatabase;
-use serde::Serialize;
+use redb::{ReadableDatabase, ReadableTable};
+use serde::{Deserialize, Serialize};
 #[cfg(not(windows))]
 use std::fs;
 use std::net::{SocketAddr, TcpStream};
@@ -10,6 +10,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static APP_STARTED: OnceLock<Instant> = OnceLock::new();
 static CPU_SNAPSHOT: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
+static TELEMETRY_CPU_SNAPSHOT: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
+static TELEMETRY_STARTED: OnceLock<()> = OnceLock::new();
+
+const TELEMETRY_INTERVAL_SECONDS: u64 = 60;
+const TELEMETRY_RETENTION_SECONDS: u64 = 120 * 24 * 60 * 60;
+const TELEMETRY_MAX_RESPONSE_POINTS: usize = 2_000;
 
 #[derive(Serialize)]
 struct Capacity {
@@ -17,6 +23,30 @@ struct Capacity {
     used_bytes: u64,
     available_bytes: u64,
     used_pct: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct TelemetrySample {
+    sampled_at: u64,
+    cpu_used_pct: Option<f64>,
+    ram_used_pct: Option<f64>,
+    storage_used_pct: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct TelemetryQuery {
+    start: u64,
+    end: u64,
+}
+
+#[derive(Serialize)]
+struct TelemetryReport {
+    ok: bool,
+    start: u64,
+    end: u64,
+    retention_days: u64,
+    sample_interval_seconds: u64,
+    points: Vec<TelemetrySample>,
 }
 
 #[derive(Serialize)]
@@ -42,6 +72,32 @@ struct HealthReport {
 
 pub fn initialize() {
     let _ = APP_STARTED.set(Instant::now());
+    if TELEMETRY_STARTED.set(()).is_err() {
+        return;
+    }
+
+    let now = crate::utils::db::current_timestamp();
+    if let Err(error) = prune_expired_telemetry(now) {
+        eprintln!("System telemetry startup cleanup failed: {error}");
+    }
+
+    let initial_sample = collect_telemetry_sample();
+    if let Err(error) = save_telemetry_sample(&initial_sample) {
+        eprintln!("Initial system telemetry sample failed: {error}");
+    }
+
+    if let Err(error) = std::thread::Builder::new()
+        .name("system-telemetry".to_string())
+        .spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(TELEMETRY_INTERVAL_SECONDS));
+            let sample = collect_telemetry_sample();
+            if let Err(error) = save_telemetry_sample(&sample) {
+                eprintln!("System telemetry sample failed: {error}");
+            }
+        })
+    {
+        eprintln!("Unable to start system telemetry collector: {error}");
+    }
 }
 
 fn app_uptime_seconds() -> u64 {
@@ -64,7 +120,9 @@ fn capacity(total: u64, available: u64) -> Capacity {
 }
 
 #[cfg(not(windows))]
-fn cpu_used_pct() -> Option<f64> {
+fn cpu_used_pct_from_snapshot(
+    source: &OnceLock<Mutex<Option<(u64, u64)>>>,
+) -> Option<f64> {
     let contents = fs::read_to_string("/proc/stat").ok()?;
     let line = contents.lines().find(|line| line.starts_with("cpu "))?;
     let values: Vec<u64> = line
@@ -78,7 +136,7 @@ fn cpu_used_pct() -> Option<f64> {
     }
     let total = values.iter().copied().sum::<u64>();
     let idle = values[3].saturating_add(values.get(4).copied().unwrap_or(0));
-    let snapshot = CPU_SNAPSHOT.get_or_init(|| Mutex::new(None));
+    let snapshot = source.get_or_init(|| Mutex::new(None));
     let mut previous = snapshot.lock().ok()?;
     let current = (total, idle);
     let result = (*previous).and_then(|(old_total, old_idle)| {
@@ -91,6 +149,16 @@ fn cpu_used_pct() -> Option<f64> {
     });
     *previous = Some(current);
     result
+}
+
+#[cfg(not(windows))]
+fn cpu_used_pct() -> Option<f64> {
+    cpu_used_pct_from_snapshot(&CPU_SNAPSHOT)
+}
+
+#[cfg(not(windows))]
+fn telemetry_cpu_used_pct() -> Option<f64> {
+    cpu_used_pct_from_snapshot(&TELEMETRY_CPU_SNAPSHOT)
 }
 
 #[cfg(not(windows))]
@@ -311,7 +379,161 @@ fn build_report() -> HealthReport {
     }
 }
 
+fn collect_telemetry_sample() -> TelemetrySample {
+    #[cfg(not(windows))]
+    let (cpu, ram, storage) = (
+        telemetry_cpu_used_pct(),
+        memory_capacity().map(|value| value.used_pct),
+        storage_capacity().map(|value| value.used_pct),
+    );
+
+    #[cfg(windows)]
+    let (cpu, ram, storage) = {
+        let metrics = windows_metrics();
+        (
+            metrics.as_ref().and_then(|value| value.cpu_used_pct),
+            metrics.as_ref().and_then(|value| value.ram.as_ref()).map(|value| value.used_pct),
+            metrics.as_ref().and_then(|value| value.storage.as_ref()).map(|value| value.used_pct),
+        )
+    };
+
+    TelemetrySample {
+        sampled_at: crate::utils::db::current_timestamp(),
+        cpu_used_pct: cpu,
+        ram_used_pct: ram,
+        storage_used_pct: storage,
+    }
+}
+
+fn prune_expired_telemetry(now: u64) -> Result<usize, String> {
+    let cutoff = now.saturating_sub(TELEMETRY_RETENTION_SECONDS);
+    let txn = crate::utils::db::get_db().begin_write().map_err(|error| error.to_string())?;
+    let removed = {
+        let mut table = txn.open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
+            .map_err(|error| error.to_string())?;
+        let expired = {
+            let range = table.range(..cutoff).map_err(|error| error.to_string())?;
+            range.map(|entry| {
+                entry.map(|(key, _)| key.value()).map_err(|error| error.to_string())
+            }).collect::<Result<Vec<_>, _>>()?
+        };
+        for timestamp in &expired {
+            table.remove(*timestamp).map_err(|error| error.to_string())?;
+        }
+        expired.len()
+    };
+    txn.commit().map_err(|error| error.to_string())?;
+    Ok(removed)
+}
+
+fn save_telemetry_sample(sample: &TelemetrySample) -> Result<(), String> {
+    let cutoff = sample.sampled_at.saturating_sub(TELEMETRY_RETENTION_SECONDS);
+    let encoded = serde_json::to_string(sample).map_err(|error| error.to_string())?;
+    let txn = crate::utils::db::get_db().begin_write().map_err(|error| error.to_string())?;
+    {
+        let mut table = txn.open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
+            .map_err(|error| error.to_string())?;
+        table.insert(sample.sampled_at, encoded.as_str()).map_err(|error| error.to_string())?;
+        let expired = {
+            let range = table.range(..cutoff).map_err(|error| error.to_string())?;
+            range.map(|entry| {
+                entry.map(|(key, _)| key.value()).map_err(|error| error.to_string())
+            }).collect::<Result<Vec<_>, _>>()?
+        };
+        for timestamp in expired {
+            table.remove(timestamp).map_err(|error| error.to_string())?;
+        }
+    }
+    txn.commit().map_err(|error| error.to_string())
+}
+
+fn downsample_telemetry(points: Vec<TelemetrySample>) -> Vec<TelemetrySample> {
+    if points.len() <= TELEMETRY_MAX_RESPONSE_POINTS {
+        return points;
+    }
+    let stride = points.len().div_ceil(TELEMETRY_MAX_RESPONSE_POINTS);
+    let last_index = points.len() - 1;
+    points.into_iter().enumerate().filter_map(|(index, point)| {
+        (index % stride == 0 || index == last_index).then_some(point)
+    }).collect()
+}
+
+fn read_telemetry_range(start: u64, end: u64) -> Result<Vec<TelemetrySample>, String> {
+    let txn = crate::utils::db::get_db().begin_read().map_err(|error| error.to_string())?;
+    let table = txn.open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
+        .map_err(|error| error.to_string())?;
+    let mut points = Vec::new();
+    let range = table.range(start..=end).map_err(|error| error.to_string())?;
+    for entry in range {
+        let (_, value) = entry.map_err(|error| error.to_string())?;
+        let sample = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        points.push(sample);
+    }
+    Ok(downsample_telemetry(points))
+}
+
+fn handle_telemetry_request(req: &Request, res: &mut Response) {
+    let payload = match parse_admin_payload(req) {
+        Ok(value) => value,
+        Err((status, body)) => {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+    };
+    let query: TelemetryQuery = match serde_json::from_str(&payload) {
+        Ok(value) => value,
+        Err(_) => {
+            res.status = 400;
+            res.body = br#"{"error":"Invalid telemetry date range"}"#.to_vec();
+            res.content_type = "application/json".to_string();
+            return;
+        }
+    };
+    let now = crate::utils::db::current_timestamp();
+    if query.start > query.end {
+        res.status = 400;
+        res.body = br#"{"error":"Start date must be before end date"}"#.to_vec();
+        res.content_type = "application/json".to_string();
+        return;
+    }
+
+    let start = query.start.max(now.saturating_sub(TELEMETRY_RETENTION_SECONDS));
+    let end = query.end.min(now);
+    let points = if start <= end {
+        match read_telemetry_range(start, end) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Unable to read system telemetry: {error}");
+                res.status = 500;
+                res.body = br#"{"error":"Unable to read system telemetry"}"#.to_vec();
+                res.content_type = "application/json".to_string();
+                return;
+            }
+        }
+    } else {
+        Vec::new()
+    };
+    let report = TelemetryReport {
+        ok: true,
+        start,
+        end,
+        retention_days: 120,
+        sample_interval_seconds: TELEMETRY_INTERVAL_SECONDS,
+        points,
+    };
+    res.status = 200;
+    res.body = serde_json::to_vec(&report).unwrap_or_else(|_| br#"{"ok":false}"#.to_vec());
+    res.content_type = "application/json".to_string();
+    res.headers.insert("Cache-Control".to_string(), "no-store".to_string());
+}
+
 pub fn handle_system_health(server: &mut Server) {
+    server.get(
+        "/api/admin/system-health/telemetry",
+        |req: &Request, res: &mut Response| handle_telemetry_request(req, res),
+    );
     server.get(
         "/api/admin/system-health",
         |req: &Request, res: &mut Response| {

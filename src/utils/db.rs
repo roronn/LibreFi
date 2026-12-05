@@ -587,6 +587,10 @@ pub const VENDO_PAYMENT_DEDUP_TABLE: TableDefinition<&str, &str> =
 pub const VENDO_SALES_ARCHIVE_TABLE: TableDefinition<u64, &str> =
     TableDefinition::new("vendo_sales_archive");
 
+// Compact timestamp-keyed CPU, RAM, and storage history.
+pub const SYSTEM_TELEMETRY_TABLE: TableDefinition<u64, &str> =
+    TableDefinition::new("system_telemetry");
+
 pub const VENDO_SEQUENCES_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("vendo_sequences");
 pub const VENDO_RESERVATIONS_TABLE: TableDefinition<&str, &str> =
@@ -636,6 +640,7 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn.open_table(VENDO_TRANSACTIONS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_SALES_ARCHIVE_TABLE).unwrap();
+        let _ = write_txn.open_table(SYSTEM_TELEMETRY_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_SEQUENCES_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
         let _ = write_txn.open_table(VENDO_COIN_CONFIG_TABLE).unwrap();

@@ -399,16 +399,16 @@ export default function AdminSystemHealth() {
                                 : entry.severity === "Warning" ? AlertTriangle : Info;
                             const severityColor = entry.severity === "Critical" || entry.severity === "Error"
                                 ? "text-destructive" : entry.severity === "Warning" ? "text-amber-600" : "text-muted-foreground";
-                            return <article key={entry.timestamp + entry.event + index} className="border-b border-border p-4 last:border-0">
-                                <div className="flex items-start gap-3">
+                            return <article key={entry.timestamp + entry.event + index} className="h-[68px] overflow-hidden border-b border-border p-3 last:border-0">
+                                <div className="flex h-full items-start gap-3 overflow-hidden">
                                     <Icon size={18} className={severityColor + " mt-0.5 shrink-0"} />
-                                    <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                            <span className="text-sm font-semibold">{entry.event}</span>
-                                            <span className="text-xs text-muted-foreground">{entry.severity} · {entry.category}</span>
+                                    <div className="min-w-0 flex-1 overflow-hidden">
+                                        <div className="flex items-center gap-x-2 overflow-hidden whitespace-nowrap">
+                                            <span className="truncate text-sm font-semibold">{entry.event}</span>
+                                            <span className="shrink-0 text-xs text-muted-foreground">{entry.severity} · {entry.category}</span>
                                         </div>
-                                        <p className="mt-1 text-sm">{entry.message}</p>
-                                        <p className="mt-1 text-xs text-muted-foreground">{new Date(entry.timestamp * 1000).toLocaleString()} · {entry.component} · {entry.result}</p>
+                                        <p className="mt-1 truncate text-sm">{entry.message}</p>
+                                        <p className="mt-1 truncate text-xs text-muted-foreground">{new Date(entry.timestamp * 1000).toLocaleString()} · {entry.component} · {entry.result}</p>
                                     </div>
                                 </div>
                             </article>;

@@ -4,7 +4,7 @@ use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, VENDOS_TABLE, ACCESS_POINTS_TABLE,
     VENDO_CREDENTIALS_TABLE, VENDO_TRANSACTIONS_TABLE, VENDO_PAYMENT_DEDUP_TABLE,
     VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_RESERVATIONS_TABLE,
-    VENDO_COIN_CONFIG_TABLE,
+    VENDO_COIN_CONFIG_TABLE, SYSTEM_LOGS_TABLE, SYSTEM_TELEMETRY_TABLE,
 };
 use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable};
 use std::{
@@ -183,6 +183,8 @@ fn copy_all_tables(
     copy_table!(source, destination, VENDO_SEQUENCES_TABLE);
     copy_table!(source, destination, VENDO_RESERVATIONS_TABLE);
     copy_table!(source, destination, VENDO_COIN_CONFIG_TABLE);
+    copy_table!(source, destination, SYSTEM_TELEMETRY_TABLE);
+    copy_table!(source, destination, SYSTEM_LOGS_TABLE);
     Ok(())
 }
 

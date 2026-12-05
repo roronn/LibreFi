@@ -4,6 +4,7 @@ import AdminSalesMonitoring from "#components/admin/SalesMonitoring";
 import AdminAccessPoints from "#components/admin/AccessPoints";
 import AdminSettings from "#components/admin/Settings";
 import AdminSystemHealth from "#components/admin/SystemHealth";
+import AdminSystemLogs from "#components/admin/SystemLogs";
 import AdminUsers from "#components/admin/Users";
 import AdminVendos from "#components/admin/Vendos";
 import AdminVouchRates from "#components/admin/VouchRates";
@@ -104,6 +105,7 @@ export function Admin() {
                     <Route path="/sales"><AdminSalesMonitoring /></Route>
                     <Route path="/dashboard"><AdminSystemHealth /></Route>
                     <Route path="/system-health"><AdminSystemHealth /></Route>
+                    <Route path="/system-logs"><AdminSystemLogs /></Route>
                     <Route path="/users"><AdminUsers /></Route>
                     <Route path="/vendos"><AdminVendos /></Route>
                     <Route path="/access-points"><AdminAccessPoints /></Route>

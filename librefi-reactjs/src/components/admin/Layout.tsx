@@ -9,6 +9,7 @@ import {
     SunMoonIcon,
     Shuffle,
     Activity,
+    ScrollText,
     Wifi,
 } from "lucide-react";
 import { cn } from "#lib/utils";
@@ -26,6 +27,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
     const navItems = [
         { path: "/sales", icon: Coins, label: "Sales" },
         { path: "/system-health", icon: Activity, label: "System Health" },
+        { path: "/system-logs", icon: ScrollText, label: "System Logs" },
         { path: "/users", icon: MonitorSmartphone, label: "Users" },
         { path: "/vendos", icon: Cpu, label: "Vendos" },
         { path: "/access-points", icon: Wifi, label: "Access Points" },
@@ -36,6 +38,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
     const headText: Record<string, string[]> = {
         "/sales": ["Sales Monitoring", "Review coin payments, voucher redemptions, and vendo performance."],
         "/system-health": ["System Health", "Monitor device resources, LibreFi services, and WAN connectivity."],
+        "/system-logs": ["System Logs", "Review operational events, warnings, errors, and security activity."],
         "/users": ["Users", "Manage and monitor user accounts and information."],
         "/vendos": ["Vendos", "Register, monitor, enable, and manage individual coin vendos."],
         "/access-points": ["Access Points", "Register and manage external AP inventory connected to the LibreFi LAN."],

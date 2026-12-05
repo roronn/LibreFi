@@ -2669,6 +2669,11 @@ fn credit_vendo_payment_internal(
     // for additional coin payments. It is released when the customer leaves
     // the payment flow or the session expires.
     write_txn.commit().map_err(|e| e.to_string())?;
+    crate::utils::system_logs::log_event(
+        "Info", "Coin payments", "Payment credited", "vendo_payment", "Success",
+        "Coin payment was received and credited to a customer session",
+        Some(&format!("vendo_id={}; transaction_id={}; amount={}; sequence={}; session_id={}", event.vendo_id, event.event_id, event.amount, event.sequence, credited_session_id)),
+    );
 
     Ok(VendoPaymentResult::Credited {
         session_id: credited_session_id,

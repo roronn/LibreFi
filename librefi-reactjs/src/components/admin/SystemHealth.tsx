@@ -28,7 +28,7 @@ type TelemetryReport = {
     points: TelemetryPoint[];
 };
 
-type SystemLogEntry = { timestamp: number; severity: "Info" | "Warning" | "Error" | "Critical"; category: string; event: string; component: string; result: string; message: string; };
+type SystemLogEntry = { timestamp: number; severity: "Info" | "Warning" | "Error" | "Critical"; category: string; event: string; component: string; result: string; message: string; context?: string | null; };
 type SystemLogsReport = { ok: boolean; entries: SystemLogEntry[] };
 
 type HealthReport = {
@@ -145,6 +145,7 @@ export default function AdminSystemHealth() {
     const [systemLogs, setSystemLogs] = useState<SystemLogEntry[]>([]);
     const [systemLogsLoading, setSystemLogsLoading] = useState(false);
     const [systemLogsError, setSystemLogsError] = useState("");
+    const [expandedSystemLog, setExpandedSystemLog] = useState<string | null>(null);
     const [rangeStart, setRangeStart] = useState(() => toLocalDateTimeInput(new Date(Date.now() - 12 * 60 * 60 * 1000)));
     const [rangeEnd, setRangeEnd] = useState(() => toLocalDateTimeInput(new Date()));
     const [appliedRange, setAppliedRange] = useState(() => ({ start: rangeStart, end: rangeEnd }));
@@ -416,16 +417,35 @@ export default function AdminSystemHealth() {
                                 : entry.severity === "Warning" ? AlertTriangle : Info;
                             const severityColor = entry.severity === "Critical" || entry.severity === "Error"
                                 ? "text-destructive" : entry.severity === "Warning" ? "text-amber-600" : "text-muted-foreground";
-                            return <article key={entry.timestamp + entry.event + index} className="h-[68px] overflow-hidden border-b border-border p-3 last:border-0">
-                                <div className="flex h-full items-start gap-3 overflow-hidden">
+                            const logKey = entry.timestamp + entry.event + index;
+                            const voucherReference = entry.context?.match(/(?:^|;\\s*)voucher_ref=([^;]+)/)?.[1];
+                            const expanded = expandedSystemLog === logKey;
+                            return <article key={logKey} className="border-b border-border p-3 last:border-0">
+                                <div className="flex items-start gap-3">
                                     <Icon size={18} className={severityColor + " mt-0.5 shrink-0"} />
-                                    <div className="min-w-0 flex-1 overflow-hidden">
-                                        <div className="flex items-center gap-x-2 overflow-hidden whitespace-nowrap">
-                                            <span className="truncate text-sm font-semibold">{entry.event}</span>
-                                            <span className="shrink-0 text-xs text-muted-foreground">{entry.severity} · {entry.category}</span>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                            <span className="text-sm font-semibold">{entry.event}</span>
+                                            <span className="text-xs text-muted-foreground">{entry.severity} · {entry.category}</span>
                                         </div>
-                                        <p className="mt-1 truncate text-sm">{entry.message}</p>
-                                        <p className="mt-1 truncate text-xs text-muted-foreground">{new Date(entry.timestamp * 1000).toLocaleString()} · {entry.component} · {entry.result}</p>
+                                        <p className="mt-1 break-words text-sm">
+                                            {entry.message}
+                                            {voucherReference && <button type="button" aria-expanded={expanded} onClick={() => setExpandedSystemLog(current => current === logKey ? null : logKey)} className="ml-2 font-semibold text-primary underline underline-offset-2" title="View full session and voucher reference">**</button>}
+                                        </p>
+                                        <p className="mt-1 break-words text-xs text-muted-foreground">{new Date(entry.timestamp * 1000).toLocaleString()} · {entry.component} · {entry.result}</p>
+                                        {expanded && <div className="mt-3 rounded-lg border border-border bg-muted/40 p-3 text-xs">
+                                            <p className="font-semibold">Full event details</p>
+                                            <p className="mt-1">Event: {entry.event}</p>
+                                            <p>Severity: {entry.severity}</p>
+                                            <p>Category: {entry.category}</p>
+                                            <p>Time: {new Date(entry.timestamp * 1000).toLocaleString()}</p>
+                                            <p>Component: {entry.component}</p>
+                                            <p>Result: {entry.result}</p>
+                                            <p className="mt-2 font-semibold">Session voucher reference</p>
+                                            <p className="break-all">{voucherReference}</p>
+                                            <p className="mt-2 font-semibold">Context</p>
+                                            <pre className="mt-1 whitespace-pre-wrap break-all font-sans">{entry.context || "No additional context recorded."}</pre>
+                                        </div>}
                                     </div>
                                 </div>
                             </article>;

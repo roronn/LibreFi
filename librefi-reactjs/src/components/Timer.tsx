@@ -37,30 +37,29 @@ function NumberTicker({
 
     const segmentsCount = 2 + (displayHours ? 1 : 0) + (displayDays ? 1 : 0) + (displayMonths ? 1 : 0);
 
-    // Keep the complete timer within the available width on narrow browsers.
-    let adaptiveTextSize = "text-[24cqw]";
-    if (segmentsCount === 3) adaptiveTextSize = "text-[16cqw]";
-    if (segmentsCount === 4) adaptiveTextSize = "text-[12cqw]";
-    if (segmentsCount === 5) adaptiveTextSize = "text-[10cqw]";
+    let adaptiveTextSize = "text-[29cqw]";
+    if (segmentsCount === 3) adaptiveTextSize = "text-[19cqw]";
+    if (segmentsCount === 4) adaptiveTextSize = "text-[14cqw]";
+    if (segmentsCount === 5) adaptiveTextSize = "text-[11cqw]";
 
     return (
-        <div className={`${className} ${adaptiveTextSize} flex items-center justify-center gap-[1.1cqw] w-full`}>
+        <div className={`${className} ${adaptiveTextSize} flex items-center justify-center gap-[1.5cqw] w-full`}>
             <NumberFlowGroup>
                 {displayMonths && (
                     <>
                         <div>
-                            <NumberFlow style={{ color: "var(--primary)" }} className="text-primary" value={mo} format={{ minimumIntegerDigits: 2 }} />
-                            <div className="mt-[-1.5cqw] text-[2.6cqw] text-foreground/50 text-center pt-[1cqw] tracking-normal w-full">
+                            <NumberFlow className="text-primary" value={mo} format={{ minimumIntegerDigits: 2 }} />
+                            <div className="mt-[-2cqw] text-[3cqw] text-foreground/50 text-center pt-[1cqw] tracking-normal w-full">
                                 <span>MONTH</span>
                             </div>
                         </div>
-                        <div className="text-foreground/10 mt-[-4cqw]">:</div>
+                        <div className="text-foreground/10 mt-[-6cqw]">:</div>
                     </>
                 )}
                 {displayDays && (
                     <>
                         <div>
-                            <NumberFlow style={displayMonths ? undefined : { color: "var(--primary)" }} className={`${displayMonths ? "text-foreground/90" : "text-primary/95"}`} value={d} format={{ minimumIntegerDigits: 2 }} />
+                            <NumberFlow className={displayMonths ? "text-foreground/90" : "text-primary/95"} value={d} format={{ minimumIntegerDigits: 2 }} />
                             <div className="mt-[-2cqw] text-[3cqw] text-foreground/50 text-center pt-[1cqw] tracking-normal w-full">
                                 <span>DAY</span>
                             </div>
@@ -71,7 +70,7 @@ function NumberTicker({
                 {displayHours && (
                     <>
                         <div>
-                            <NumberFlow style={displayDays ? undefined : { color: "var(--primary)" }} className={`${displayDays ? "text-foreground/90" : "text-primary/95"}`} value={h} format={{ minimumIntegerDigits: 2 }} />
+                            <NumberFlow className={displayDays ? "text-foreground/90" : "text-primary/95"} value={h} format={{ minimumIntegerDigits: 2 }} />
                             <div className="mt-[-2cqw] text-[3cqw] text-foreground/50 text-center pt-[1cqw] tracking-normal w-full">
                                 <span>HOUR</span>
                             </div>
@@ -81,7 +80,7 @@ function NumberTicker({
                 )}
                 {/* Minutes and seconds always display as the minimum format */}
                 <div>
-                    <NumberFlow style={displayHours ? undefined : { color: "var(--primary)" }} className={`${displayHours ? "text-foreground/90" : "text-primary/95"}`} value={m} format={{ minimumIntegerDigits: 2 }} />
+                    <NumberFlow className={displayHours ? "text-foreground/90" : "text-primary/95"} value={m} format={{ minimumIntegerDigits: 2 }} />
                     <div className="mt-[-2cqw] text-[3cqw] text-foreground/50 text-center pt-[1cqw] tracking-normal w-full">
                         <span>MIN</span>
                     </div>

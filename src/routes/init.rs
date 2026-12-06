@@ -1,7 +1,7 @@
 use crate::network::server::Server;
 use crate::utils::db::{
     Session, bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
-    find_session_by_browser_token, generate_browser_token, generate_secure_id,
+    find_session_by_browser_token, find_session_by_mac, generate_browser_token, generate_secure_id,
     settle_and_get_session,
 };
 
@@ -55,6 +55,28 @@ pub fn init(server: &mut Server) {
         let (session_id, browser_token) = match existing_session_id {
             Some(id) => (id, supplied_token.unwrap().to_string()),
             None => {
+                // Do not silently create a second session when this device
+                // already has a registered session. The MAC association is
+                // only used to block duplicate creation; it never authenticates
+                // this browser or grants access to the existing session.
+                if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
+                    match find_session_by_mac(&mac) {
+                        Ok(Some(_)) => {
+                            json_error(
+                                409,
+                                "This device is already linked to an existing customer session. Continue in the browser where that session was started.",
+                                res,
+                            );
+                            return;
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            json_error(500, "Could not check the device session", res);
+                            return;
+                        }
+                    }
+                }
+
                 // Unknown, missing, or malformed tokens cannot claim an
                 // existing session. Issue a fresh token and create a new one.
                 let token = match generate_browser_token() {

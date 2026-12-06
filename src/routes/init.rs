@@ -116,11 +116,7 @@ fn handle_init(
                         )
                         .is_err()
                         {
-                            json_error(
-                                409,
-                                "Could not link this browser to the existing device session",
-                                res,
-                            );
+                            json_error(409, "Could not link this browser to the existing device session", res);
                             return;
                         }
                         existing_session_id = Some(device_session_id);
@@ -284,8 +280,9 @@ fn handle_init(
 mod tests {
     use super::*;
     use crate::utils::db::{
-        create_session_without_device, find_session_by_browser_token, generate_browser_token,
-        generate_secure_id, init_test_db_once, link_device_and_browser_to_session, Session,
+        Session, create_session_without_device, find_session_by_browser_token,
+        generate_browser_token, generate_secure_id, init_test_db_once,
+        link_device_and_browser_to_session,
     };
     use std::collections::HashMap;
 
@@ -304,8 +301,7 @@ mod tests {
     fn create_test_session(remaining_seconds: u64, token: &str) -> String {
         let now = current_timestamp();
         let id = generate_secure_id().unwrap();
-        let mut session =
-            Session::new("Session test".to_string(), "192.0.2.10".to_string(), now);
+        let mut session = Session::new("Session test".to_string(), "192.0.2.10".to_string(), now);
         session.remaining_seconds = remaining_seconds;
         create_session_without_device(&id, &session, token).unwrap();
         id
@@ -419,9 +415,7 @@ mod tests {
         let second_session = create_test_session(1_800, &second_token);
         let attempted_token = generate_browser_token().unwrap();
 
-        assert!(
-            link_device_and_browser_to_session(&second_session, &mac, &attempted_token).is_err()
-        );
+        assert!(link_device_and_browser_to_session(&second_session, &mac, &attempted_token).is_err());
         assert_eq!(
             crate::utils::db::find_session_by_mac(&mac).unwrap().as_deref(),
             Some(first_session.as_str())
@@ -457,9 +451,7 @@ mod tests {
         {
             let mut sessions = txn.open_table(crate::utils::db::SESSIONS_TABLE).unwrap();
             let json = serde_json::to_string(&disconnected).unwrap();
-            sessions
-                .insert(original_session.as_str(), json.as_str())
-                .unwrap();
+            sessions.insert(original_session.as_str(), json.as_str()).unwrap();
         }
         txn.commit().unwrap();
         link_device_and_browser_to_session(&original_session, &mac, &original_token).unwrap();

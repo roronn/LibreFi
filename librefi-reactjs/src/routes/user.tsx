@@ -261,7 +261,7 @@ function User() {
 
 
     return (
-        <div className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-screen">
+        <div className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full">
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
                 <h1 className="text-2xl font-extrabold tracking-tight">

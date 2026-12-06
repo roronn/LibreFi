@@ -59,6 +59,13 @@ function User() {
             method: "GET"
         });
 
+        if (res.status === 409) {
+            // The server found an existing device-to-session association.
+            // Do not continue as if a fresh customer session was created.
+            setStatus("Open original browser");
+            return;
+        }
+
         if (res.status === 200) {
             const json = await res.json();
 

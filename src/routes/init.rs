@@ -1,8 +1,8 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    Session, bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
+    bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
     find_session_by_browser_token, find_session_by_mac, generate_browser_token, generate_secure_id,
-    link_device_and_browser_to_session, settle_and_get_session,
+    link_device_and_browser_to_session, settle_and_get_session, Session,
 };
 
 fn json_error(status: u16, message: &str, res: &mut crate::network::server::Response) {
@@ -91,10 +91,12 @@ fn handle_init(
                         }
                     };
                     let within_disconnect_grace = device_session.wifi_connected
-                        || device_session.disconnected_at.is_some_and(|disconnected_at| {
-                            now.saturating_sub(disconnected_at)
-                                < crate::utils::db::configured_wifi_grace_seconds()
-                        });
+                        || device_session
+                            .disconnected_at
+                            .is_some_and(|disconnected_at| {
+                                now.saturating_sub(disconnected_at)
+                                    < crate::utils::db::configured_wifi_grace_seconds()
+                            });
 
                     if device_session.remaining_seconds > 0
                         && device_session.expired_at.is_none()
@@ -286,9 +288,8 @@ fn handle_init(
 mod tests {
     use super::*;
     use crate::utils::db::{
-        Session, create_session_without_device, find_session_by_browser_token,
-        generate_browser_token, generate_secure_id, init_test_db_once,
-        link_device_and_browser_to_session,
+        create_session_without_device, find_session_by_browser_token, generate_browser_token,
+        generate_secure_id, init_test_db_once, link_device_and_browser_to_session, Session,
     };
     use std::collections::HashMap;
 
@@ -385,7 +386,9 @@ mod tests {
         assert_eq!(body["session_id"], original_session);
         let resolved_token = body["browser_token"].as_str().unwrap();
         assert_eq!(
-            find_session_by_browser_token(resolved_token).unwrap().as_deref(),
+            find_session_by_browser_token(resolved_token)
+                .unwrap()
+                .as_deref(),
             Some(original_session.as_str())
         );
     }

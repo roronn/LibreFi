@@ -15,6 +15,17 @@ fn json_error(status: u16, message: &str, res: &mut crate::network::server::Resp
 
 pub fn init(server: &mut Server) {
     server.get("/api/init", |req, res| {
+        let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
+        handle_init(req, res, device_mac);
+    });
+}
+
+fn handle_init(
+    req: &crate::network::server::Request,
+    res: &mut crate::network::server::Response,
+    device_mac: Option<String>,
+) {
+        let device_mac = device_mac.map(|mac| mac.trim().to_ascii_lowercase());
         let now = current_timestamp();
 
         let supplied_token = req
@@ -50,12 +61,10 @@ pub fn init(server: &mut Server) {
         // A browser may already have an older, empty session from before
         // cross-browser recognition was enabled. If its own session has no
         // remaining credit, prefer the one active session linked to this MAC.
-        if let (Some(browser_session_id), Some(mac)) = (
-            existing_session_id.as_deref(),
-            crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip),
-        ) {
-            let normalized_mac = mac.trim().to_ascii_lowercase();
-            match find_session_by_mac(&normalized_mac) {
+        if let (Some(browser_session_id), Some(normalized_mac)) =
+            (existing_session_id.as_deref(), device_mac.as_deref())
+        {
+            match find_session_by_mac(normalized_mac) {
                 Ok(Some(device_session_id)) if device_session_id != browser_session_id => {
                     let browser_session = match settle_and_get_session(browser_session_id, now) {
                         Ok(Some(session)) => session,
@@ -102,7 +111,7 @@ pub fn init(server: &mut Server) {
                             };
                             if link_device_and_browser_to_session(
                                 &device_session_id,
-                                &normalized_mac,
+                                normalized_mac,
                                 &token,
                             )
                             .is_err()
@@ -125,18 +134,14 @@ pub fn init(server: &mut Server) {
 
         let (session_id, browser_token) = match existing_session_id {
             Some(id) => {
-                if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
-                    let _ = bind_device_to_session_if_unclaimed(&id, &mac);
+                if let Some(mac) = device_mac.as_deref() {
+                    let _ = bind_device_to_session_if_unclaimed(&id, mac);
                 }
                 let token = resolved_browser_token
                     .unwrap_or_else(|| supplied_token.unwrap().to_string());
                 (id, token)
             }
             None => {
-                let device_mac =
-                    crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip)
-                        .map(|mac| mac.trim().to_ascii_lowercase());
-
                 let linked_session_id = if let Some(mac) = device_mac.as_deref() {
                     match find_session_by_mac(mac) {
                         Ok(id) => id,
@@ -253,7 +258,7 @@ pub fn init(server: &mut Server) {
             "browser_token": browser_token,
             "name": session.name,
             "ip": req.ip,
-            "mac": crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip),
+            "mac": device_mac,
             "paused": session.paused,
             "pause_attempts": session.pause_attempts,
             "pause_day": session.pause_day,
@@ -265,5 +270,163 @@ pub fn init(server: &mut Server) {
         res.status = 200;
         res.body = response.to_string().into_bytes();
         res.content_type = "application/json".to_string();
-    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::db::{
+        create_session_without_device, find_session_by_browser_token, generate_browser_token,
+        generate_secure_id, init_test_db_once, link_device_and_browser_to_session, Session,
+    };
+    use std::collections::HashMap;
+
+    fn test_mac() -> String {
+        let id = generate_secure_id().unwrap();
+        format!(
+            "02:{}:{}:{}:{}:{}",
+            &id[0..2],
+            &id[2..4],
+            &id[4..6],
+            &id[6..8],
+            &id[8..10]
+        )
+    }
+
+    fn create_test_session(remaining_seconds: u64, token: &str) -> String {
+        let now = current_timestamp();
+        let id = generate_secure_id().unwrap();
+        let mut session = Session::new("Session test".to_string(), "192.0.2.10".to_string(), now);
+        session.remaining_seconds = remaining_seconds;
+        create_session_without_device(&id, &session, token).unwrap();
+        id
+    }
+
+    fn request(query: &str) -> crate::network::server::Request {
+        crate::network::server::Request {
+            body: Vec::new(),
+            method: "GET".to_string(),
+            headers: HashMap::new(),
+            ip: "192.0.2.10".to_string(),
+            query: query.to_string(),
+        }
+    }
+
+    fn response() -> crate::network::server::Response {
+        crate::network::server::Response {
+            status: 404,
+            body: Vec::new(),
+            content_type: "application/json".to_string(),
+            headers: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn empty_browser_session_reuses_active_mac_linked_session() {
+        init_test_db_once();
+
+        let mac = test_mac();
+        let original_token = generate_browser_token().unwrap();
+        let original_session = create_test_session(3_600, &original_token);
+        link_device_and_browser_to_session(&original_session, &mac, &original_token).unwrap();
+
+        let empty_token = generate_browser_token().unwrap();
+        let empty_session = create_test_session(0, &empty_token);
+        let req = request(&format!("browser_token={empty_token}"));
+        let mut res = response();
+
+        handle_init(&req, &mut res, Some(mac));
+
+        assert_eq!(res.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(body["session_id"], original_session);
+        let resolved_token = body["browser_token"].as_str().unwrap();
+        assert_ne!(resolved_token, empty_token);
+        assert_eq!(
+            find_session_by_browser_token(resolved_token).unwrap().as_deref(),
+            Some(original_session.as_str())
+        );
+        assert_eq!(
+            find_session_by_browser_token(&empty_token).unwrap().as_deref(),
+            Some(empty_session.as_str())
+        );
+    }
+
+    #[test]
+    fn new_browser_without_token_reuses_active_mac_linked_session() {
+        init_test_db_once();
+
+        let mac = test_mac();
+        let original_token = generate_browser_token().unwrap();
+        let original_session = create_test_session(3_600, &original_token);
+        link_device_and_browser_to_session(&original_session, &mac, &original_token).unwrap();
+
+        let req = request("_=test");
+        let mut res = response();
+        handle_init(&req, &mut res, Some(mac));
+
+        assert_eq!(res.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(body["session_id"], original_session);
+        let resolved_token = body["browser_token"].as_str().unwrap();
+        assert_eq!(
+            find_session_by_browser_token(resolved_token).unwrap().as_deref(),
+            Some(original_session.as_str())
+        );
+    }
+
+    #[test]
+    fn active_browser_session_is_not_merged_with_another_mac_linked_session() {
+        init_test_db_once();
+
+        let mac = test_mac();
+        let own_token = generate_browser_token().unwrap();
+        let own_session = create_test_session(1_800, &own_token);
+        let device_token = generate_browser_token().unwrap();
+        let device_session = create_test_session(3_600, &device_token);
+        link_device_and_browser_to_session(&device_session, &mac, &device_token).unwrap();
+
+        let req = request(&format!("browser_token={own_token}"));
+        let mut res = response();
+        handle_init(&req, &mut res, Some(mac));
+
+        assert_eq!(res.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(body["session_id"], own_session);
+        assert_eq!(body["browser_token"], own_token);
+        assert_ne!(body["session_id"], device_session);
+    }
+
+    #[test]
+    fn expired_mac_linked_session_requires_voucher_recovery() {
+        init_test_db_once();
+
+        let mac = test_mac();
+        let original_token = generate_browser_token().unwrap();
+        let original_session = create_test_session(3_600, &original_token);
+        let mut disconnected = crate::utils::db::get_session(&original_session)
+            .unwrap()
+            .unwrap();
+        let now = current_timestamp();
+        disconnected.wifi_connected = false;
+        disconnected.disconnected_at = Some(now.saturating_sub(
+            crate::utils::db::configured_wifi_grace_seconds() + 1,
+        ));
+        disconnected.last_accounted_at = disconnected.disconnected_at.unwrap();
+        let db = crate::utils::db::get_db();
+        let txn = db.begin_write().unwrap();
+        {
+            let mut sessions = txn.open_table(crate::utils::db::SESSIONS_TABLE).unwrap();
+            let json = serde_json::to_string(&disconnected).unwrap();
+            sessions.insert(original_session.as_str(), json.as_str()).unwrap();
+        }
+        txn.commit().unwrap();
+        link_device_and_browser_to_session(&original_session, &mac, &original_token).unwrap();
+
+        let req = request("_=test");
+        let mut res = response();
+        handle_init(&req, &mut res, Some(mac));
+
+        assert_eq!(res.status, 409);
+    }
 }

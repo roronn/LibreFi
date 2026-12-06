@@ -422,7 +422,14 @@ export default function AdminSystemHealth() {
                             const severityColor = entry.severity === "Critical" || entry.severity === "Error"
                                 ? "text-destructive" : entry.severity === "Warning" ? "text-amber-600" : "text-muted-foreground";
                             const logKey = entry.timestamp + entry.event + index;
-                            const voucherReference = entry.context?.match(/(?:^|;\s*)voucher_ref=([^;]+)/)?.[1];
+                            const contextValue = (key: string) => entry.context?.match(new RegExp(`(?:^|;\\s*)${key}=([^;]+)`))?.[1];
+                            const voucherReference = contextValue("voucher_ref");
+                            const voucherRecordReference = contextValue("voucher_record_ref");
+                            const voucherCodeMasked = contextValue("voucher_code_masked");
+                            const voucherDurationSeconds = contextValue("voucher_duration_seconds");
+                            const voucherPrice = contextValue("voucher_price");
+                            const sessionId = contextValue("session_id");
+                            const hasVoucherDetails = !!(voucherRecordReference || voucherCodeMasked || voucherDurationSeconds || voucherPrice || sessionId || voucherReference);
                             const expanded = expandedSystemLog === logKey;
                             return <article key={logKey} className="border-b border-border p-3 last:border-0">
                                 <div className="flex items-start gap-3">
@@ -434,7 +441,8 @@ export default function AdminSystemHealth() {
                                         </div>
                                         <p className="mt-1 break-words text-sm">
                                             {entry.message}
-                                            {voucherReference && <button type="button" aria-expanded={expanded} onClick={() => setExpandedSystemLog(current => current === logKey ? null : logKey)} className="ml-2 font-semibold text-primary underline underline-offset-2" title="View full session and voucher reference">**</button>}
+                                            {voucherCodeMasked && <span className="ml-2 text-xs text-muted-foreground">Voucher code: <span className="font-mono font-semibold text-foreground">{voucherCodeMasked}</span></span>}
+                                            {hasVoucherDetails && <button type="button" aria-expanded={expanded} onClick={() => setExpandedSystemLog(current => current === logKey ? null : logKey)} className="ml-2 font-semibold text-primary underline underline-offset-2" title="View voucher and session details">Details</button>}
                                         </p>
                                         <p className="mt-1 break-words text-xs text-muted-foreground">{new Date(entry.timestamp * 1000).toLocaleString()} · {entry.component} · {entry.result}</p>
                                         {expanded && <div className="mt-3 rounded-lg border border-border bg-muted/40 p-3 text-xs">
@@ -445,8 +453,12 @@ export default function AdminSystemHealth() {
                                             <p>Time: {new Date(entry.timestamp * 1000).toLocaleString()}</p>
                                             <p>Component: {entry.component}</p>
                                             <p>Result: {entry.result}</p>
-                                            <p className="mt-2 font-semibold">Session voucher reference</p>
-                                            <p className="break-all">{voucherReference}</p>
+                                            {voucherRecordReference && <><p className="mt-2 font-semibold">Voucher reference</p><p className="break-all">{voucherRecordReference}</p></>}
+                                            {voucherCodeMasked && <><p className="mt-2 font-semibold">Voucher code</p><p className="font-mono">{voucherCodeMasked}</p></>}
+                                            {voucherDurationSeconds && <><p className="mt-2 font-semibold">Voucher duration</p><p>{Number(voucherDurationSeconds) >= 3600 && Number(voucherDurationSeconds) % 3600 === 0 ? `${Number(voucherDurationSeconds) / 3600} hour${Number(voucherDurationSeconds) / 3600 === 1 ? "" : "s"}` : Number(voucherDurationSeconds) >= 60 && Number(voucherDurationSeconds) % 60 === 0 ? `${Number(voucherDurationSeconds) / 60} minutes` : `${voucherDurationSeconds} seconds`}</p></>}
+                                            {voucherPrice && <><p className="mt-2 font-semibold">Voucher price</p><p>₱{voucherPrice}</p></>}
+                                            {sessionId && <><p className="mt-2 font-semibold">Session ID</p><p className="break-all">{sessionId}</p></>}
+                                            {voucherReference && <><p className="mt-2 font-semibold">Session voucher reference</p><p className="break-all">{voucherReference}</p></>}
                                             <p className="mt-2 font-semibold">Context</p>
                                             <pre className="mt-1 whitespace-pre-wrap break-all font-sans">{entry.context || "No additional context recorded."}</pre>
                                         </div>}

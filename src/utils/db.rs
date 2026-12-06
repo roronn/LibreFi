@@ -2381,6 +2381,7 @@ fn credit_session_for_payment_in_transaction(
             created_at: Some(now),
             session_id: Some(result_id.clone()),
             redeemed_at: Some(now),
+            voucher_reference: Some(format!("VCHREF-{}", &generate_secure_id()?[..16])),
         };
         let voucher_json = serde_json::to_string(&voucher).map_err(|e| e.to_string())?;
         vouchers
@@ -2833,6 +2834,8 @@ pub struct Voucher {
     pub session_id: Option<String>,
     #[serde(default)]
     pub redeemed_at: Option<u64>,
+    #[serde(default)]
+    pub voucher_reference: Option<String>,
 }
 
 /// Redeem a voucher once, or recover the session linked to an already-used voucher.
@@ -2863,6 +2866,10 @@ pub fn redeem_voucher_for_customer_session(
     };
 
     if voucher.used {
+        if voucher.voucher_reference.is_none() {
+            voucher.voucher_reference = Some(format!("VCHREF-{}", &generate_secure_id()?[..16]));
+        }
+
         let session_id = voucher
             .session_id
             .clone()
@@ -2969,6 +2976,12 @@ pub fn redeem_voucher_for_customer_session(
                 .map_err(|error| error.to_string())?;
         }
 
+
+        let voucher_json = serde_json::to_string(&voucher).map_err(|error| error.to_string())?;
+        {
+            let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|error| error.to_string())?;
+            vouchers.insert(code, voucher_json.as_str()).map_err(|error| error.to_string())?;
+        }
         write_txn.commit().map_err(|error| error.to_string())?;
         return Ok((session_id, session, false, Some(new_browser_token)));
     }
@@ -3153,6 +3166,9 @@ pub fn redeem_voucher_for_customer_session(
     voucher.customer_id = credited_session.customer_id.clone();
     voucher.session_id = Some(credited_session_id.clone());
     voucher.redeemed_at = Some(now);
+    if voucher.voucher_reference.is_none() {
+        voucher.voucher_reference = Some(format!("VCHREF-{}", &generate_secure_id()?[..16]));
+    }
 
     let voucher_json = serde_json::to_string(&voucher).map_err(|error| error.to_string())?;
     {
@@ -3423,6 +3439,7 @@ mod session_logic_tests {
             created_at: Some(now),
             session_id: None,
             redeemed_at: None,
+            voucher_reference: None,
         };
 
         let voucher_json = serde_json::to_string(&voucher).unwrap();
@@ -3624,6 +3641,7 @@ mod session_logic_tests {
             created_at: Some(now),
             session_id: None,
             redeemed_at: None,
+            voucher_reference: None,
         };
 
         let expired_voucher_json = serde_json::to_string(&expired_voucher).unwrap();

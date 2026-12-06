@@ -66,6 +66,16 @@ function User() {
                 typeof json.browser_token === "string" &&
                 /^[0-9a-fA-F]{64}$/.test(json.browser_token)
             ) {
+                // If the server resolved this browser to an already-linked
+                // physical-device session, discard a key tied to a different
+                // browser session before enrolling the key for this session.
+                if (savedToken && savedToken !== json.browser_token) {
+                    try {
+                        await clearStoredCustomerKey();
+                    } catch {
+                        // Browser-token authentication remains the fallback.
+                    }
+                }
                 localStorage.setItem("librefi_browser_token", json.browser_token);
                 try {
                     await registerCustomerKey(json.browser_token);
@@ -261,7 +271,10 @@ function User() {
 
 
     return (
-        <div className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full">
+        <div
+            className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full bg-background text-foreground"
+            style={{ colorScheme: "light" }}
+        >
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
                 <h1 className="text-2xl font-extrabold tracking-tight">
@@ -307,7 +320,7 @@ function User() {
                         }}
                     >
                         <Button
-                            className="w-full h-14 rounded-xl text-base font-bold tracking-wide shadow-sm"
+                            className="w-full h-14 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-base font-bold tracking-wide shadow-sm"
                         >
                             <CoinsIcon className="mr-2" size={21} />
                             INSERT COIN
@@ -414,7 +427,7 @@ function User() {
                     </div>
                 </nav>
                 <footer className="text-center mt-8 text-xs text-foreground/50">
-                    Ã‚Â©2026 LibreFi by @nel003
+                    ©2026 LibreFi by @nel003
                 </footer>
             </main>
         </div>

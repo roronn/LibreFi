@@ -48,6 +48,12 @@ jobs:
       - name: Compile application
         run: cargo check --locked
 
+      - name: Install OpenWrt x86-64 musl target
+        run: rustup target add x86_64-unknown-linux-musl --toolchain nightly
+
+      - name: Build OpenWrt x86-64 release binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
       - name: Run unit tests
         run: cargo test --locked --bin librefi -- --test-threads=1
 

@@ -418,7 +418,7 @@ export default function AdminSystemHealth() {
                             const severityColor = entry.severity === "Critical" || entry.severity === "Error"
                                 ? "text-destructive" : entry.severity === "Warning" ? "text-amber-600" : "text-muted-foreground";
                             const logKey = entry.timestamp + entry.event + index;
-                            const voucherReference = entry.context?.match(/(?:^|;\\s*)voucher_ref=([^;]+)/)?.[1];
+                            const voucherReference = entry.context?.match(/(?:^|;\s*)voucher_ref=([^;]+)/)?.[1];
                             const expanded = expandedSystemLog === logKey;
                             return <article key={logKey} className="border-b border-border p-3 last:border-0">
                                 <div className="flex items-start gap-3">

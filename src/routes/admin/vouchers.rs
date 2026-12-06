@@ -318,6 +318,7 @@ pub fn handle_vouchers(server: &mut Server) {
                     created_at: Some(created_at),
                     session_id: None,
                     redeemed_at: None,
+                    voucher_reference: None,
                     customer_id: None,
                 };
 

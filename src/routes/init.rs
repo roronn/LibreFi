@@ -398,6 +398,36 @@ mod tests {
     }
 
     #[test]
+    fn a_mac_cannot_be_reassigned_to_a_different_session() {
+        init_test_db_once();
+
+        let mac = test_mac();
+        let first_token = generate_browser_token().unwrap();
+        let first_session = create_test_session(1_800, &first_token);
+        link_device_and_browser_to_session(&first_session, &mac, &first_token).unwrap();
+
+        let second_token = generate_browser_token().unwrap();
+        let second_session = create_test_session(1_800, &second_token);
+        let attempted_token = generate_browser_token().unwrap();
+
+        assert!(
+            link_device_and_browser_to_session(&second_session, &mac, &attempted_token).is_err()
+        );
+        assert_eq!(
+            crate::utils::db::find_session_by_mac(&mac).unwrap().as_deref(),
+            Some(first_session.as_str())
+        );
+        assert_eq!(
+            find_session_by_browser_token(&attempted_token).unwrap(),
+            None
+        );
+        assert_eq!(
+            find_session_by_browser_token(&second_token).unwrap().as_deref(),
+            Some(second_session.as_str())
+        );
+    }
+
+    #[test]
     fn expired_mac_linked_session_requires_voucher_recovery() {
         init_test_db_once();
 

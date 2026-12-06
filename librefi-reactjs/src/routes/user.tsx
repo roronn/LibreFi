@@ -272,7 +272,7 @@ function User() {
 
     return (
         <div
-            className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full bg-background text-foreground"
+            className="customer-page grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full bg-background text-foreground"
             style={{ colorScheme: "light" }}
         >
             <main className="max-w-lg w-full px-6 py-8">
@@ -304,7 +304,7 @@ function User() {
                     </div>
                 </header>
 
-                <section className="bg-amber-50/30 dark:bg-amber-300/5 rounded-2xl">
+                <section className="bg-amber-50/30 bg-amber-50/30 rounded-2xl">
                     <div className="w-full flex justify-center backdrop-blur-3xl py-5">
                         <Timer user={user} />
                     </div>

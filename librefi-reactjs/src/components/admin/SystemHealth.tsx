@@ -146,6 +146,7 @@ export default function AdminSystemHealth() {
     const [systemLogsLoading, setSystemLogsLoading] = useState(false);
     const [systemLogsError, setSystemLogsError] = useState("");
     const [expandedSystemLog, setExpandedSystemLog] = useState<string | null>(null);
+    const [logSearch, setLogSearch] = useState("");
     const [rangeStart, setRangeStart] = useState(() => toLocalDateTimeInput(new Date(Date.now() - 12 * 60 * 60 * 1000)));
     const [rangeEnd, setRangeEnd] = useState(() => toLocalDateTimeInput(new Date()));
     const [appliedRange, setAppliedRange] = useState(() => ({ start: rangeStart, end: rangeEnd }));
@@ -195,6 +196,7 @@ export default function AdminSystemHealth() {
                 start: Math.floor(startMs / 1000),
                 end: Math.floor(endMs / 1000),
                 limit: 200,
+                search: logSearch.trim() || undefined,
             }));
             const response = await fetch("/api/admin/system-logs?payload=" + payload, { cache: "no-store" });
             const data = await response.json() as SystemLogsReport & { error?: string };
@@ -211,7 +213,7 @@ export default function AdminSystemHealth() {
         } finally {
             setSystemLogsLoading(false);
         }
-    }, []);
+    }, [logSearch]);
 
     const loadLatestTwelveHours = () => {
         const end = new Date();
@@ -400,7 +402,8 @@ export default function AdminSystemHealth() {
                         <h2 className="font-semibold">System event history</h2>
                         <p className="mt-1 text-xs text-muted-foreground">Latest events · newest first · 120-day retention</p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <input type="search" value={logSearch} onChange={event => setLogSearch(event.target.value)} placeholder="Search message or paste Session ID" aria-label="Search system events, including session ID" className="min-w-[220px] rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground" />
                         <button type="button" onClick={() => refreshSystemLogs(appliedRange.start, appliedRange.end)} disabled={systemLogsLoading} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50">
                             <RefreshCw size={15} className={systemLogsLoading ? "animate-spin" : ""} />
                             Refresh

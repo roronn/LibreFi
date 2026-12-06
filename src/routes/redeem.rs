@@ -3,7 +3,7 @@ use crate::utils::db::{
     CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session, VOUCHERS_TABLE, Voucher,
     current_timestamp, get_db, redeem_voucher_for_customer_session,
 };
-use redb::ReadableDatabase;
+use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -281,6 +281,15 @@ pub fn redeem(server: &mut Server) {
             fail_count = 0;
         }
 
+        // Capture non-secret voucher metadata before redemption so the success event
+        // records the exact duration credited without ever logging the redeemable code.
+        let voucher_details = (|| {
+            let read_txn = get_db().begin_read().ok()?;
+            let table = read_txn.open_table(VOUCHERS_TABLE).ok()?;
+            let value = table.get(code).ok()??;
+            serde_json::from_str::<Voucher>(value.value()).ok()
+        })();
+
         let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
         match redeem_voucher_for_customer_session(
             code,
@@ -288,7 +297,21 @@ pub fn redeem(server: &mut Server) {
             device_mac.as_deref(),
         ) {
             Ok((session_id, session, credited, new_browser_token)) => {
-                crate::utils::system_logs::log_event("Info", "Voucher events", if credited { "Voucher redeemed" } else { "Voucher recovery successful" }, "redeem", "Success", if credited { "Voucher credit added to customer session" } else { "Customer session recovered using a previously redeemed voucher" }, Some(&format!("session_id={session_id}")));
+                let log_context = if credited {
+                    let credited_seconds = voucher_details.as_ref().map(|voucher| voucher.time.to_string()).unwrap_or_else(|| "unknown".into());
+                    format!("session_id={session_id}; credited_seconds={credited_seconds}")
+                } else {
+                    format!("session_id={session_id}; recovery_only=true")
+                };
+                crate::utils::system_logs::log_event(
+                    "Info",
+                    "Voucher events",
+                    if credited { "Voucher redeemed" } else { "Voucher recovery successful" },
+                    "redeem",
+                    "Success",
+                    if credited { "Voucher credit added to customer session" } else { "Customer session recovered using a previously redeemed voucher" },
+                    Some(&log_context),
+                );
                 clear_fail_count(&client_key);
                 let now = current_timestamp();
 

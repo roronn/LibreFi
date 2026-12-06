@@ -41,6 +41,9 @@ jobs:
           rustup toolchain install nightly --profile minimal
           rustup default nightly
 
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
       - name: Compile application
         run: cargo check --locked
 

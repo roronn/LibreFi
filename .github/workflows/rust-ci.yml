@@ -60,6 +60,17 @@ jobs:
       - name: Compile all test targets
         run: cargo test --locked --no-run
 
+      - name: Verify OpenWrt binary
+        run: file target/x86_64-unknown-linux-musl/release/librefi
+
+      - name: Upload OpenWrt x86-64 binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: librefi-openwrt-x86_64
+          path: target/x86_64-unknown-linux-musl/release/librefi
+          if-no-files-found: error
+          retention-days: 30
+
   api-integration-tests:
     runs-on: windows-latest
     steps:

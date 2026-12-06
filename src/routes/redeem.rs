@@ -13,6 +13,15 @@ struct RedeemBody {
     browser_token: Option<String>,
 }
 
+fn masked_voucher_code(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    if chars.len() == 6 {
+        format!("{}*{}{}*{}", chars[0], chars[2], chars[3], chars[5])
+    } else {
+        "*".repeat(chars.len())
+    }
+}
+
 fn json_error(status: u16, message: &str, res: &mut Response) {
     res.status = status;
     res.body = serde_json::json!({ "error": message })
@@ -281,15 +290,6 @@ pub fn redeem(server: &mut Server) {
             fail_count = 0;
         }
 
-        // Capture non-secret voucher metadata before redemption so the success event
-        // records the exact duration credited without ever logging the redeemable code.
-        let voucher_details = (|| {
-            let read_txn = get_db().begin_read().ok()?;
-            let table = read_txn.open_table(VOUCHERS_TABLE).ok()?;
-            let value = table.get(code).ok()??;
-            serde_json::from_str::<Voucher>(value.value()).ok()
-        })();
-
         let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
         match redeem_voucher_for_customer_session(
             code,
@@ -297,12 +297,32 @@ pub fn redeem(server: &mut Server) {
             device_mac.as_deref(),
         ) {
             Ok((session_id, session, credited, new_browser_token)) => {
-                let log_context = if credited {
-                    let credited_seconds = voucher_details.as_ref().map(|voucher| voucher.time.to_string()).unwrap_or_else(|| "unknown".into());
-                    format!("session_id={session_id}; credited_seconds={credited_seconds}")
-                } else {
-                    format!("session_id={session_id}; recovery_only=true")
-                };
+                // Read the committed voucher record so its persistent, non-redeemable
+                // audit reference is available. Never include the actual code in logs.
+                let voucher_details = (|| {
+                    let read_txn = get_db().begin_read().ok()?;
+                    let table = read_txn.open_table(VOUCHERS_TABLE).ok()?;
+                    let value = table.get(code).ok()??;
+                    serde_json::from_str::<Voucher>(value.value()).ok()
+                })();
+                let masked_code = masked_voucher_code(code);
+                let voucher_record_ref = voucher_details
+                    .as_ref()
+                    .and_then(|voucher| voucher.voucher_reference.as_deref())
+                    .unwrap_or("unknown");
+                let voucher_duration = voucher_details
+                    .as_ref()
+                    .map(|voucher| voucher.time.to_string())
+                    .unwrap_or_else(|| "unknown".into());
+                let voucher_price = voucher_details
+                    .as_ref()
+                    .map(|voucher| format!("{:.2}", voucher.price))
+                    .unwrap_or_else(|| "unknown".into());
+                let credited_seconds = if credited { voucher_duration.as_str() } else { "0" };
+                let log_context = format!(
+                    "session_id={session_id}; voucher_record_ref={voucher_record_ref}; voucher_code_masked={masked_code}; voucher_duration_seconds={voucher_duration}; voucher_price={voucher_price}; credited_seconds={credited_seconds}; recovery_only={}",
+                    !credited
+                );
                 crate::utils::system_logs::log_event(
                     "Info",
                     "Voucher events",

@@ -5,6 +5,12 @@ An open-source hotspot management system for OpenWrt routers. It provides a capt
 > **Author:** Arnel Lopena · [@nel003](https://github.com/nel003)
 > **License:** GPL-3.0
 
+## Current deployment target
+
+For the current `multivendo_monitoring` branch, the tested deployment target is **OpenWrt 25.12.x on an x86-64 EFI mini PC**. Follow the [OpenWrt x86-64 Mini PC Installation Guide](docs/OPENWRT_X86_64_MINIPC_INSTALL.md) for the tested binary, first-boot setup, network configuration, and updates.
+
+The generic MIPS/ARM router examples and older `LIBREFI_KEY` instructions later in this README are legacy documentation; they do not describe the current customized mini-PC installation flow.
+
 ---
 
 ## How It Works

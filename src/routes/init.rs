@@ -78,9 +78,7 @@ fn handle_init(
                     }
                 };
 
-                if browser_session.remaining_seconds == 0
-                    || browser_session.expired_at.is_some()
-                {
+                if browser_session.remaining_seconds == 0 || browser_session.expired_at.is_some() {
                     let device_session = match settle_and_get_session(&device_session_id, now) {
                         Ok(Some(session)) => session,
                         Ok(None) => {
@@ -116,7 +114,11 @@ fn handle_init(
                         )
                         .is_err()
                         {
-                            json_error(409, "Could not link this browser to the existing device session", res);
+                            json_error(
+                                409,
+                                "Could not link this browser to the existing device session",
+                                res,
+                            );
                             return;
                         }
                         existing_session_id = Some(device_session_id);
@@ -137,8 +139,8 @@ fn handle_init(
             if let Some(mac) = device_mac.as_deref() {
                 let _ = bind_device_to_session_if_unclaimed(&id, mac);
             }
-            let token = resolved_browser_token
-                .unwrap_or_else(|| supplied_token.unwrap().to_string());
+            let token =
+                resolved_browser_token.unwrap_or_else(|| supplied_token.unwrap().to_string());
             (id, token)
         }
         None => {
@@ -159,10 +161,10 @@ fn handle_init(
                     Ok(Some(session)) => session,
                     Ok(None) => {
                         json_error(
-                                409,
-                                "This device's previous session is no longer available. Use its original recovery voucher if eligible.",
-                                res,
-                            );
+                            409,
+                            "This device's previous session is no longer available. Use its original recovery voucher if eligible.",
+                            res,
+                        );
                         return;
                     }
                     Err(_) => {
@@ -201,7 +203,11 @@ fn handle_init(
                     return;
                 };
                 if link_device_and_browser_to_session(&id, mac, &token).is_err() {
-                    json_error(409, "Could not link this browser to the existing device session", res);
+                    json_error(
+                        409,
+                        "Could not link this browser to the existing device session",
+                        res,
+                    );
                     return;
                 }
 
@@ -348,11 +354,15 @@ mod tests {
         let resolved_token = body["browser_token"].as_str().unwrap();
         assert_ne!(resolved_token, empty_token);
         assert_eq!(
-            find_session_by_browser_token(resolved_token).unwrap().as_deref(),
+            find_session_by_browser_token(resolved_token)
+                .unwrap()
+                .as_deref(),
             Some(original_session.as_str())
         );
         assert_eq!(
-            find_session_by_browser_token(&empty_token).unwrap().as_deref(),
+            find_session_by_browser_token(&empty_token)
+                .unwrap()
+                .as_deref(),
             Some(empty_session.as_str())
         );
     }
@@ -415,9 +425,13 @@ mod tests {
         let second_session = create_test_session(1_800, &second_token);
         let attempted_token = generate_browser_token().unwrap();
 
-        assert!(link_device_and_browser_to_session(&second_session, &mac, &attempted_token).is_err());
+        assert!(
+            link_device_and_browser_to_session(&second_session, &mac, &attempted_token).is_err()
+        );
         assert_eq!(
-            crate::utils::db::find_session_by_mac(&mac).unwrap().as_deref(),
+            crate::utils::db::find_session_by_mac(&mac)
+                .unwrap()
+                .as_deref(),
             Some(first_session.as_str())
         );
         assert_eq!(
@@ -425,7 +439,9 @@ mod tests {
             None
         );
         assert_eq!(
-            find_session_by_browser_token(&second_token).unwrap().as_deref(),
+            find_session_by_browser_token(&second_token)
+                .unwrap()
+                .as_deref(),
             Some(second_session.as_str())
         );
     }
@@ -442,16 +458,17 @@ mod tests {
             .unwrap();
         let now = current_timestamp();
         disconnected.wifi_connected = false;
-        disconnected.disconnected_at = Some(now.saturating_sub(
-            crate::utils::db::configured_wifi_grace_seconds() + 1,
-        ));
+        disconnected.disconnected_at =
+            Some(now.saturating_sub(crate::utils::db::configured_wifi_grace_seconds() + 1));
         disconnected.last_accounted_at = disconnected.disconnected_at.unwrap();
         let db = crate::utils::db::get_db();
         let txn = db.begin_write().unwrap();
         {
             let mut sessions = txn.open_table(crate::utils::db::SESSIONS_TABLE).unwrap();
             let json = serde_json::to_string(&disconnected).unwrap();
-            sessions.insert(original_session.as_str(), json.as_str()).unwrap();
+            sessions
+                .insert(original_session.as_str(), json.as_str())
+                .unwrap();
         }
         txn.commit().unwrap();
         link_device_and_browser_to_session(&original_session, &mac, &original_token).unwrap();

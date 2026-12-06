@@ -60,9 +60,10 @@ function User() {
         });
 
         if (res.status === 409) {
-            // The server found an existing device-to-session association.
-            // Do not continue as if a fresh customer session was created.
-            setStatus("Open original browser");
+            // The registered device has an older session that is outside the
+            // automatic reconnect window. The customer can use the original
+            // used voucher through the normal recovery flow.
+            setStatus("Recovery required");
             return;
         }
 

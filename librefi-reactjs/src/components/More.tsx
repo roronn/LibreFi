@@ -29,11 +29,10 @@ import type { RateType } from "../types/rates";
 import { formatSeconds } from "#lib/utils";
 
 export function toggleTheme() {
-    const root = document.documentElement;
-    const nextTheme = root.classList.contains("dark") ? "light" : "dark";
-
-    root.classList.toggle("dark", nextTheme === "dark");
-    window.localStorage.setItem("theme", nextTheme);
+    const theme = window.localStorage.getItem("theme") || "light";
+    const n = theme === "light" ? "dark" : "light";
+    document.documentElement.classList = n as string;
+    window.localStorage.setItem("theme", n);
 }
 
 export function Price({ children }: { children: ReactElement }) {

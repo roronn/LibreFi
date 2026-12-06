@@ -1,8 +1,8 @@
 use crate::network::server::Server;
 use crate::utils::db::{
     Session, bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
-    find_session_by_browser_token, find_session_by_mac, generate_browser_token,
-    generate_secure_id, link_device_and_browser_to_session, settle_and_get_session,
+    find_session_by_browser_token, generate_browser_token, generate_secure_id,
+    settle_and_get_session,
 };
 
 fn json_error(status: u16, message: &str, res: &mut crate::network::server::Response) {
@@ -31,14 +31,10 @@ pub fn init(server: &mut Server) {
             .next()
             .filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
 
-        // A valid browser token restores its session. When the server can
-        // observe a previously registered LAN MAC, that device association
-        // also lets another browser on the same physical device join the
-        // existing session. A matching MAC wins only when it is already
-        // linked; an unlinked/new MAC never claims another session.
-        let mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
-
-        let token_session_id = if let Some(token) = supplied_token {
+        // A browser token is the only credential that can restore an existing
+        // customer session. MAC associations are recorded as supporting
+        // evidence, but never restore or claim an existing session.
+        let existing_session_id = if let Some(token) = supplied_token {
             match find_session_by_browser_token(token) {
                 Ok(id) => id,
                 Err(_) => {
@@ -50,68 +46,17 @@ pub fn init(server: &mut Server) {
             None
         };
 
-        let device_session_id = if let Some(device_mac) = mac.as_deref() {
-            match find_session_by_mac(device_mac) {
-                Ok(id) => id,
-                Err(_) => {
-                    json_error(500, "Could not look up registered device session", res);
-                    return;
-                }
+        if let Some(existing_id) = existing_session_id.as_deref() {
+            if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
+                let _ = bind_device_to_session_if_unclaimed(existing_id, &mac);
             }
-        } else {
-            None
-        };
-
-        let (existing_session_id, existing_browser_token) =
-            match (token_session_id, device_session_id) {
-                (Some(token_session), Some(device_session))
-                    if token_session == device_session =>
-                {
-                    (Some(device_session), supplied_token.map(str::to_string))
-                }
-                (_, Some(device_session)) => {
-                    // A browser on an already-linked device must use that
-                    // device's session, even if it has a separate browser token.
-                    let device_mac = mac.as_deref().expect("Device session requires a MAC");
-                    let token = match generate_browser_token() {
-                        Ok(token) => token,
-                        Err(_) => {
-                            json_error(500, "Could not generate recovery token", res);
-                            return;
-                        }
-                    };
-                    if link_device_and_browser_to_session(
-                        &device_session,
-                        device_mac,
-                        &token,
-                    )
-                    .is_err()
-                    {
-                        json_error(500, "Could not link browser to device session", res);
-                        return;
-                    }
-                    (Some(device_session), Some(token))
-                }
-                (Some(token_session), None) => {
-                    if let Some(device_mac) = mac.as_deref() {
-                        let _ = bind_device_to_session_if_unclaimed(&token_session, device_mac);
-                    }
-                    (Some(token_session), supplied_token.map(str::to_string))
-                }
-                (None, None) => (None, None),
-            };
+        }
 
         let (session_id, browser_token) = match existing_session_id {
-            Some(id) => {
-                let Some(token) = existing_browser_token else {
-                    json_error(500, "Could not resolve browser recovery token", res);
-                    return;
-                };
-                (id, token)
-            }
+            Some(id) => (id, supplied_token.unwrap().to_string()),
             None => {
-                // No existing browser token or registered device association:
-                // create a new session and bind the first observed LAN MAC.
+                // Unknown, missing, or malformed tokens cannot claim an
+                // existing session. Issue a fresh token and create a new one.
                 let token = match generate_browser_token() {
                     Ok(token) => token,
                     Err(_) => {
@@ -135,8 +80,11 @@ pub fn init(server: &mut Server) {
                     return;
                 }
 
-                if let Some(device_mac) = mac.as_deref() {
-                    let _ = bind_device_to_session_if_unclaimed(&id, device_mac);
+                // Record the first server-observed device association for this
+                // newly-created session. Never overwrite an existing MAC link:
+                // a new browser on the same phone must not steal or replace it.
+                if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
+                    let _ = bind_device_to_session_if_unclaimed(&id, &mac);
                 }
 
                 (id, token)
@@ -166,7 +114,7 @@ pub fn init(server: &mut Server) {
             "browser_token": browser_token,
             "name": session.name,
             "ip": req.ip,
-            "mac": mac,
+            "mac": crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip),
             "paused": session.paused,
             "pause_attempts": session.pause_attempts,
             "pause_day": session.pause_day,

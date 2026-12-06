@@ -426,9 +426,6 @@ function User() {
                         </span>
                     </div>
                 </nav>
-                <footer className="text-center mt-8 text-xs text-foreground/50">
-                    ©2026 LibreFi by @nel003
-                </footer>
             </main>
         </div>
     );

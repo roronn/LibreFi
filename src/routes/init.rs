@@ -34,7 +34,7 @@ pub fn init(server: &mut Server) {
         // Prefer the browser's own token. If another browser on the same
         // network device has no token, best-effort MAC recognition can attach
         // a fresh browser token to the one existing session.
-        let existing_session_id = if let Some(token) = supplied_token {
+        let mut existing_session_id = if let Some(token) = supplied_token {
             match find_session_by_browser_token(token) {
                 Ok(id) => id,
                 Err(_) => {
@@ -45,13 +45,92 @@ pub fn init(server: &mut Server) {
         } else {
             None
         };
+        let mut resolved_browser_token = supplied_token.map(str::to_string);
+
+        // A browser may already have an older, empty session from before
+        // cross-browser recognition was enabled. If its own session has no
+        // remaining credit, prefer the one active session linked to this MAC.
+        if let (Some(browser_session_id), Some(mac)) = (
+            existing_session_id.as_deref(),
+            crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip),
+        ) {
+            let normalized_mac = mac.trim().to_ascii_lowercase();
+            match find_session_by_mac(&normalized_mac) {
+                Ok(Some(device_session_id)) if device_session_id != browser_session_id => {
+                    let browser_session = match settle_and_get_session(browser_session_id, now) {
+                        Ok(Some(session)) => session,
+                        Ok(None) => {
+                            json_error(500, "Could not load this browser session", res);
+                            return;
+                        }
+                        Err(_) => {
+                            json_error(500, "Could not update this browser session", res);
+                            return;
+                        }
+                    };
+
+                    if browser_session.remaining_seconds == 0
+                        || browser_session.expired_at.is_some()
+                    {
+                        let device_session = match settle_and_get_session(&device_session_id, now) {
+                            Ok(Some(session)) => session,
+                            Ok(None) => {
+                                json_error(409, "The linked device session is unavailable", res);
+                                return;
+                            }
+                            Err(_) => {
+                                json_error(500, "Could not check the linked device session", res);
+                                return;
+                            }
+                        };
+                        let within_disconnect_grace = device_session.wifi_connected
+                            || device_session.disconnected_at.is_some_and(|disconnected_at| {
+                                now.saturating_sub(disconnected_at)
+                                    < crate::utils::db::configured_wifi_grace_seconds()
+                            });
+
+                        if device_session.remaining_seconds > 0
+                            && device_session.expired_at.is_none()
+                            && within_disconnect_grace
+                        {
+                            let token = match generate_browser_token() {
+                                Ok(token) => token,
+                                Err(_) => {
+                                    json_error(500, "Could not generate browser recovery token", res);
+                                    return;
+                                }
+                            };
+                            if link_device_and_browser_to_session(
+                                &device_session_id,
+                                &normalized_mac,
+                                &token,
+                            )
+                            .is_err()
+                            {
+                                json_error(409, "Could not link this browser to the existing device session", res);
+                                return;
+                            }
+                            existing_session_id = Some(device_session_id);
+                            resolved_browser_token = Some(token);
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    json_error(500, "Could not check the device session", res);
+                    return;
+                }
+            }
+        }
 
         let (session_id, browser_token) = match existing_session_id {
             Some(id) => {
                 if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
                     let _ = bind_device_to_session_if_unclaimed(&id, &mac);
                 }
-                (id, supplied_token.unwrap().to_string())
+                let token = resolved_browser_token
+                    .unwrap_or_else(|| supplied_token.unwrap().to_string());
+                (id, token)
             }
             None => {
                 let device_mac =

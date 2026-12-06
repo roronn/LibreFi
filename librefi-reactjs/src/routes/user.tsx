@@ -272,7 +272,8 @@ function User() {
 
     return (
         <div
-            className="customer-page grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full bg-background text-foreground"
+            className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full"
+            style={{ colorScheme: "light" }}
         >
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
@@ -319,7 +320,7 @@ function User() {
                         }}
                     >
                         <Button
-                            className="w-full h-14 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-base font-bold tracking-wide shadow-sm"
+                            className="w-full h-14 rounded-xl text-base font-bold tracking-wide shadow-sm"
                         >
                             <CoinsIcon className="mr-2" size={21} />
                             INSERT COIN

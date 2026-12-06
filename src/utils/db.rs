@@ -178,6 +178,8 @@ pub struct Session {
     #[serde(default)]
     pub recovery_voucher_code: Option<String>,
     #[serde(default)]
+    pub session_voucher_reference: Option<String>,
+    #[serde(default)]
     pub credits: Vec<SessionCredit>,
 }
 
@@ -196,6 +198,7 @@ impl Session {
             customer_id: None,
             expired_at: None,
             recovery_voucher_code: None,
+            session_voucher_reference: None,
             credits: Vec::new(),
         }
     }
@@ -2109,7 +2112,10 @@ pub fn set_session_wifi_connected(session_id: &str, connected: bool) -> Result<(
     }
 
     write_txn.commit().map_err(|error| error.to_string())?;
-    crate::utils::system_logs::log_event("Info", "Customer sessions", if connected { "Session connected" } else { "Session disconnected" }, "session_store", "Success", "Customer Wi-Fi connection state changed", Some(&format!("session_id={session_id}")));
+    let context = session.session_voucher_reference.as_deref()
+        .map(|reference| format!("session_id={session_id}; voucher_ref={reference}"))
+        .unwrap_or_else(|| format!("session_id={session_id}"));
+    crate::utils::system_logs::log_event("Info", "Customer sessions", if connected { "Session connected" } else { "Session disconnected" }, "session_store", "Success", "Customer Wi-Fi connection state changed", Some(&context));
     Ok(())
 }
 
@@ -2382,6 +2388,10 @@ fn credit_session_for_payment_in_transaction(
             .map_err(|e| e.to_string())?;
 
         result_session.recovery_voucher_code = Some(code);
+        if result_session.session_voucher_reference.is_none() {
+            result_session.session_voucher_reference =
+                Some(format!("VREF-{}", &generate_secure_id()?[..16]));
+        }
         drop(vouchers);
 
         // Persist the code on the session so later coin payments and reconnects
@@ -2945,6 +2955,10 @@ pub fn redeem_voucher_for_customer_session(
         // displayed recovery voucher, including for sessions created before
         // the persistent field was introduced.
         session.recovery_voucher_code = Some(code.to_string());
+        if session.session_voucher_reference.is_none() {
+            session.session_voucher_reference =
+                Some(format!("VREF-{}", &generate_secure_id()?[..16]));
+        }
         let session_json = serde_json::to_string(&session).map_err(|error| error.to_string())?;
         {
             let mut sessions = write_txn
@@ -3120,6 +3134,10 @@ pub fn redeem_voucher_for_customer_session(
     // The redeemed voucher itself is the customer's recovery credential.
     // This also prevents a later coin payment from generating a second code.
     credited_session.recovery_voucher_code = Some(code.to_string());
+    if credited_session.session_voucher_reference.is_none() {
+        credited_session.session_voucher_reference =
+            Some(format!("VREF-{}", &generate_secure_id()?[..16]));
+    }
     let credited_session_json =
         serde_json::to_string(&credited_session).map_err(|error| error.to_string())?;
     {

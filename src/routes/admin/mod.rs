@@ -2,6 +2,7 @@ pub mod access_points;
 pub mod auth;
 pub mod dashboard;
 pub mod network;
+pub mod multi_wan;
 pub mod qos;
 pub mod rates;
 pub mod sales_monitoring;
@@ -17,6 +18,7 @@ use crate::network::server::Server;
 use access_points::handle_access_points;
 use dashboard::handle_dashboard;
 use network::handle_network;
+use multi_wan::handle_multi_wan;
 use qos::handle_qos;
 use rates::handle_rates;
 use sales_monitoring::handle_sales_monitoring;
@@ -41,6 +43,7 @@ pub fn admin(server: &mut Server) {
     handle_system_logs(server);
     handle_vendos(server);
     handle_network(server);
+    handle_multi_wan(server);
     handle_access_points(server);
     handle_usb_backup(server);
 }

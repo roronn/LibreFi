@@ -53,6 +53,14 @@ fn verify_vendo_network() -> Result<(), String> {
     if dhcp_interface != VENDO_NETWORK {
         return Err("The DHCP section 'dhcp.vendo' must serve the 'vendo' network before reservations can be applied.".to_string());
     }
+    let dhcp_start = run_uci(&["-q", "get", "dhcp.vendo.start"])?;
+    let dhcp_limit = run_uci(&["-q", "get", "dhcp.vendo.limit"])?;
+    if dhcp_start.is_empty() || dhcp_limit.is_empty()
+        || dhcp_start.parse::<u32>().is_err()
+        || dhcp_limit.parse::<u32>().is_err()
+    {
+        return Err("The Vendo DHCP scope must have valid start and limit values before reservations can be applied.".to_string());
+    }
     Ok(())
 }
 

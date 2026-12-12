@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import AdminLayout from "#components/admin/Layout";
 import AdminSalesMonitoring from "#components/admin/SalesMonitoring";
 import AdminAccessPoints from "#components/admin/AccessPoints";
-import AdminNetworkTopology from "#components/admin/NetworkTopology";
 import AdminSettings from "#components/admin/Settings";
 import AdminSystemHealth from "#components/admin/SystemHealth";
 import AdminUsers from "#components/admin/Users";
@@ -108,7 +107,6 @@ export function Admin() {
                     <Route path="/users"><AdminUsers /></Route>
                     <Route path="/vendos"><AdminVendos /></Route>
                     <Route path="/access-points"><AdminAccessPoints /></Route>
-                    <Route path="/network-topology"><AdminNetworkTopology /></Route>
                     <Route path="/vouch_rates"><AdminVouchRates /></Route>
                     <Route path="/settings"><AdminSettings /></Route>
                 </Switch>

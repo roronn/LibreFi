@@ -359,6 +359,10 @@ pub struct Vendo {
     pub name: String,
     pub enabled: bool,
     pub created_at: u64,
+    #[serde(default)]
+    pub physical_mac: Option<String>,
+    #[serde(default)]
+    pub static_ip: Option<String>,
 }
 fn default_coin_value_per_pulse() -> u32 {
     1
@@ -749,6 +753,8 @@ pub fn register_vendo(name: &str) -> Result<(Vendo, String), String> {
         name: name.to_string(),
         enabled: true,
         created_at: now,
+        physical_mac: None,
+        static_ip: None,
     };
 
     let credential_record = VendoCredential {
@@ -1463,6 +1469,70 @@ pub fn rename_vendo(vendo_id: &str, name: &str) -> Result<Vendo, String> {
     drop(vendos);
     write_txn.commit().map_err(|error| error.to_string())?;
     Ok(vendo)
+}
+
+/// Store the physical controller identity used for an optional DHCP reservation.
+/// This MAC is deliberately separate from VendoReservation.mac, which belongs to a customer.
+pub fn set_vendo_network_identity(
+    vendo_id: &str,
+    physical_mac: Option<&str>,
+    static_ip: Option<&str>,
+) -> Result<Vendo, String> {
+    let normalized_mac = match physical_mac.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let parts: Vec<&str> = value.split(':').collect();
+            if parts.len() != 6 || parts.iter().any(|part| {
+                part.len() != 2 || !part.chars().all(|character| character.is_ascii_hexdigit())
+            }) {
+                return Err("Enter the physical Vendo MAC address in AA:BB:CC:DD:EE:FF format".to_string());
+            }
+            Some(parts.iter().map(|part| part.to_ascii_lowercase()).collect::<Vec<_>>().join(":"))
+        }
+        None => None,
+    };
+    let normalized_ip = match static_ip.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let parsed: std::net::Ipv4Addr = value.parse()
+                .map_err(|_| "Enter a valid IPv4 address for the Vendo".to_string())?;
+            if parsed.is_unspecified() || parsed.is_broadcast() || parsed.is_multicast() {
+                return Err("The Vendo IP address cannot be unspecified, broadcast, or multicast".to_string());
+            }
+            Some(parsed.to_string())
+        }
+        None => None,
+    };
+    if normalized_mac.is_some() != normalized_ip.is_some() {
+        return Err("A physical MAC address and static IP address must be assigned together".to_string());
+    }
+
+    let write_txn = get_db().begin_write().map_err(|error| error.to_string())?;
+    let mut vendos = write_txn.open_table(VENDOS_TABLE).map_err(|error| error.to_string())?;
+    let mut target: Vendo = match vendos.get(vendo_id).map_err(|error| error.to_string())? {
+        Some(value) => serde_json::from_str(value.value()).map_err(|error| error.to_string())?,
+        None => return Err("Vendo not found".to_string()),
+    };
+
+    for entry in vendos.iter().map_err(|error| error.to_string())? {
+        let (key, value) = entry.map_err(|error| error.to_string())?;
+        if key.value() == vendo_id {
+            continue;
+        }
+        let other: Vendo = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        if normalized_mac.is_some() && other.physical_mac.as_deref() == normalized_mac.as_deref() {
+            return Err("That physical MAC address is already assigned to another Vendo".to_string());
+        }
+        if normalized_ip.is_some() && other.static_ip.as_deref() == normalized_ip.as_deref() {
+            return Err("That static IP address is already assigned to another Vendo".to_string());
+        }
+    }
+
+    target.physical_mac = normalized_mac;
+    target.static_ip = normalized_ip;
+    let json = serde_json::to_string(&target).map_err(|error| error.to_string())?;
+    vendos.insert(vendo_id, json.as_str()).map_err(|error| error.to_string())?;
+    drop(vendos);
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(target)
 }
 
 pub fn release_vendo_reservation(session_id: &str, mac: &str) -> Result<bool, String> {

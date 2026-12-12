@@ -1471,6 +1471,94 @@ pub fn rename_vendo(vendo_id: &str, name: &str) -> Result<Vendo, String> {
     Ok(vendo)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct VendoIpRange {
+    pub start_ip: String,
+    pub end_ip: String,
+}
+
+impl Default for VendoIpRange {
+    fn default() -> Self {
+        Self {
+            start_ip: "10.40.0.10".to_string(),
+            end_ip: "10.40.0.50".to_string(),
+        }
+    }
+}
+
+fn validate_vendo_ip_range(range: &VendoIpRange) -> Result<(u32, u32), String> {
+    let start: std::net::Ipv4Addr = range.start_ip.parse()
+        .map_err(|_| "Vendo IP range start must be a valid IPv4 address".to_string())?;
+    let end: std::net::Ipv4Addr = range.end_ip.parse()
+        .map_err(|_| "Vendo IP range end must be a valid IPv4 address".to_string())?;
+    let start_octets = start.octets();
+    let end_octets = end.octets();
+    if start_octets[..3] != end_octets[..3] || start_octets[..3] != [10, 40, 0] {
+        return Err("Vendo IP range must stay within the Vendo subnet 10.40.0.0/24".to_string());
+    }
+    let start_num = u32::from(start);
+    let end_num = u32::from(end);
+    if start_num > end_num {
+        return Err("Vendo IP range start must not be greater than its end".to_string());
+    }
+    if start_octets[3] < 2 || end_octets[3] > 254 {
+        return Err("Vendo IP range cannot include the gateway, network, or broadcast address".to_string());
+    }
+    Ok((start_num, end_num))
+}
+
+pub fn get_vendo_ip_range() -> Result<VendoIpRange, String> {
+    let txn = get_db().begin_read().map_err(|error| error.to_string())?;
+    let table = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+    let start = table.get("vendo_ip_range_start").map_err(|error| error.to_string())?
+        .map(|value| value.value().to_string());
+    let end = table.get("vendo_ip_range_end").map_err(|error| error.to_string())?
+        .map(|value| value.value().to_string());
+    match (start, end) {
+        (Some(start_ip), Some(end_ip)) => {
+            let range = VendoIpRange { start_ip, end_ip };
+            validate_vendo_ip_range(&range)?;
+            Ok(range)
+        }
+        (None, None) => Ok(VendoIpRange::default()),
+        _ => Err("Stored Vendo IP range is incomplete; update the range in Admin".to_string()),
+    }
+}
+
+pub fn set_vendo_ip_range(range: VendoIpRange) -> Result<VendoIpRange, String> {
+    validate_vendo_ip_range(&range)?;
+    let txn = get_db().begin_write().map_err(|error| error.to_string())?;
+    {
+        let mut table = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+        table.insert("vendo_ip_range_start", range.start_ip.as_str()).map_err(|error| error.to_string())?;
+        table.insert("vendo_ip_range_end", range.end_ip.as_str()).map_err(|error| error.to_string())?;
+    }
+    txn.commit().map_err(|error| error.to_string())?;
+    Ok(range)
+}
+
+pub fn suggest_vendo_static_ip() -> Result<Option<String>, String> {
+    let range = get_vendo_ip_range()?;
+    let (start, end) = validate_vendo_ip_range(&range)?;
+    let txn = get_db().begin_read().map_err(|error| error.to_string())?;
+    let table = txn.open_table(VENDOS_TABLE).map_err(|error| error.to_string())?;
+    let mut used = std::collections::HashSet::new();
+    for entry in table.iter().map_err(|error| error.to_string())? {
+        let (_, value) = entry.map_err(|error| error.to_string())?;
+        let vendo: Vendo = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        if let Some(ip) = vendo.static_ip {
+            used.insert(ip);
+        }
+    }
+    for candidate in start..=end {
+        let ip = std::net::Ipv4Addr::from(candidate).to_string();
+        if !used.contains(&ip) {
+            return Ok(Some(ip));
+        }
+    }
+    Ok(None)
+}
+
 /// Store the physical controller identity used for an optional DHCP reservation.
 /// This MAC is deliberately separate from VendoReservation.mac, which belongs to a customer.
 pub fn set_vendo_network_identity(

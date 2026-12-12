@@ -27,8 +27,9 @@ pub fn render_mwan3_config(config: &MultiWanConfig) -> Result<String, String> {
     let mut members = Vec::new();
 
     for (index, isp) in enabled.iter().enumerate() {
-        let iface_section = format!("isp{}", index + 1);
-        writeln!(output, "config interface '{}'", iface_section).unwrap();
+        // mwan3 interface section names must match OpenWrt logical
+        // network interface names referenced by member sections.
+        writeln!(output, "config interface '{}'", isp.interface).unwrap();
         output.push_str("\toption enabled '1'\n\toption family 'ipv4'\n");
         output.push_str("\toption reliability '1'\n\toption count '1'\n");
         output.push_str("\toption timeout '4'\n\toption interval '10'\n");
@@ -98,6 +99,8 @@ mod tests {
         };
         let rendered = render_mwan3_config(&config).unwrap();
         assert!(rendered.contains("config member 'p1'"));
+        assert!(rendered.contains("config interface 'wan'"));
+        assert!(rendered.contains("config interface 'wan2'"));
         assert!(rendered.contains("config member 'p2'"));
         assert!(rendered.contains("option metric '1'\n\toption weight '70'"));
         assert!(rendered.contains("option metric '1'\n\toption weight '30'"));
@@ -116,7 +119,8 @@ mod tests {
             ..MultiWanConfig::default()
         };
         let rendered = render_mwan3_config(&config).unwrap();
-        assert!(rendered.contains("config member 'p2'") == false);
+        assert!(!rendered.contains("config member 'p2'"));
+        assert!(rendered.contains("config interface 'wan2'"));
         assert!(rendered.contains("config member 'b2'"));
         assert!(rendered.contains("option metric '2'\n\toption weight '1'"));
         assert!(rendered.contains("list use_member 'b2'"));

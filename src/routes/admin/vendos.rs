@@ -379,6 +379,27 @@ pub fn handle_vendos(server: &mut Server) {
         }
     });
 
+    // Explicitly apply saved physical Vendo MAC/IP assignments to OpenWrt dnsmasq.
+    server.post("/api/admin/vendos/apply-dhcp", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+        match crate::utils::vendo_dhcp::apply_vendo_dhcp_reservations() {
+            Ok(applied) => json_response(res, 200, serde_json::json!({
+                "ok": true,
+                "applied": applied,
+                "message": format!("Applied {applied} Vendo DHCP reservation(s).")
+            })),
+            Err(error) => json_response(res, 400, serde_json::json!({
+                "ok": false,
+                "error": error
+            })),
+        }
+    });
+
     // Assign a physical controller MAC and static IP. This does not apply DHCP changes.
     server.put("/api/admin/vendos/network-identity", |req, res| {
         let Some(payload) = parse_payload::<SetVendoNetworkIdentityPayload>(req, res) else {

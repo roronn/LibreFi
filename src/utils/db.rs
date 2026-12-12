@@ -1592,6 +1592,15 @@ pub fn set_vendo_network_identity(
     if normalized_mac.is_some() != normalized_ip.is_some() {
         return Err("A physical MAC address and static IP address must be assigned together".to_string());
     }
+    if let Some(ip) = normalized_ip.as_deref() {
+        let range = get_vendo_ip_range()?;
+        let (start, end) = validate_vendo_ip_range(&range)?;
+        let address: std::net::Ipv4Addr = ip.parse().map_err(|_| "Invalid Vendo IP address".to_string())?;
+        let numeric = u32::from(address);
+        if numeric < start || numeric > end {
+            return Err(format!("Vendo IP must be within the configured range {}–{}", range.start_ip, range.end_ip));
+        }
+    }
 
     let write_txn = get_db().begin_write().map_err(|error| error.to_string())?;
     let mut vendos = write_txn.open_table(VENDOS_TABLE).map_err(|error| error.to_string())?;

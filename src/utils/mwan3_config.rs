@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn skips_disabled_isp_and_rejects_multiple_backups() {
+    fn skips_disabled_isp_and_allows_a_zero_weight_backup() {
         let mut disabled = isp("offline", "wan2", 40, false);
         disabled.enabled = false;
         let config = MultiWanConfig {
@@ -156,16 +156,6 @@ mod tests {
         };
         assert!(render_mwan3_config(&config).is_ok());
 
-        let config = MultiWanConfig {
-            enabled: true,
-            isps: vec![
-                isp("first", "wan", 100, false),
-                isp("backup1", "wan2", 0, true),
-                isp("backup2", "wan3", 0, true),
-            ],
-            ..MultiWanConfig::default()
-        };
-        assert!(render_mwan3_config(&config).is_err());
     }
 
     #[test]

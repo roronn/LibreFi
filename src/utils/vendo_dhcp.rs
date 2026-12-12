@@ -95,10 +95,15 @@ pub fn apply_vendo_dhcp_reservations() -> Result<usize, String> {
                 }) {
                     return Err(format!("Vendo {} has an invalid saved physical MAC address", vendo.vendo_id));
                 }
-                if !ip.starts_with("10.40.0.") {
+                let numeric_ip = u32::from(parsed_ip);
+                let start_ip: std::net::Ipv4Addr = range.start_ip.parse()
+                    .map_err(|_| "Configured Vendo range start is invalid".to_string())?;
+                let end_ip: std::net::Ipv4Addr = range.end_ip.parse()
+                    .map_err(|_| "Configured Vendo range end is invalid".to_string())?;
+                if parsed_ip.octets()[..3] != [10, 40, 0] {
                     return Err(format!("Vendo {} IP is outside the Vendo subnet", vendo.vendo_id));
                 }
-                if ip < range.start_ip || ip > range.end_ip {
+                if numeric_ip < u32::from(start_ip) || numeric_ip > u32::from(end_ip) {
                     return Err(format!("Vendo {} IP is outside the configured Admin range", vendo.vendo_id));
                 }
                 if !seen_macs.insert(mac.clone()) || !seen_ips.insert(ip.clone()) {

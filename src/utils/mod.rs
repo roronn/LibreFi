@@ -13,6 +13,7 @@ pub mod system_logs;
 pub mod setup_captive_portal;
 pub mod wifi_monitor;
 pub mod usb_backup;
+pub mod vendo_dhcp;
 
 #[macro_export]
 macro_rules! debug_println {

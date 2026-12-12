@@ -476,7 +476,7 @@ export default function AdminVendos() {
                                         size="sm"
                                         variant="outline"
                                         disabled={busyId === vendo.vendo_id}
-                                        onClick={() => void updatePulseSettings(vendo)
+                                        onClick={() => void updatePulseSettings(vendo)}
                                     >
                                         Edit pulse settings
                                     </Button>

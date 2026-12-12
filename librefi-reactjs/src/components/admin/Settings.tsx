@@ -29,6 +29,9 @@ export default function AdminSettings() {
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; nft_table_present: boolean; interfaces_status: string; message: string } | null>(null);
     const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
+    const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
+    const [mwanConfigBusy, setMwanConfigBusy] = useState(false);
+
 
     const [loadingQos, setLoadingQos] = useState(false);
     const [loadingWifi, setLoadingWifi] = useState(false);
@@ -94,6 +97,7 @@ export default function AdminSettings() {
         loadSettings();
         refreshUsbBackup();
         refreshMwanStatus();
+        loadMwanConfig();
         const statusInterval = window.setInterval(refreshUsbBackup, 5000);
         const mwanInterval = window.setInterval(refreshMwanStatus, 15000);
         return () => {
@@ -111,6 +115,42 @@ export default function AdminSettings() {
             setMwanStatus(null);
         }
     }
+
+
+    async function loadMwanConfig() {
+        try {
+            const query = adminQuery({ action: "get" });
+            const response = await fetch(`/api/admin/multi-wan?payload=${encodeURIComponent(query)}`);
+            if (!response.ok) throw new Error("Unable to load saved ISP settings.");
+            const data = await response.json();
+            if (data.config) setMwanConfig(data.config);
+        } catch (error) {
+            toast.error("ISP settings unavailable", { position: "top-center", description: error instanceof Error ? error.message : "Unable to load saved ISP settings." });
+        }
+    }
+
+    function addMwanIsp() {
+        if (mwanConfig.isps.length >= 2) return;
+        const nextNumber = mwanConfig.isps.length + 1;
+        const iface = mwanConfig.isps.some(isp => isp.interface === "wan") ? "wan2" : "wan";
+        setMwanConfig(current => ({ ...current, isps: [...current.isps, { id: `isp${nextNumber}`, name: `ISP ${nextNumber}`, interface: iface, enabled: true, weight: 1, backup_only: false }] }));
+    }
+
+    async function saveMwanConfig() {
+        setMwanConfigBusy(true);
+        try {
+            const response = await fetch("/api/admin/multi-wan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mwanConfig) });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to save ISP settings.");
+            toast.success("ISP settings saved", { position: "top-center", description: "Routing is unchanged until you explicitly apply the saved settings." });
+            await loadMwanConfig();
+        } catch (error) {
+            toast.error("Could not save ISP settings", { position: "top-center", description: error instanceof Error ? error.message : "Unable to save ISP settings." });
+        } finally { setMwanConfigBusy(false); }
+    }
+
+    const primaryWeightTotal = mwanConfig.isps.filter(isp => isp.enabled && !isp.backup_only && isp.weight > 0).reduce((total, isp) => total + isp.weight, 0);
+    const primaryShares = mwanConfig.isps.filter(isp => isp.enabled && !isp.backup_only && isp.weight > 0).map(isp => ({ id: isp.id, percent: primaryWeightTotal ? isp.weight * 100 / primaryWeightTotal : 0 }));
 
     async function applyMwanConfig() {
         if (!window.confirm("Apply the saved multi-ISP routing configuration now? Existing internet connections may reconnect while routing is updated.")) return;
@@ -339,6 +379,30 @@ export default function AdminSettings() {
                     </div>
                 )}
                 <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. Restart LibreFi after restore so runtime session state reloads. The current USB's backup files are not overwritten by restore.</p>
+            </div>
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
+                <div><h2 className="text-lg font-semibold">Multi-ISP Configuration</h2><p className="text-sm text-foreground/60">Configure up to two OpenWrt logical WAN interfaces. Weights set the relative share of new connections, not bandwidth. Existing connections remain on their current healthy ISP.</p></div>
+                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP routing</Label><p className="text-xs text-foreground/50">Save settings first, then apply routing separately.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
+                <div className="space-y-3">
+                    {mwanConfig.isps.map((isp, index) => (
+                        <div key={isp.id} className="rounded-lg border border-border p-4 space-y-3">
+                            <div className="flex items-center justify-between gap-3"><h3 className="font-medium">ISP {index + 1}</h3><div className="flex items-center gap-2"><Label className="text-xs">Enabled</Label><Switch checked={isp.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, enabled } : item) }))} /><Button size="sm" variant="outline" onClick={() => setMwanConfig(current => ({ ...current, isps: current.isps.filter(item => item.id !== isp.id) }))}>Remove</Button></div></div>
+                            <div className="grid gap-3 md:grid-cols-3">
+                                <div className="space-y-1.5"><Label>ISP name</Label><Input maxLength={48} value={isp.name} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, name: e.target.value } : item) }))} /></div>
+                                <div className="space-y-1.5"><Label>OpenWrt logical interface</Label><Input maxLength={15} placeholder="wan / wan2" value={isp.interface} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, interface: e.target.value } : item) }))} /></div>
+                                <div className="space-y-1.5"><Label>Weight (0–100)</Label><Input type="number" min={0} max={100} step={1} value={isp.weight} disabled={isp.backup_only} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, weight: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : item) }))} /></div>
+                            </div>
+                            <div className="flex items-center justify-between gap-3"><div><Label>Backup-only ISP</Label><p className="text-xs text-foreground/50">Excluded from normal balancing; reserved for primary ISP failure.</p></div><Switch checked={isp.backup_only} onCheckedChange={backup_only => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, backup_only, weight: backup_only ? 0 : item.weight } : item) }))} /></div>
+                            {!isp.backup_only && isp.enabled && isp.weight > 0 && <p className="text-xs text-foreground/60">Configured share: {primaryShares.find(item => item.id === isp.id)?.percent.toFixed(1) ?? "0.0"}% of new connections.</p>}
+                        </div>
+                    ))}
+                    {mwanConfig.isps.length < 2 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
+                    {mwanConfig.isps.length === 0 && <p className="text-sm text-foreground/60">No ISP entries configured.</p>}
+                </div>
+                <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">An ISP must pass health checks for this long before it can rejoin routing. Allowed: 30–3600 seconds.</p></div>
+                {mwanConfig.enabled && primaryWeightTotal === 0 && <p className="text-sm text-destructive">At least one enabled primary ISP must have a weight greater than zero.</p>}
+                {mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1 && <p className="text-sm text-destructive">Only one backup-only ISP is supported.</p>}
+                <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={mwanConfigBusy} onClick={loadMwanConfig}>Reload Saved Settings</Button><Button disabled={mwanConfigBusy || (mwanConfig.enabled && primaryWeightTotal === 0) || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={saveMwanConfig}>{mwanConfigBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save ISP Settings</Button></div>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">

@@ -131,9 +131,10 @@ export default function AdminSettings() {
 
     function addMwanIsp() {
         if (mwanConfig.isps.length >= 2) return;
-        const nextNumber = mwanConfig.isps.length + 1;
+        const id = ["isp1", "isp2"].find(candidate => !mwanConfig.isps.some(isp => isp.id === candidate)) || "isp1";
+        const number = id === "isp1" ? 1 : 2;
         const iface = mwanConfig.isps.some(isp => isp.interface === "wan") ? "wan2" : "wan";
-        setMwanConfig(current => ({ ...current, isps: [...current.isps, { id: `isp${nextNumber}`, name: `ISP ${nextNumber}`, interface: iface, enabled: true, weight: 1, backup_only: false }] }));
+        setMwanConfig(current => ({ ...current, isps: [...current.isps, { id, name: `ISP ${number}`, interface: iface, enabled: true, weight: 1, backup_only: false }] }));
     }
 
     async function saveMwanConfig() {

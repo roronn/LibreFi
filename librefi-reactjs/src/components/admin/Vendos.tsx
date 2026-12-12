@@ -36,6 +36,7 @@ export default function AdminVendos() {
     const [ipRangeEnd, setIpRangeEnd] = useState("10.40.0.50");
     const [suggestedIp, setSuggestedIp] = useState<string | null>(null);
     const [networkSaving, setNetworkSaving] = useState(false);
+    const [dhcpApplying, setDhcpApplying] = useState(false);
 
     const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
 
@@ -91,6 +92,31 @@ export default function AdminVendos() {
             });
         } finally {
             setNetworkSaving(false);
+        }
+    }
+
+    async function applyVendoDhcpReservations() {
+        if (!window.confirm("Apply the saved physical Vendo MAC/IP assignments to OpenWrt DHCP now? This requires the Vendo network (10.40.0.1/24) and its DHCP scope to already be configured.")) return;
+        setDhcpApplying(true);
+        try {
+            const response = await fetch("/api/admin/vendos/apply-dhcp", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({ action: "apply" }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || "Could not apply Vendo DHCP reservations.");
+            toast.success("Vendo DHCP reservations applied", {
+                position: "top-center",
+                description: data.message || `Applied ${data.applied || 0} reservation(s).`,
+            });
+        } catch (error) {
+            toast.error("Vendo DHCP reservations not applied", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Network error.",
+            });
+        } finally {
+            setDhcpApplying(false);
         }
     }
 
@@ -362,6 +388,15 @@ export default function AdminVendos() {
                 <p className="text-xs text-foreground/50">
                     Next available suggestion: {suggestedIp || "No free address in the configured range"}
                 </p>
+                <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs text-foreground/60">
+                        Applying replaces only LibreFi-managed Vendo reservations. Other DHCP host entries are preserved. VLAN 40 must already be online.
+                    </p>
+                    <Button onClick={() => void applyVendoDhcpReservations()} disabled={dhcpApplying}>
+                        {dhcpApplying && <Loader2 className="mr-2 animate-spin" size={16} />}
+                        Apply DHCP reservations
+                    </Button>
+                </div>
             </section>
 
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">

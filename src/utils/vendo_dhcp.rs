@@ -1,0 +1,180 @@
+use crate::utils::db::{list_vendos, get_vendo_ip_range};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const VENDO_NETWORK: &str = "vendo";
+const VENDO_GATEWAY: &str = "10.40.0.1";
+const VENDO_PREFIX: u8 = 24;
+const MANAGED_PREFIX: &str = "librefi_vendo_";
+
+fn command_output(program: &str, args: &[&str]) -> Result<Output, String> {
+    Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|error| format!("Unable to run {program}: {error}"))
+}
+
+fn run_uci(args: &[&str]) -> Result<String, String> {
+    let output = command_output("uci", args)?;
+    if !output.status.success() {
+        return Err(format!(
+            "uci {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn verify_vendo_network() -> Result<(), String> {
+    let status = command_output("ubus", &["call", "network.interface.vendo", "status"])?;
+    if !status.status.success() {
+        return Err("Vendo network interface 'vendo' is not configured. Configure VLAN 40 and its network interface before applying DHCP reservations.".to_string());
+    }
+    let value: serde_json::Value = serde_json::from_slice(&status.stdout)
+        .map_err(|_| "Could not read the Vendo network interface status".to_string())?;
+    if value.get("up").and_then(serde_json::Value::as_bool) != Some(true) {
+        return Err("Vendo network interface is not up. DHCP reservations were not applied.".to_string());
+    }
+    let gateway_present = value
+        .get("ipv4-address")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|addresses| {
+            addresses.iter().any(|entry| {
+                entry.get("address").and_then(serde_json::Value::as_str) == Some(VENDO_GATEWAY)
+                    && entry.get("mask").and_then(serde_json::Value::as_u64) == Some(VENDO_PREFIX as u64)
+            })
+        });
+    if !gateway_present {
+        return Err("Vendo network must have gateway 10.40.0.1/24 before DHCP reservations can be applied.".to_string());
+    }
+
+    let dhcp_interface = run_uci(&["-q", "get", "dhcp.vendo.interface"])?;
+    if dhcp_interface != VENDO_NETWORK {
+        return Err("The DHCP section 'dhcp.vendo' must serve the 'vendo' network before reservations can be applied.".to_string());
+    }
+    Ok(())
+}
+
+fn managed_section(vendo_id: &str) -> String {
+    let suffix: String = vendo_id
+        .chars()
+        .map(|character| if character.is_ascii_alphanumeric() { character } else { '_' })
+        .collect();
+    format!("{MANAGED_PREFIX}{suffix}")
+}
+
+fn restore_dhcp_backup(path: &str) -> Result<(), String> {
+    let copy = command_output("cp", &[path, "/etc/config/dhcp"])?;
+    if !copy.status.success() {
+        return Err(format!("Could not restore /etc/config/dhcp: {}", String::from_utf8_lossy(&copy.stderr)));
+    }
+    let _ = command_output("/etc/init.d/dnsmasq", &["restart"]);
+    Ok(())
+}
+
+/// Apply only LibreFi-owned DHCP host sections. The Vendo network must already
+/// exist and be active; unrelated dnsmasq host sections are never modified.
+pub fn apply_vendo_dhcp_reservations() -> Result<usize, String> {
+    verify_vendo_network()?;
+
+    let range = get_vendo_ip_range()?;
+    let vendos = list_vendos()?;
+    let mut assignments = Vec::new();
+    let mut seen_macs = std::collections::HashSet::new();
+    let mut seen_ips = std::collections::HashSet::new();
+
+    for vendo in vendos {
+        match (vendo.physical_mac, vendo.static_ip) {
+            (Some(mac), Some(ip)) => {
+                let parsed_ip: std::net::Ipv4Addr = ip.parse()
+                    .map_err(|_| format!("Vendo {} has an invalid saved IP address", vendo.vendo_id))?;
+                let parsed_mac: Vec<&str> = mac.split(':').collect();
+                if parsed_mac.len() != 6 || parsed_mac.iter().any(|part| {
+                    part.len() != 2 || !part.chars().all(|character| character.is_ascii_hexdigit())
+                }) {
+                    return Err(format!("Vendo {} has an invalid saved physical MAC address", vendo.vendo_id));
+                }
+                if !ip.starts_with("10.40.0.") {
+                    return Err(format!("Vendo {} IP is outside the Vendo subnet", vendo.vendo_id));
+                }
+                if ip < range.start_ip || ip > range.end_ip {
+                    return Err(format!("Vendo {} IP is outside the configured Admin range", vendo.vendo_id));
+                }
+                if !seen_macs.insert(mac.clone()) || !seen_ips.insert(ip.clone()) {
+                    return Err("Duplicate Vendo physical MAC or static IP assignments were found. No DHCP changes were made.".to_string());
+                }
+                assignments.push((vendo.vendo_id, mac, parsed_ip.to_string()));
+            }
+            (None, None) => {}
+            _ => return Err(format!("Vendo {} must have both a physical MAC and a static IP assigned", vendo.vendo_id)),
+        }
+    }
+
+    let listed = run_uci(&["show", "dhcp"])?;
+    let mut old_sections = Vec::new();
+    for line in listed.lines() {
+        if let Some(rest) = line.strip_prefix("dhcp.") {
+            if let Some((section, _)) = rest.split_once('=') {
+                if section.starts_with(MANAGED_PREFIX) && !old_sections.iter().any(|item| item == section) {
+                    old_sections.push(section.to_string());
+                }
+            }
+        }
+    }
+
+    let backup_path = format!(
+        "/tmp/librefi-dhcp-rollback-{}-{}.bak",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+    );
+    let backup = command_output("cp", &["-p", "/etc/config/dhcp", &backup_path])?;
+    if !backup.status.success() {
+        return Err(format!("Could not back up /etc/config/dhcp: {}", String::from_utf8_lossy(&backup.stderr)));
+    }
+
+    let apply_result = (|| -> Result<(), String> {
+        for section in &old_sections {
+            run_uci(&["-q", "delete", &format!("dhcp.{section}")])?;
+        }
+        for (vendo_id, mac, ip) in &assignments {
+            let section = managed_section(vendo_id);
+            run_uci(&["set", &format!("dhcp.{section}=host")])?;
+            run_uci(&["set", &format!("dhcp.{section}.name=librefi-{}", section.trim_start_matches(MANAGED_PREFIX))])?;
+            run_uci(&["set", &format!("dhcp.{section}.mac={mac}")])?;
+            run_uci(&["set", &format!("dhcp.{section}.ip={ip}")])?;
+        }
+        run_uci(&["commit", "dhcp"])?;
+        let restart = command_output("/etc/init.d/dnsmasq", &["restart"])?;
+        if !restart.status.success() {
+            return Err(format!("dnsmasq restart failed: {}", String::from_utf8_lossy(&restart.stderr)));
+        }
+        Ok(())
+    })();
+
+    match apply_result {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&backup_path);
+            Ok(assignments.len())
+        }
+        Err(error) => {
+            let rollback = restore_dhcp_backup(&backup_path);
+            let _ = std::fs::remove_file(&backup_path);
+            match rollback {
+                Ok(()) => Err(format!("DHCP reservation apply failed; the previous DHCP configuration was restored. {error}")),
+                Err(rollback_error) => Err(format!("DHCP reservation apply failed: {error}. AUTOMATIC ROLLBACK FAILED: {rollback_error}")),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::managed_section;
+
+    #[test]
+    fn managed_uci_section_names_are_safe_and_stable() {
+        assert_eq!(managed_section("vendo-123"), "librefi_vendo_vendo_123");
+        assert!(managed_section("vendo/one").chars().all(|character| character.is_ascii_alphanumeric() || character == '_'));
+    }
+}

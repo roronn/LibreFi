@@ -417,6 +417,8 @@ mod tests {
             name: format!("Vendo {id}"),
             enabled: true,
             created_at: 1,
+            physical_mac: None,
+            static_ip: None,
         }
     }
 

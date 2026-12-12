@@ -28,6 +28,7 @@ export default function AdminSettings() {
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; nft_table_present: boolean; interfaces_status: string; message: string } | null>(null);
+    const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
 
     const [loadingQos, setLoadingQos] = useState(false);
     const [loadingWifi, setLoadingWifi] = useState(false);
@@ -108,6 +109,27 @@ export default function AdminSettings() {
             if (response.ok) setMwanStatus(await response.json());
         } catch {
             setMwanStatus(null);
+        }
+    }
+
+    async function applyMwanConfig() {
+        if (!window.confirm("Apply the saved multi-ISP routing configuration now? Existing internet connections may reconnect while routing is updated.")) return;
+        setMwanApplyBusy(true);
+        try {
+            const response = await fetch("/api/admin/multi-wan/apply", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: "{}"
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to apply multi-ISP routing.");
+            toast.success("Multi-ISP routing applied", { position: "top-center", description: "OpenWrt accepted the configuration and the mwan3 runtime checks passed." });
+            await refreshMwanStatus();
+        } catch (error) {
+            toast.error("Multi-ISP apply failed", { position: "top-center", description: error instanceof Error ? error.message : "Unable to apply multi-ISP routing." });
+            await refreshMwanStatus();
+        } finally {
+            setMwanApplyBusy(false);
         }
     }
 
@@ -324,7 +346,12 @@ export default function AdminSettings() {
                         <h2 className="text-lg font-semibold">Multi-ISP Routing Status</h2>
                         <p className="text-sm text-foreground/60">Live detection of the OpenWrt mwan3-nft routing service.</p>
                     </div>
-                    <Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
+                    <div className="flex items-center gap-2">
+                        <Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
+                        <Button size="sm" disabled={!mwanStatus?.installed || mwanApplyBusy} onClick={applyMwanConfig}>
+                            {mwanApplyBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Apply Saved Routing
+                        </Button>
+                    </div>
                 </div>
                 {mwanStatus ? (
                     <>

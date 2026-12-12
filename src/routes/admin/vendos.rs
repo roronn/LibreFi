@@ -4,6 +4,7 @@ use crate::utils::db::{
     get_vendo_coin_value_per_pulse, list_vendos, register_vendo, rename_vendo,
     revoke_vendo_credential, rotate_vendo_credential, set_vendo_coin_settings,
     set_vendo_coin_value_per_pulse, set_vendo_enabled, set_vendo_network_identity,
+    get_vendo_ip_range, set_vendo_ip_range, suggest_vendo_static_ip, VendoIpRange,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,12 @@ struct SetVendoNetworkIdentityPayload {
     vendo_id: String,
     physical_mac: Option<String>,
     static_ip: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SetVendoIpRangePayload {
+    start_ip: String,
+    end_ip: String,
 }
 
 #[derive(Serialize)]
@@ -160,7 +167,26 @@ pub fn handle_vendos(server: &mut Server) {
             });
         }
 
-        json_response(res, 200, serde_json::json!({"ok": true, "vendos": output}));
+        let ip_range = match get_vendo_ip_range() {
+            Ok(range) => range,
+            Err(error) => {
+                json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
+                return;
+            }
+        };
+        let suggested_static_ip = match suggest_vendo_static_ip() {
+            Ok(ip) => ip,
+            Err(error) => {
+                json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
+                return;
+            }
+        };
+        json_response(res, 200, serde_json::json!({
+            "ok": true,
+            "vendos": output,
+            "ip_range": ip_range,
+            "suggested_static_ip": suggested_static_ip
+        }));
     });
 
     // Permanently remove a vendo registration. Historical payment records are retained.
@@ -322,6 +348,34 @@ pub fn handle_vendos(server: &mut Server) {
                     serde_json::json!({"ok": false, "error": error}),
                 );
             }
+        }
+    });
+
+    // Save the Vendo DHCP suggestion range. This never applies network changes.
+    server.put("/api/admin/vendos/ip-range", |req, res| {
+        let Some(payload) = parse_payload::<SetVendoIpRangePayload>(req, res) else {
+            return;
+        };
+        match set_vendo_ip_range(VendoIpRange {
+            start_ip: payload.start_ip,
+            end_ip: payload.end_ip,
+        }) {
+            Ok(range) => {
+                let suggested = match suggest_vendo_static_ip() {
+                    Ok(ip) => ip,
+                    Err(error) => {
+                        json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
+                        return;
+                    }
+                };
+                json_response(res, 200, serde_json::json!({
+                    "ok": true,
+                    "ip_range": range,
+                    "suggested_static_ip": suggested,
+                    "apply": "not_applied"
+                }));
+            }
+            Err(error) => json_response(res, 400, serde_json::json!({"ok": false, "error": error})),
         }
     });
 

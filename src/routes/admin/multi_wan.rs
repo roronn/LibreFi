@@ -19,7 +19,7 @@ pub fn handle_multi_wan(server: &mut Server) {
                     "ok": true,
                     "apply": "applied",
                     "runtime": status
-                })).unwrap_or_else(|_| b"{\\"ok\\":true}".to_vec());
+                })).unwrap_or_else(|_| b"{\"ok\":true}".to_vec());
             }
             Err(error) => {
                 res.status = 500;
@@ -27,7 +27,7 @@ pub fn handle_multi_wan(server: &mut Server) {
                     "ok": false,
                     "apply": "failed",
                     "error": error
-                })).unwrap_or_else(|_| b"{\\"ok\\":false}".to_vec());
+                })).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
             }
         }
         res.content_type = "application/json".to_string();

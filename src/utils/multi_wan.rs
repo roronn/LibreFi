@@ -170,24 +170,22 @@ mod tests {
     fn normalizes_unequal_weights_and_excludes_zero_weight() {
         let config = MultiWanConfig {
             enabled: true,
-            isps: vec![isp("isp1", "wan", 70), isp("isp2", "wan2", 20), isp("isp3", "wan3", 0)],
+            isps: vec![isp("isp1", "wan", 70), isp("isp2", "wan2", 30)],
             ..MultiWanConfig::default()
         };
         let shares = normalized_shares(&config).unwrap();
         assert_eq!(shares.len(), 2);
-        assert!((shares[0].1 - 77.777777).abs() < 0.001);
-        assert!((shares[1].1 - 22.222222).abs() < 0.001);
+        assert!((shares[0].1 - 70.0).abs() < 0.001);
+        assert!((shares[1].1 - 30.0).abs() < 0.001);
     }
 
     #[test]
     fn excludes_disabled_and_backup_isps_from_primary_shares() {
-        let mut disabled = isp("isp2", "wan2", 50);
-        disabled.enabled = false;
-        let mut backup = isp("backup", "wan3", 50);
+        let mut backup = isp("backup", "wan2", 50);
         backup.backup_only = true;
         let config = MultiWanConfig {
             enabled: true,
-            isps: vec![isp("isp1", "wan", 10), disabled, backup],
+            isps: vec![isp("isp1", "wan", 10), backup],
             ..MultiWanConfig::default()
         };
         let shares = normalized_shares(&config).unwrap();

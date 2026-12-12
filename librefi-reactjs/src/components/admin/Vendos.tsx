@@ -15,6 +15,8 @@ type Vendo = {
     coin_value_per_pulse: number;
     pulse_debounce_ms: number;
     pulse_batch_delay_ms: number;
+    physical_mac: string | null;
+    static_ip: string | null;
     created_at: number;
 };
 
@@ -30,6 +32,10 @@ export default function AdminVendos() {
     const [saving, setSaving] = useState(false);
     const [busyId, setBusyId] = useState("");
     const [credentialNotice, setCredentialNotice] = useState<CredentialNotice | null>(null);
+    const [ipRangeStart, setIpRangeStart] = useState("10.40.0.10");
+    const [ipRangeEnd, setIpRangeEnd] = useState("10.40.0.50");
+    const [suggestedIp, setSuggestedIp] = useState<string | null>(null);
+    const [networkSaving, setNetworkSaving] = useState(false);
 
     const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
 
@@ -45,6 +51,9 @@ export default function AdminVendos() {
                 throw new Error(data.error || `Request failed (HTTP ${response.status})`);
             }
             setVendos(data.vendos || []);
+            setIpRangeStart(data.ip_range?.start_ip || "10.40.0.10");
+            setIpRangeEnd(data.ip_range?.end_ip || "10.40.0.50");
+            setSuggestedIp(data.suggested_static_ip || null);
         } catch (error) {
             toast.error("Could not load vendos", {
                 position: "top-center",
@@ -58,6 +67,76 @@ export default function AdminVendos() {
     useEffect(() => {
         void loadVendos();
     }, [loadVendos]);
+
+    async function saveVendoIpRange() {
+        setNetworkSaving(true);
+        try {
+            const response = await fetch("/api/admin/vendos/ip-range", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({ start_ip: ipRangeStart.trim(), end_ip: ipRangeEnd.trim() }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || "Could not save Vendo IP range.");
+            setSuggestedIp(data.suggested_static_ip || null);
+            toast.success("Vendo IP range saved", {
+                position: "top-center",
+                description: "This only updates the suggestion range. DHCP is not changed until an explicit apply action.",
+            });
+            await loadVendos();
+        } catch (error) {
+            toast.error("Could not save Vendo IP range", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Network error.",
+            });
+        } finally {
+            setNetworkSaving(false);
+        }
+    }
+
+    async function configureVendoNetwork(vendo: Vendo) {
+        const macText = window.prompt(
+            `Physical network MAC address of "${vendo.name}" (not a customer reservation MAC):`,
+            vendo.physical_mac || ""
+        );
+        if (macText === null) return;
+        const trimmedMac = macText.trim();
+        let ipText = "";
+        if (trimmedMac) {
+            const suggested = suggestedIp || "";
+            ipText = window.prompt(
+                `Static IP for the physical Vendo controller. Suggested next available address: ${suggested || "none available"}`,
+                vendo.static_ip || suggested
+            ) ?? "";
+            if (!ipText && !window.confirm("No IP was entered. Cancel this assignment?")) return;
+        }
+        setBusyId(vendo.vendo_id);
+        try {
+            const response = await fetch("/api/admin/vendos/network-identity", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({
+                    vendo_id: vendo.vendo_id,
+                    physical_mac: trimmedMac || null,
+                    static_ip: trimmedMac ? ipText.trim() || null : null,
+                }),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || "Could not save Vendo network identity.");
+            toast.success("Vendo network identity saved", {
+                position: "top-center",
+                description: "The DHCP reservation has not been applied to the router.",
+            });
+            await loadVendos();
+        } catch (error) {
+            toast.error("Could not save Vendo network identity", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Network error.",
+            });
+        } finally {
+            setBusyId("");
+        }
+    }
 
     async function createVendo() {
         const trimmedName = name.trim();
@@ -259,6 +338,34 @@ export default function AdminVendos() {
         <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pt-0 pb-24">
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
                 <div>
+                    <h2 className="text-lg font-semibold">Vendo DHCP address range</h2>
+                    <p className="text-sm text-foreground/60">
+                        Suggestions are selected from this range on the Vendo subnet (10.40.0.0/24). Saving does not apply DHCP changes.
+                    </p>
+                </div>
+                <div className="flex flex-col gap-3 sm:flex-row">
+                    <div className="flex-1 space-y-1.5">
+                        <Label htmlFor="vendo-ip-start">Range start</Label>
+                        <Input id="vendo-ip-start" value={ipRangeStart} onChange={(event) => setIpRangeStart(event.target.value)} placeholder="10.40.0.10" />
+                    </div>
+                    <div className="flex-1 space-y-1.5">
+                        <Label htmlFor="vendo-ip-end">Range end</Label>
+                        <Input id="vendo-ip-end" value={ipRangeEnd} onChange={(event) => setIpRangeEnd(event.target.value)} placeholder="10.40.0.50" />
+                    </div>
+                    <div className="flex items-end">
+                        <Button onClick={() => void saveVendoIpRange()} disabled={networkSaving}>
+                            {networkSaving && <Loader2 className="mr-2 animate-spin" size={16} />}
+                            Save range
+                        </Button>
+                    </div>
+                </div>
+                <p className="text-xs text-foreground/50">
+                    Next available suggestion: {suggestedIp || "No free address in the configured range"}
+                </p>
+            </section>
+
+            <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
+                <div>
                     <h2 className="text-lg font-semibold">Register a coin vendo</h2>
                     <p className="text-sm text-foreground/60">
                         Each device receives its own credential. The full credential is displayed only after registration or rotation.
@@ -337,6 +444,9 @@ export default function AdminVendos() {
                                         <p className="mt-2 text-sm text-foreground/70">
                                             ₱{vendo.coin_value_per_pulse} per pulse · {vendo.pulse_debounce_ms} ms debounce · {vendo.pulse_batch_delay_ms} ms batching
                                         </p>
+                                        <p className="mt-2 text-xs text-foreground/60">
+                                            Physical controller: {vendo.physical_mac || "MAC not assigned"} · {vendo.static_ip || "Static IP not assigned"}
+                                        </p>
                                         <div className="mt-2 flex flex-wrap gap-2 text-xs">
                                             <span className={vendo.online ? "rounded-full bg-emerald-500/10 px-2 py-1 text-emerald-600" : "rounded-full bg-foreground/5 px-2 py-1 text-foreground/60"}>
                                                 {vendo.online ? "Online" : "Offline"}
@@ -358,7 +468,15 @@ export default function AdminVendos() {
                                         size="sm"
                                         variant="outline"
                                         disabled={busyId === vendo.vendo_id}
-                                        onClick={() => void updatePulseSettings(vendo)}
+                                        onClick={() => void configureVendoNetwork(vendo)}
+                                    >
+                                        Set physical MAC / IP
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={busyId === vendo.vendo_id}
+                                        onClick={() => void updatePulseSettings(vendo)
                                     >
                                         Edit pulse settings
                                     </Button>

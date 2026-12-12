@@ -27,6 +27,7 @@ export default function AdminSettings() {
     const [creditValidityMultiplier, setCreditValidityMultiplier] = useState(1.5);
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
+    const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; nft_table_present: boolean; interfaces_status: string; message: string } | null>(null);
 
     const [loadingQos, setLoadingQos] = useState(false);
     const [loadingWifi, setLoadingWifi] = useState(false);
@@ -91,9 +92,24 @@ export default function AdminSettings() {
     useEffect(() => {
         loadSettings();
         refreshUsbBackup();
+        refreshMwanStatus();
         const statusInterval = window.setInterval(refreshUsbBackup, 5000);
-        return () => window.clearInterval(statusInterval);
+        const mwanInterval = window.setInterval(refreshMwanStatus, 15000);
+        return () => {
+            window.clearInterval(statusInterval);
+            window.clearInterval(mwanInterval);
+        };
     }, []);
+
+    async function refreshMwanStatus() {
+        try {
+            const query = adminQuery({ action: "get" });
+            const response = await fetch(`/api/admin/multi-wan/status?payload=${encodeURIComponent(query)}`);
+            if (response.ok) setMwanStatus(await response.json());
+        } catch {
+            setMwanStatus(null);
+        }
+    }
 
     async function refreshUsbBackup() {
         try {
@@ -301,6 +317,26 @@ export default function AdminSettings() {
                     </div>
                 )}
                 <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. Restart LibreFi after restore so runtime session state reloads. The current USB's backup files are not overwritten by restore.</p>
+            </div>
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3">
+                    <div>
+                        <h2 className="text-lg font-semibold">Multi-ISP Routing Status</h2>
+                        <p className="text-sm text-foreground/60">Live detection of the OpenWrt mwan3-nft routing service.</p>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
+                </div>
+                {mwanStatus ? (
+                    <>
+                        <div className="flex flex-wrap gap-2 text-xs">
+                            <span className={mwanStatus.installed ? "rounded-md bg-green-500/10 text-green-600 px-2 py-1" : "rounded-md bg-destructive/10 text-destructive px-2 py-1"}>{mwanStatus.installed ? "Package installed" : "Package missing"}</span>
+                            <span className={mwanStatus.service_enabled ? "rounded-md bg-green-500/10 text-green-600 px-2 py-1" : "rounded-md bg-muted text-foreground/60 px-2 py-1"}>{mwanStatus.service_enabled ? "Startup enabled" : "Startup disabled"}</span>
+                            <span className={mwanStatus.running ? "rounded-md bg-green-500/10 text-green-600 px-2 py-1" : "rounded-md bg-muted text-foreground/60 px-2 py-1"}>{mwanStatus.running ? "Routing active" : "Routing inactive"}</span>
+                        </div>
+                        <p className="text-sm text-foreground/70">{mwanStatus.message}</p>
+                        {mwanStatus.interfaces_status && <pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">{mwanStatus.interfaces_status}</pre>}
+                    </>
+                ) : <p className="text-sm text-foreground/60">Unable to read mwan3-nft status.</p>}
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>

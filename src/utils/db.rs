@@ -3362,6 +3362,28 @@ mod session_logic_tests {
     use super::*;
 
     #[test]
+    fn vendo_ip_range_accepts_default_pool_and_rejects_outside_subnet() {
+        let default_range = VendoIpRange::default();
+        assert!(validate_vendo_ip_range(&default_range).is_ok());
+        assert!(validate_vendo_ip_range(&VendoIpRange {
+            start_ip: "10.41.0.10".into(),
+            end_ip: "10.41.0.20".into(),
+        }).is_err());
+        assert!(validate_vendo_ip_range(&VendoIpRange {
+            start_ip: "10.40.0.1".into(),
+            end_ip: "10.40.0.20".into(),
+        }).is_err());
+    }
+
+    #[test]
+    fn legacy_vendo_records_deserialize_without_physical_network_fields() {
+        let legacy = r#"{"vendo_id":"legacy-vendo","name":"Legacy","enabled":true,"created_at":1}"#;
+        let vendo: Vendo = serde_json::from_str(legacy).expect("legacy Vendo should deserialize");
+        assert_eq!(vendo.physical_mac, None);
+        assert_eq!(vendo.static_ip, None);
+    }
+
+    #[test]
     fn credit_validity_formula_has_one_day_minimum_and_one_point_five_multiplier() {
         let now = 1_000;
         assert_eq!(credit_validity_expiry(1_800, now, true), Some(now + 86_400));

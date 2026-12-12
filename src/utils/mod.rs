@@ -7,6 +7,7 @@ pub mod get_mac_from_ip;
 pub mod network_config;
 pub mod multi_wan;
 pub mod mwan3_runtime;
+pub mod mwan3_config;
 pub mod sales_retention;
 pub mod system_logs;
 pub mod setup_captive_portal;

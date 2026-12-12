@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_config_preserves_single_wan_legacy_mode() {
+    fn empty_config_is_valid_when_multi_wan_is_disabled() {
         assert!(validate_multi_wan_config(&MultiWanConfig::default()).is_ok());
         assert!(normalized_shares(&MultiWanConfig::default()).unwrap().is_empty());
     }

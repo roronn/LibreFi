@@ -101,15 +101,34 @@ fn main() {
     {
         let network_config = utils::network_config::initialize_network_config();
         let apply_result = (|| -> Result<(), String> {
-            let wan_iface = if network_config.wan_iface.is_empty() {
-                utils::setup_captive_portal::detect_wan_iface(&network_config.lan_iface)?
+            let multi_wan = utils::multi_wan::load_multi_wan_config();
+            let wan_ifaces = if multi_wan.enabled {
+                let mut devices = Vec::new();
+                for isp in multi_wan.isps.iter().filter(|isp| isp.enabled) {
+                    let device = utils::setup_captive_portal::resolve_wan_device(
+                        &isp.interface,
+                        &network_config.lan_iface,
+                    )?;
+                    if !devices.contains(&device) {
+                        devices.push(device);
+                    }
+                }
+                if devices.is_empty() {
+                    return Err("Multi-ISP routing is enabled, but no enabled ISP has a resolvable WAN device.".to_string());
+                }
+                devices
             } else {
-                network_config.wan_iface.clone()
+                let wan_iface = if network_config.wan_iface.is_empty() {
+                    utils::setup_captive_portal::detect_wan_iface(&network_config.lan_iface)?
+                } else {
+                    network_config.wan_iface.clone()
+                };
+                vec![wan_iface]
             };
 
             utils::setup_captive_portal::setup_captive_portal(
                 &network_config.lan_iface,
-                &wan_iface,
+                &wan_ifaces,
                 &network_config.portal_ip,
                 &network_config.lan_netmask,
                 &network_config.portal_dns_port.to_string(),

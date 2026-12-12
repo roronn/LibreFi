@@ -5,6 +5,64 @@ use redb::{ReadableDatabase, ReadableTable};
 use std::process::Command;
 use std::time::SystemTime;
 
+fn valid_linux_interface_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 15
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
+/// Resolve an OpenWrt logical WAN interface (for example, "wan2") to
+/// the actual Linux device used by nftables' oifname match.
+pub fn resolve_wan_device(logical_iface: &str, lan_iface: &str) -> Result<String, String> {
+    if !valid_linux_interface_name(logical_iface) {
+        return Err(format!("Invalid OpenWrt WAN interface name: {logical_iface}"));
+    }
+
+    let ubus = Command::new("ubus")
+        .args(["call", &format!("network.interface.{logical_iface}"), "status"])
+        .output();
+
+    if let Ok(output) = ubus {
+        if output.status.success() {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
+                for key in ["l3_device", "device"] {
+                    if let Some(device) = value.get(key).and_then(|item| item.as_str()) {
+                        if valid_linux_interface_name(device)
+                            && device != lan_iface
+                            && interface_exists(device)
+                        {
+                            return Ok(device.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for key in ["device", "ifname"] {
+        let output = Command::new("uci")
+            .args(["-q", "get", &format!("network.{logical_iface}.{key}")])
+            .output();
+        if let Ok(output) = output {
+            if output.status.success() {
+                let device = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if valid_linux_interface_name(&device)
+                    && device != lan_iface
+                    && interface_exists(&device)
+                {
+                    return Ok(device);
+                }
+            }
+        }
+    }
+
+    Err(format!(
+        "Unable to resolve OpenWrt WAN interface '{logical_iface}' to an existing Linux device. Check its Network > Interfaces configuration."
+    ))
+}
+
 pub fn detect_wan_iface(lan_iface: &str) -> Result<String, String> {
     let candidates = [
         ("ubus", vec!["call", "network.interface.wan", "status"]),
@@ -92,7 +150,7 @@ pub fn run_sh_cmd(cmd: &str, ignore_errors: bool) -> Result<(), String> {
 
 pub fn setup_captive_portal(
     lan_iface: &str,
-    wan_iface: &str,
+    wan_ifaces: &[String],
     portal_ip: &str,
     lan_netmask: &str,
     portal_dns_port: &str,
@@ -131,7 +189,7 @@ pub fn setup_captive_portal(
 
     let apply_result = setup_captive_portal_inner(
         lan_iface,
-        wan_iface,
+        wan_ifaces,
         portal_ip,
         lan_netmask,
         portal_dns_port,
@@ -200,26 +258,31 @@ pub fn setup_captive_portal(
 
 fn setup_captive_portal_inner(
     lan_iface: &str,
-    wan_iface: &str,
+    wan_ifaces: &[String],
     portal_ip: &str,
     lan_netmask: &str,
     portal_dns_port: &str,
     upstream_dns: &[String],
 ) -> Result<(), String> {
-    if lan_iface == wan_iface {
-        return Err("LAN and WAN interfaces must be different".to_string());
-    }
     if !interface_exists(lan_iface) {
         return Err(format!(
             "Configured LAN interface '{}' does not exist",
             lan_iface
         ));
     }
-    if !interface_exists(wan_iface) {
-        return Err(format!(
-            "Configured WAN interface '{}' does not exist",
-            wan_iface
-        ));
+    if wan_ifaces.is_empty() {
+        return Err("At least one WAN device is required for captive-portal NAT.".to_string());
+    }
+    for wan_iface in wan_ifaces {
+        if !valid_linux_interface_name(wan_iface) || wan_iface == lan_iface {
+            return Err(format!("Invalid or conflicting WAN device: '{wan_iface}'"));
+        }
+        if !interface_exists(wan_iface) {
+            return Err(format!(
+                "Configured WAN device '{}' does not exist",
+                wan_iface
+            ));
+        }
     }
     if !has_command("nft") {
         return Err(
@@ -355,7 +418,7 @@ fn setup_captive_portal_inner(
     );
     run_sh_cmd(&dnsmasq_script, false)?;
 
-    let commands = vec![
+    let mut commands = vec![
         ("nft add table inet librefi".to_string(), true),
         ("nft delete chain inet librefi captive_mangle".to_string(), true),
         ("nft delete chain inet librefi captive_nat".to_string(), true),
@@ -381,8 +444,16 @@ fn setup_captive_portal_inner(
         (format!(r#"nft add rule inet librefi captive_mangle_post oifname "{}" ip ttl set 1"#, lan_iface), false),
 
         (r#"nft add chain inet librefi captive_nat_post { type nat hook postrouting priority 100 \; }"#.to_string(), false),
-        (format!(r#"nft add rule inet librefi captive_nat_post oifname "{}" masquerade"#, wan_iface), false),
+
     ];
+
+    // mwan3 selects the egress WAN; this table must NAT each possible WAN device.
+    for wan_iface in wan_ifaces {
+        commands.push((
+            format!(r#"nft add rule inet librefi captive_nat_post oifname "{}" masquerade"#, wan_iface),
+            false,
+        ));
+    }
 
     for (cmd, ignore_err) in commands {
         if let Err(e) = run_sh_cmd(&cmd, ignore_err) {

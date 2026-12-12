@@ -3,7 +3,7 @@ use crate::utils::db::{
     VendoCoinSettings, delete_vendo, get_vendo_auth_verifier, get_vendo_coin_settings,
     get_vendo_coin_value_per_pulse, list_vendos, register_vendo, rename_vendo,
     revoke_vendo_credential, rotate_vendo_credential, set_vendo_coin_settings,
-    set_vendo_coin_value_per_pulse, set_vendo_enabled,
+    set_vendo_coin_value_per_pulse, set_vendo_enabled, set_vendo_network_identity,
 };
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +45,13 @@ struct RenameVendoPayload {
     name: String,
 }
 
+#[derive(Deserialize)]
+struct SetVendoNetworkIdentityPayload {
+    vendo_id: String,
+    physical_mac: Option<String>,
+    static_ip: Option<String>,
+}
+
 #[derive(Serialize)]
 struct AdminVendo {
     vendo_id: String,
@@ -55,6 +62,8 @@ struct AdminVendo {
     coin_value_per_pulse: u32,
     pulse_debounce_ms: u32,
     pulse_batch_delay_ms: u32,
+    physical_mac: Option<String>,
+    static_ip: Option<String>,
     created_at: u64,
 }
 
@@ -145,6 +154,8 @@ pub fn handle_vendos(server: &mut Server) {
                 coin_value_per_pulse: coin_settings.coin_value_per_pulse,
                 pulse_debounce_ms: coin_settings.pulse_debounce_ms,
                 pulse_batch_delay_ms: coin_settings.pulse_batch_delay_ms,
+                physical_mac: vendo.physical_mac,
+                static_ip: vendo.static_ip,
                 created_at: vendo.created_at,
             });
         }
@@ -310,6 +321,37 @@ pub fn handle_vendos(server: &mut Server) {
                     status,
                     serde_json::json!({"ok": false, "error": error}),
                 );
+            }
+        }
+    });
+
+    // Assign a physical controller MAC and static IP. This does not apply DHCP changes.
+    server.put("/api/admin/vendos/network-identity", |req, res| {
+        let Some(payload) = parse_payload::<SetVendoNetworkIdentityPayload>(req, res) else {
+            return;
+        };
+
+        match set_vendo_network_identity(
+            &payload.vendo_id,
+            payload.physical_mac.as_deref(),
+            payload.static_ip.as_deref(),
+        ) {
+            Ok(vendo) => {
+                json_response(
+                    res,
+                    200,
+                    serde_json::json!({
+                        "ok": true,
+                        "vendo_id": vendo.vendo_id,
+                        "physical_mac": vendo.physical_mac,
+                        "static_ip": vendo.static_ip,
+                        "apply": "not_applied",
+                    }),
+                );
+            }
+            Err(error) => {
+                let status = if error == "Vendo not found" { 404 } else { 400 };
+                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
             }
         }
     });

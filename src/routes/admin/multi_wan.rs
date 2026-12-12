@@ -94,7 +94,7 @@ pub fn handle_multi_wan(server: &mut Server) {
         }
 
         res.status = 200;
-        res.body = b"{\"ok\":true,\"apply\":\"pending_routing_integration\"}".to_vec();
+        res.body = b"{\"ok\":true,\"apply\":\"saved_not_applied\"}".to_vec();
         res.content_type = "application/json".to_string();
     });
 }

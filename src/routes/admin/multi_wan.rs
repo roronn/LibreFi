@@ -4,6 +4,35 @@ use serde_json::json;
 use super::auth::parse_admin_payload;
 
 pub fn handle_multi_wan(server: &mut Server) {
+    server.post("/api/admin/multi-wan/apply", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        match crate::utils::mwan3_runtime::apply_saved_config() {
+            Ok(status) => {
+                res.status = 200;
+                res.body = serde_json::to_vec(&json!({
+                    "ok": true,
+                    "apply": "applied",
+                    "runtime": status
+                })).unwrap_or_else(|_| b"{\\"ok\\":true}".to_vec());
+            }
+            Err(error) => {
+                res.status = 500;
+                res.body = serde_json::to_vec(&json!({
+                    "ok": false,
+                    "apply": "failed",
+                    "error": error
+                })).unwrap_or_else(|_| b"{\\"ok\\":false}".to_vec());
+            }
+        }
+        res.content_type = "application/json".to_string();
+    });
+
     server.get("/api/admin/multi-wan/status", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;

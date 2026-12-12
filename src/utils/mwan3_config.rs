@@ -155,6 +155,17 @@ mod tests {
             ..MultiWanConfig::default()
         };
         assert!(render_mwan3_config(&config).is_ok());
+
+        let config = MultiWanConfig {
+            enabled: true,
+            isps: vec![
+                isp("first", "wan", 100, false),
+                isp("backup1", "wan2", 0, true),
+                isp("backup2", "wan3", 0, true),
+            ],
+            ..MultiWanConfig::default()
+        };
+        assert!(render_mwan3_config(&config).is_err());
     }
 
     #[test]

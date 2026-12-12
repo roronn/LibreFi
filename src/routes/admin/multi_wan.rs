@@ -4,6 +4,19 @@ use serde_json::json;
 use super::auth::parse_admin_payload;
 
 pub fn handle_multi_wan(server: &mut Server) {
+    server.get("/api/admin/multi-wan/status", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        let status = crate::utils::mwan3_runtime::runtime_status();
+        res.status = 200;
+        res.body = serde_json::to_vec(&status).unwrap_or_else(|_| b"{}".to_vec());
+        res.content_type = "application/json".to_string();
+    });
     server.get("/api/admin/multi-wan", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;

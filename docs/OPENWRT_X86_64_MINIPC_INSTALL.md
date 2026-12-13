@@ -93,7 +93,7 @@ This gives customer leases in `10.0.0.100–10.0.0.249` and Vendo leases in `10.
 Configure the OpenWrt dnsmasq service to:
 
 - Listen on DNS port **5353** (not port 53) on both the customer and Vendo router addresses.
-- Use `1.1.1.1` and `8.8.8.8` as upstream resolvers, or the resolvers you choose in LibreFi Admin.
+- Use `1.1.1.1` and `8.8.8.8` as upstream resolvers, or other upstream resolvers configured directly in OpenWrt.
 - Disable reading upstream resolvers from `resolv.conf` if you are specifying upstream servers explicitly.
 - Advertise the appropriate gateway as the DNS server for each DHCP scope.
 - Add dnsmasq address overrides pointing the following captive-portal connectivity-check hostnames to `10.0.0.1`:
@@ -128,7 +128,7 @@ Configure the OpenWrt dnsmasq service to:
   conn2.samsung.com
   ```
 
-The portal DNS listener port and upstream resolvers in Admin → Settings must match the dnsmasq settings you configure manually. LibreFi's runtime nftables rules redirect customer DNS requests from port 53 to `10.0.0.1:5353`. If the OpenWrt logical interface named `vendo` exists, LibreFi also redirects Vendo DNS requests to `10.40.0.1` on the same configured listener port (default `5353`).
+The portal DNS listener port and upstream resolvers shown in Admin → Settings → Installation Network are read directly from OpenWrt dnsmasq. LibreFi's runtime nftables rules redirect customer DNS requests from port 53 to the detected customer gateway and DNS listener port. If the OpenWrt logical interface named `vendo` exists, LibreFi also redirects Vendo DNS requests to `10.40.0.1` on the same detected listener port (default `5353`).
 
 ### Firewall, NAT and isolation
 

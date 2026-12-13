@@ -137,9 +137,16 @@ export default function AdminVendos() {
     }
 
     async function applyVendoVlan() {
-        if (!window.confirm("Apply VLAN 40 on the selected physical Ethernet interface? This creates only the Vendo VLAN 40 interface, DHCP scope, and isolated firewall rules. The managed switch must already tag VLAN 40 to this port.")) return;
+        if (!window.confirm("Apply VLAN 40 on the selected physical Ethernet interface? This saves the selected NIC, then creates the Vendo VLAN 40 interface, DHCP scope, and isolated firewall rules. The managed switch must already tag VLAN 40 to this port. Network reload may briefly interrupt this Admin connection.")) return;
         setVlanApplying(true);
         try {
+            const saveResponse = await fetch("/api/admin/vendos/network-config", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({ parent_iface: vendoParentIface }),
+            });
+            const saveData = await saveResponse.json();
+            if (!saveResponse.ok || !saveData.ok) throw new Error(saveData.error || "Could not save the selected physical interface.");
             const response = await fetch("/api/admin/vendos/apply-network", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },

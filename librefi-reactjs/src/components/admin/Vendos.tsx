@@ -36,12 +36,7 @@ export default function AdminVendos() {
     const [ipRangeEnd, setIpRangeEnd] = useState("10.40.0.50");
     const [suggestedIp, setSuggestedIp] = useState<string | null>(null);
     const [networkSaving, setNetworkSaving] = useState(false);
-    const [dhcpApplying, setDhcpApplying] = useState(false);
-    const [physicalInterfaces, setPhysicalInterfaces] = useState<string[]>([]);
-    const [vendoParentIface, setVendoParentIface] = useState("");
     const [vendoVlanStatus, setVendoVlanStatus] = useState<{ configured: boolean; interface_up: boolean; gateway: string; vlan_id: number } | null>(null);
-    const [vlanSaving, setVlanSaving] = useState(false);
-    const [vlanApplying, setVlanApplying] = useState(false);
 
     const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
 
@@ -63,8 +58,6 @@ export default function AdminVendos() {
             const vlanResponse = await fetch(`/api/admin/vendos/network-status?payload=${encodeURIComponent(btoa(adminPayload({ action: "get" })))}`);
             if (vlanResponse.ok) {
                 const vlanData = await vlanResponse.json();
-                setPhysicalInterfaces(vlanData.physical_interfaces || []);
-                setVendoParentIface(vlanData.parent_iface || "");
                 setVendoVlanStatus({
                     configured: vlanData.configured === true,
                     interface_up: vlanData.interface_up === true,
@@ -99,7 +92,7 @@ export default function AdminVendos() {
             setSuggestedIp(data.suggested_static_ip || null);
             toast.success("Vendo IP range saved", {
                 position: "top-center",
-                description: "This only updates the suggestion range. DHCP is not changed until an explicit apply action.",
+                description: "This range is only a reference for assigning Vendo static IPs. Configure DHCP reservations manually in OpenWrt.",
             });
             await loadVendos();
         } catch (error) {
@@ -109,88 +102,6 @@ export default function AdminVendos() {
             });
         } finally {
             setNetworkSaving(false);
-        }
-    }
-
-    async function saveVendoVlanParent() {
-        setVlanSaving(true);
-        try {
-            const response = await fetch("/api/admin/vendos/network-config", {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: adminPayload({ parent_iface: vendoParentIface }),
-            });
-            const data = await response.json();
-            if (!response.ok || !data.ok) throw new Error(data.error || "Could not save the Vendo VLAN interface.");
-            toast.success("Vendo VLAN interface saved", {
-                position: "top-center",
-                description: "This only saves the selected physical NIC. VLAN 40 is not applied yet.",
-            });
-        } catch (error) {
-            toast.error("Could not save Vendo VLAN interface", {
-                position: "top-center",
-                description: error instanceof Error ? error.message : "Network error.",
-            });
-        } finally {
-            setVlanSaving(false);
-        }
-    }
-
-    async function applyVendoVlan() {
-        if (!window.confirm("Apply VLAN 40 on the selected physical Ethernet interface? This saves the selected NIC, then creates the Vendo VLAN 40 interface, DHCP scope, and isolated firewall rules. The managed switch must already tag VLAN 40 to this port. Network reload may briefly interrupt this Admin connection.")) return;
-        setVlanApplying(true);
-        try {
-            const saveResponse = await fetch("/api/admin/vendos/network-config", {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: adminPayload({ parent_iface: vendoParentIface }),
-            });
-            const saveData = await saveResponse.json();
-            if (!saveResponse.ok || !saveData.ok) throw new Error(saveData.error || "Could not save the selected physical interface.");
-            const response = await fetch("/api/admin/vendos/apply-network", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: adminPayload({ action: "apply" }),
-            });
-            const data = await response.json();
-            if (!response.ok || !data.ok) throw new Error(data.error || "Could not apply Vendo VLAN 40.");
-            toast.success("Vendo VLAN 40 applied", {
-                position: "top-center",
-                description: data.message || "Vendo network is configured.",
-            });
-            await loadVendos();
-        } catch (error) {
-            toast.error("Vendo VLAN was not applied", {
-                position: "top-center",
-                description: error instanceof Error ? error.message : "Network error.",
-            });
-        } finally {
-            setVlanApplying(false);
-        }
-    }
-
-    async function applyVendoDhcpReservations() {
-        if (!window.confirm("Apply the saved physical Vendo MAC/IP assignments to OpenWrt DHCP now? This requires the Vendo network (10.40.0.1/24) and its DHCP scope to already be configured.")) return;
-        setDhcpApplying(true);
-        try {
-            const response = await fetch("/api/admin/vendos/apply-dhcp", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: adminPayload({ action: "apply" }),
-            });
-            const data = await response.json();
-            if (!response.ok || !data.ok) throw new Error(data.error || "Could not apply Vendo DHCP reservations.");
-            toast.success("Vendo DHCP reservations applied", {
-                position: "top-center",
-                description: data.message || `Applied ${data.applied || 0} reservation(s).`,
-            });
-        } catch (error) {
-            toast.error("Vendo DHCP reservations not applied", {
-                position: "top-center",
-                description: error instanceof Error ? error.message : "Network error.",
-            });
-        } finally {
-            setDhcpApplying(false);
         }
     }
 
@@ -225,7 +136,7 @@ export default function AdminVendos() {
             if (!response.ok || !data.ok) throw new Error(data.error || "Could not save Vendo network identity.");
             toast.success("Vendo network identity saved", {
                 position: "top-center",
-                description: "The DHCP reservation has not been applied to the router.",
+                description: "Use this MAC/IP information when configuring the DHCP reservation manually in OpenWrt.",
             });
             await loadVendos();
         } catch (error) {
@@ -436,43 +347,17 @@ export default function AdminVendos() {
 
     return (
         <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pt-0 pb-24">
-            <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
+            <section className="rounded-xl border border-border p-5 flex flex-col gap-3">
                 <div>
-                    <h2 className="text-lg font-semibold">Vendo network (VLAN 40)</h2>
+                    <h2 className="text-lg font-semibold">Vendo network status (VLAN 40)</h2>
                     <p className="text-sm text-foreground/60">
-                        Select the mini-PC physical Ethernet port connected to the managed-switch trunk. LibreFi detects physical NIC names; it does not configure the switch or create VLANs until you explicitly apply.
+                        VLAN 40, its gateway, DHCP scope, and firewall isolation are configured manually in OpenWrt. LibreFi only checks the existing interface and does not apply network changes.
                     </p>
                 </div>
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <div className="flex-1 space-y-1.5">
-                        <Label htmlFor="vendo-parent-interface">Physical Ethernet interface</Label>
-                        <select
-                            id="vendo-parent-interface"
-                            value={vendoParentIface}
-                            onChange={(event) => setVendoParentIface(event.target.value)}
-                            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                        >
-                            <option value="">Select detected interface</option>
-                            {physicalInterfaces.map((iface) => <option key={iface} value={iface}>{iface}</option>)}
-                        </select>
-                    </div>
-                    <Button onClick={() => void saveVendoVlanParent()} disabled={vlanSaving || !vendoParentIface}>
-                        {vlanSaving && <Loader2 className="mr-2 animate-spin" size={16} />}
-                        Save interface
-                    </Button>
-                    <Button onClick={() => void applyVendoVlan()} disabled={vlanApplying || !vendoParentIface || physicalInterfaces.length === 0}>
-                        {vlanApplying && <Loader2 className="mr-2 animate-spin" size={16} />}
-                        Apply VLAN 40
-                    </Button>
-                </div>
-                <p className="text-xs text-foreground/60">
-                    Status: {vendoVlanStatus?.interface_up ? "VLAN 40 is online" : vendoVlanStatus?.configured ? "Configured, but not online" : "Not configured"} · Gateway: 10.40.0.1/24 · DHCP pool: 10.40.0.100–10.40.0.249
+                <p className="text-sm">
+                    Status: <span className="font-medium">{vendoVlanStatus?.interface_up ? "Online" : vendoVlanStatus?.configured ? "Configured, but offline" : "Not configured in OpenWrt"}</span>
+                    {" · "}Gateway: 10.40.0.1/24{" · "}VLAN ID: 40
                 </p>
-                {physicalInterfaces.length === 0 && (
-                    <p className="text-xs text-amber-600">
-                        No physical Ethernet interfaces were detected. Open this page on the OpenWrt mini-PC to select its NIC.
-                    </p>
-                )}
             </section>
 
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
@@ -501,15 +386,9 @@ export default function AdminVendos() {
                 <p className="text-xs text-foreground/50">
                     Next available suggestion: {suggestedIp || "No free address in the configured range"}
                 </p>
-                <div className="flex flex-col gap-2 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-xs text-foreground/60">
-                        Applying replaces only LibreFi-managed Vendo reservations. Other DHCP host entries are preserved. VLAN 40 must already be online.
-                    </p>
-                    <Button onClick={() => void applyVendoDhcpReservations()} disabled={dhcpApplying}>
-                        {dhcpApplying && <Loader2 className="mr-2 animate-spin" size={16} />}
-                        Apply DHCP reservations
-                    </Button>
-                </div>
+                <p className="text-xs text-foreground/60 border-t border-border pt-3">
+                    Configure the Vendo DHCP scope and each MAC/IP reservation manually in OpenWrt. LibreFi stores these values as reference information only.
+                </p>
             </section>
 
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">

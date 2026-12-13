@@ -100,51 +100,11 @@ fn main() {
     #[cfg(not(windows))]
     {
         let network_config = utils::network_config::initialize_network_config();
-        let apply_result = (|| -> Result<(), String> {
-            let multi_wan = utils::multi_wan::load_multi_wan_config();
-            let wan_ifaces = if multi_wan.enabled {
-                let mut devices = Vec::new();
-                for isp in multi_wan.isps.iter().filter(|isp| isp.enabled) {
-                    let device = utils::setup_captive_portal::resolve_wan_device(
-                        &isp.interface,
-                        &network_config.lan_iface,
-                    )?;
-                    if !devices.contains(&device) {
-                        devices.push(device);
-                    }
-                }
-                if devices.is_empty() {
-                    return Err("Multi-ISP routing is enabled, but no enabled ISP has a resolvable WAN device.".to_string());
-                }
-                devices
-            } else {
-                let wan_iface = if network_config.wan_iface.is_empty() {
-                    utils::setup_captive_portal::detect_wan_iface(&network_config.lan_iface)?
-                } else {
-                    network_config.wan_iface.clone()
-                };
-                let mut devices = vec![wan_iface];
-                // Keep NAT available on the secondary DHCP WAN as well. When
-                // mwan3 is disabled, OpenWrt route metrics prefer WAN 1 and
-                // can fall back to WAN 2 if the primary lease disappears.
-                if let Ok(secondary) = utils::setup_captive_portal::resolve_wan_device(
-                    "wan2",
-                    &network_config.lan_iface,
-                ) {
-                    if !devices.contains(&secondary) {
-                        devices.push(secondary);
-                    }
-                }
-                devices
-            };
-
-            utils::setup_captive_portal::setup_captive_portal(
-                &network_config.lan_iface,
-                &wan_ifaces,
-                &network_config.portal_ip,
-                network_config.portal_dns_port,
-            )
-        })();
+        let apply_result = utils::setup_captive_portal::setup_captive_portal(
+            &network_config.lan_iface,
+            &network_config.portal_ip,
+            network_config.portal_dns_port,
+        );
 
         let apply_status = match apply_result {
             Ok(()) => utils::network_config::NetworkApplyStatus {

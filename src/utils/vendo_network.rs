@@ -57,7 +57,8 @@ pub fn physical_interfaces() -> Vec<String> {
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().to_string();
             if name == "lo" || name.contains('.') || name.starts_with("br")
-                || name.starts_with("wlan") || name.starts_with("phy")
+                || name.starts_with("wl") || name.starts_with("phy")
+                || entry.path().join("wireless").exists()
                 || name.starts_with("docker") || name.starts_with("veth")
                 || name.starts_with("tun") || name.starts_with("tap")
                 || !entry.path().join("device").exists()
@@ -94,8 +95,11 @@ pub fn save_config(config: &VendoNetworkConfig) -> Result<(), String> {
     txn.commit().map_err(|error| error.to_string())
 }
 
-fn verify_or_allow_section(section: &str, expected: &[(&str, &str)]) -> Result<(), String> {
-    if uci_get(&format!("network.{section}"))?.is_none() { return Ok(()); }
+fn verify_or_allow_section(section: &str, section_type: &str, expected: &[(&str, &str)]) -> Result<(), String> {
+    let Some(actual_type) = uci_get(&format!("network.{section}"))? else { return Ok(()); };
+    if actual_type != section_type {
+        return Err(format!("Existing network.{section} is a {actual_type} section, expected {section_type}; it was left unchanged."));
+    }
     for (field, value) in expected {
         let key = format!("network.{section}.{field}");
         if uci_get(&key)?.as_deref() != Some(*value) {
@@ -125,18 +129,24 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
 
     // Never overwrite a pre-existing interface/device that does not match the
     // VLAN 40 definition LibreFi expects.
-    verify_or_allow_section("librefi_vendo_vlan40", &[
+    verify_or_allow_section("librefi_vendo_vlan40", "device", &[
         ("name", VLAN_DEVICE), ("type", "8021q"), ("ifname", &parent), ("vid", "40")
     ])?;
-    verify_or_allow_section("vendo", &[
+    verify_or_allow_section("vendo", "interface", &[
         ("proto", "static"), ("device", VLAN_DEVICE), ("ipaddr", VENDO_GATEWAY), ("netmask", "255.255.255.0")
     ])?;
-    if uci_get("dhcp.vendo")?.is_some() {
+    if let Some(section_type) = uci_get("dhcp.vendo")? {
+        if section_type != "dhcp" {
+            return Err(format!("Existing dhcp.vendo is a {section_type} section, expected dhcp; it was left unchanged."));
+        }
         for (key, expected) in [("dhcp.vendo.interface", VENDO_IFACE), ("dhcp.vendo.start", "100"), ("dhcp.vendo.limit", "150")] {
             if uci_get(key)?.as_deref() != Some(expected) { return Err(format!("Existing {key} must be {expected}; left unchanged.")); }
         }
     }
-    if uci_get("firewall.librefi_vendo_zone")?.is_some() {
+    if let Some(section_type) = uci_get("firewall.librefi_vendo_zone")? {
+        if section_type != "zone" {
+            return Err(format!("Existing firewall.librefi_vendo_zone is a {section_type} section, expected zone; it was left unchanged."));
+        }
         for (key, expected) in [("firewall.librefi_vendo_zone.name", "vendo"), ("firewall.librefi_vendo_zone.network", "vendo"), ("firewall.librefi_vendo_zone.input", "REJECT"), ("firewall.librefi_vendo_zone.output", "ACCEPT"), ("firewall.librefi_vendo_zone.forward", "REJECT")] {
             if uci_get(key)?.as_deref() != Some(expected) { return Err(format!("Existing {key} does not match isolated Vendo firewall zone; left unchanged.")); }
         }

@@ -410,7 +410,7 @@ export default function AdminSettings() {
                 {installationNetwork?.available ? (
                     <div className="grid gap-3 sm:grid-cols-2">
                         <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer interface</p><p className="font-medium">{installationNetwork.customer_interface} ({installationNetwork.device})</p></div>
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer gateway / portal IP</p><p className="font-medium">{installationNetwork.gateway}</p></div>
+                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer gateway/portal IP</p><p className="font-medium">{installationNetwork.gateway}</p><p className="mt-1 text-xs text-foreground/50">Change this IP in LuCI under Network → Interfaces → lan30 → IPv4 address. Save and apply, then select Refresh here.</p></div>
                         <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer subnet mask</p><p className="font-medium">{installationNetwork.netmask}</p></div>
                         <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">DNS listener port</p><p className="font-medium">{installationNetwork.dns_port}</p></div>
                         <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">DHCP pool</p><p className="font-medium">{installationNetwork.dhcp_start && installationNetwork.dhcp_limit ? `Start offset ${installationNetwork.dhcp_start}, ${installationNetwork.dhcp_limit} addresses` : "Not detected"}</p></div>
@@ -424,13 +424,12 @@ export default function AdminSettings() {
                 <div className="rounded-md border border-border p-3 text-sm space-y-2">
                     <p className="font-medium">How to change the network</p>
                     <ol className="list-decimal pl-5 space-y-1 text-foreground/70">
-                        <li>Open LuCI using the management-network link above.</li>
-                        <li>Go to <strong>Network → Interfaces</strong>, edit customer interface <strong>lan30</strong>, and change its device, IPv4 address, and netmask.</li>
-                        <li>Go to <strong>Network → DHCP and DNS</strong> to change the customer DHCP pool, advertised DNS address, dnsmasq listener port, and upstream DNS servers. Update the captive-portal hostname address overrides to the new customer gateway.</li>
-                        <li>In <strong>Network → Firewall</strong>, ensure the customer zone and DNS allow rule match the customer interface and listener port. Save and apply in LuCI.</li>
-                        <li>Return here and select <strong>Refresh</strong>. LibreFi will read the new settings and reload its own captive-portal runtime rules.</li>
+                        <li><strong>Customer interface (lan30):</strong> Change the device, IPv4 address, and netmask in LuCI under Network → Interfaces.</li>
+                        <li><strong>DHCP and DNS:</strong> Change the DHCP pool, advertised DNS, listener port, upstream DNS, and captive-portal hostname overrides.</li>
+                        <li><strong>Firewall:</strong> Ensure the customer zone and DNS allow rule match the customer interface and DNS port.</li>
+                        <li><strong>Refresh:</strong> Save and apply changes in LuCI, then return here and select Refresh.</li>
                     </ol>
-                    <p className="text-xs text-foreground/50">The provisioning layout uses VLAN 30 for customers and the OpenWrt logical interface lan30. Keep management on VLAN 1; do not change the management interface while connected through it.</p>
+                    <p className="text-xs text-foreground/50">Keep management on VLAN 1. Do not change it while connected through that interface.</p>
                 </div>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">

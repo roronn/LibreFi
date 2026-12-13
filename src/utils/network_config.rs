@@ -127,7 +127,7 @@ pub fn load_network_config() -> NetworkConfig {
 }
 
 // Capture the configuration selected at process startup. Admin edits remain pending
-// until the next reboot and cannot unexpectedly change the live admin subnet.
+// until LibreFi restarts and cannot unexpectedly change the live admin subnet.
 pub fn initialize_network_config() -> NetworkConfig {
     let config = load_network_config();
     let _ = ACTIVE_NETWORK_CONFIG.set(config.clone());

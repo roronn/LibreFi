@@ -117,6 +117,12 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
     if !Path::new(&format!("/sys/class/net/{parent}/device")).exists() {
         return Err("The selected parent interface is not a physical network device.".to_string());
     }
+    let vlan_link_exists = command_output("ip", &["link", "show", "dev", VLAN_DEVICE])
+        .is_ok_and(|output| output.status.success());
+    let vlan_uci_exists = uci_get("network.librefi_vendo_vlan40")?.is_some();
+    if vlan_link_exists && !vlan_uci_exists {
+        return Err("A Linux interface named vlan40 already exists but is not managed by LibreFi's saved VLAN configuration. It was left untouched; inspect it before applying.".to_string());
+    }
 
     // Never overwrite a pre-existing interface/device that does not match the
     // VLAN 40 definition LibreFi expects.

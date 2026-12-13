@@ -22,15 +22,13 @@ pub fn runtime_status() -> Mwan3RuntimeStatus {
     let service_enabled = Path::new("/etc/rc.d/S20mwan3").exists()
         || Path::new("/etc/rc.d/S19mwan3").exists();
 
-    let nft_table_present = if installed {
-        Command::new("nft")
-            .args(["list", "table", "inet", "mwan3"])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-    } else {
-        false
-    };
+    // Check independently of the mwan3 binaries: a stale nftables table
+    // must still be detected when the package or init script is missing.
+    let nft_table_present = Command::new("nft")
+        .args(["list", "table", "inet", "mwan3"])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false);
 
     let (running, interfaces_status) = if installed && nft_table_present {
         match Command::new("/usr/sbin/mwan3").arg("interfaces").output() {

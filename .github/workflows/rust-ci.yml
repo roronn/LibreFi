@@ -23,6 +23,13 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/rust-ci.yml"
+  workflow_run:
+    workflows:
+      - "Rebuild embedded frontend"
+    types:
+      - completed
+    branches:
+      - multivendo_monitoring
 
 permissions:
   contents: read
@@ -33,10 +40,13 @@ concurrency:
 
 jobs:
   build-and-test:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out branch
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
 
       - name: Install nightly Rust
         run: |
@@ -74,10 +84,13 @@ jobs:
           retention-days: 30
 
   api-integration-tests:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: windows-latest
     steps:
       - name: Check out branch
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
 
       - name: Install nightly Rust
         shell: pwsh

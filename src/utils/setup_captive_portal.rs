@@ -135,11 +135,11 @@ fn setup_captive_portal_inner(
     // 10.40.0.1:5353 as documented in the mini-PC setup guide.
     if let Some(vendo_device) = resolve_optional_interface_device("vendo") {
         commands.push((
-            format!(r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "10.40.0.1:5353" comment "librefi-vendo-dns-udp""#, vendo_device),
+            format!(r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "10.40.0.1:{}" comment "librefi-vendo-dns-udp""#, vendo_device, portal_dns_port),
             false,
         ));
         commands.push((
-            format!(r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "10.40.0.1:5353" comment "librefi-vendo-dns-tcp""#, vendo_device),
+            format!(r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "10.40.0.1:{}" comment "librefi-vendo-dns-tcp""#, vendo_device, portal_dns_port),
             false,
         ));
     }

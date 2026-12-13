@@ -129,39 +129,6 @@ pub fn handle_vendos(server: &mut Server) {
         json_response(res, 200, status);
     });
 
-    server.put("/api/admin/vendos/network-config", |req, res| {
-        #[derive(Deserialize)]
-        struct Payload { parent_iface: String }
-        let Some(payload) = parse_payload::<Payload>(req, res) else { return; };
-        let config = crate::utils::vendo_network::VendoNetworkConfig {
-            parent_iface: payload.parent_iface,
-        };
-        match crate::utils::vendo_network::save_config(&config) {
-            Ok(()) => json_response(res, 200, serde_json::json!({
-                "ok": true,
-                "message": "Vendo VLAN parent interface saved. Network settings have not been applied."
-            })),
-            Err(error) => json_response(res, 400, serde_json::json!({"ok": false, "error": error})),
-        }
-    });
-
-    server.post("/api/admin/vendos/apply-network", |req, res| {
-        if let Err((status, body)) = parse_admin_payload(req) {
-            res.status = status;
-            res.body = body;
-            res.content_type = "application/json".to_string();
-            return;
-        }
-        match crate::utils::vendo_network::apply_vendo_vlan() {
-            Ok(()) => json_response(res, 200, serde_json::json!({
-                "ok": true,
-                "message": "VLAN 40, its isolated firewall zone, and Vendo DHCP scope were applied."
-            })),
-            Err(error) => json_response(res, 400, serde_json::json!({"ok": false, "error": error})),
-        }
-    });
-
-
     // List vendos. Raw credentials and stored credential hashes are never returned.
     server.get("/api/admin/vendos", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
@@ -423,27 +390,6 @@ pub fn handle_vendos(server: &mut Server) {
                 }));
             }
             Err(error) => json_response(res, 400, serde_json::json!({"ok": false, "error": error})),
-        }
-    });
-
-    // Explicitly apply saved physical Vendo MAC/IP assignments to OpenWrt dnsmasq.
-    server.post("/api/admin/vendos/apply-dhcp", |req, res| {
-        if let Err((status, body)) = parse_admin_payload(req) {
-            res.status = status;
-            res.body = body;
-            res.content_type = "application/json".to_string();
-            return;
-        }
-        match crate::utils::vendo_dhcp::apply_vendo_dhcp_reservations() {
-            Ok(applied) => json_response(res, 200, serde_json::json!({
-                "ok": true,
-                "applied": applied,
-                "message": format!("Applied {applied} Vendo DHCP reservation(s).")
-            })),
-            Err(error) => json_response(res, 400, serde_json::json!({
-                "ok": false,
-                "error": error
-            })),
         }
     });
 

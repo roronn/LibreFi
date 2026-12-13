@@ -79,6 +79,35 @@ pub fn apply_saved_config() -> Result<Mwan3RuntimeStatus, String> {
     use std::io::Write;
     use std::process::Command;
 
+    // Disabling is an explicit apply operation too: stop live policy routing
+    // and remove its boot-time enablement instead of trying to render an
+    // enabled mwan3 configuration from a disabled saved setting.
+    let config = crate::utils::multi_wan::load_multi_wan_config();
+    if !config.enabled {
+        let init_script = Path::new("/etc/init.d/mwan3");
+        if init_script.is_file() {
+            let stop = Command::new(init_script).arg("stop").output()
+                .map_err(|error| format!("Unable to stop mwan3: {error}"))?;
+            if !stop.status.success() {
+                return Err(format!("Unable to stop mwan3: {}", String::from_utf8_lossy(&stop.stderr).trim()));
+            }
+            let disable = Command::new(init_script).arg("disable").output()
+                .map_err(|error| format!("Unable to disable mwan3 at startup: {error}"))?;
+            if !disable.status.success() {
+                return Err(format!("Unable to disable mwan3 at startup: {}", String::from_utf8_lossy(&disable.stderr).trim()));
+            }
+        }
+
+        let status = runtime_status();
+        if status.nft_table_present || status.running {
+            return Err("mwan3 was stopped, but its routing table or interface runtime is still present. Check the OpenWrt mwan3 service before relying on single-WAN routing.".to_string());
+        }
+        if status.service_enabled {
+            return Err("mwan3 is stopped, but its startup service is still enabled.".to_string());
+        }
+        return Ok(status);
+    }
+
     const CONFIG_PATH: &str = "/etc/config/mwan3";
     const TEMP_PATH: &str = "/etc/config/.mwan3.librefi.tmp";
     const BACKUP_PATH: &str = "/etc/config/.mwan3.librefi.backup";

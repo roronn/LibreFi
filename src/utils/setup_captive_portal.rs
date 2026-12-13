@@ -447,6 +447,28 @@ fn setup_captive_portal_inner(
 
     ];
 
+    // setup_captive_portal recreates the LibreFi NAT chains on every startup.
+    // Re-add the Vendo VLAN DNS redirect here whenever VLAN 40 is configured,
+    // otherwise a service restart would silently remove the redirect installed
+    // by the explicit VLAN 40 apply action.
+    let vendo_vlan_configured = Command::new("uci")
+        .args(["-q", "get", "network.vendo.device"])
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).trim() == "vlan40"
+        });
+    if vendo_vlan_configured {
+        commands.push((
+            r#"nft add rule inet librefi captive_nat iifname "vlan40" udp dport 53 dnat ip to "10.40.0.1:5353" comment "librefi-vendo-dns-udp""#.to_string(),
+            false,
+        ));
+        commands.push((
+            r#"nft add rule inet librefi captive_nat iifname "vlan40" tcp dport 53 dnat ip to "10.40.0.1:5353" comment "librefi-vendo-dns-tcp""#.to_string(),
+            false,
+        ));
+    }
+
     // mwan3 selects the egress WAN; this table must NAT each possible WAN device.
     for wan_iface in wan_ifaces {
         commands.push((

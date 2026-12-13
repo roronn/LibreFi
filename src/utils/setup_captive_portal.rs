@@ -130,28 +130,16 @@ pub fn run_sh_cmd(cmd: &str, ignore_errors: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Install only LibreFi's runtime captive-portal nftables rules.
-/// OpenWrt network, DHCP, DNS, firewall UCI, LuCI and mwan3 configuration
+/// Install only LibreFi's runtime captive-portal redirect and access-control rules.
+/// OpenWrt network, DHCP, DNS, firewall/NAT, LuCI and mwan3 configuration
 /// must be provisioned manually and are never rewritten by this function.
 pub fn setup_captive_portal(
     lan_iface: &str,
-    wan_ifaces: &[String],
     portal_ip: &str,
     portal_dns_port: u16,
 ) -> Result<(), String> {
     if !valid_linux_interface_name(lan_iface) || !interface_exists(lan_iface) {
         return Err(format!("Configured customer LAN interface '{lan_iface}' does not exist."));
-    }
-    if wan_ifaces.is_empty() {
-        return Err("At least one manually configured WAN interface is required for captive-portal NAT.".to_string());
-    }
-    for wan_iface in wan_ifaces {
-        if !valid_linux_interface_name(wan_iface) || wan_iface == lan_iface {
-            return Err(format!("Invalid or conflicting WAN device: '{wan_iface}'"));
-        }
-        if !interface_exists(wan_iface) {
-            return Err(format!("Configured WAN device '{wan_iface}' does not exist."));
-        }
     }
     let portal_ip: Ipv4Addr = portal_ip.parse()
         .map_err(|_| "Portal IP must be a valid IPv4 address.".to_string())?;
@@ -178,7 +166,7 @@ pub fn setup_captive_portal(
     "#);
     run_sh_cmd(&snapshot, false)?;
 
-    match setup_captive_portal_inner(lan_iface, wan_ifaces, &portal_ip.to_string(), portal_dns_port) {
+    match setup_captive_portal_inner(lan_iface, &portal_ip.to_string(), portal_dns_port) {
         Ok(()) => {
             let _ = std::fs::remove_dir_all(&snapshot_dir);
             Ok(())
@@ -203,7 +191,6 @@ pub fn setup_captive_portal(
 
 fn setup_captive_portal_inner(
     lan_iface: &str,
-    wan_ifaces: &[String],
     portal_ip: &str,
     portal_dns_port: u16,
 ) -> Result<(), String> {
@@ -246,13 +233,6 @@ fn setup_captive_portal_inner(
         ));
         commands.push((
             format!(r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "10.40.0.1:5353" comment "librefi-vendo-dns-tcp""#, vendo_device),
-            false,
-        ));
-    }
-
-    for wan_iface in wan_ifaces {
-        commands.push((
-            format!(r#"nft add rule inet librefi captive_nat_post oifname "{}" masquerade"#, wan_iface),
             false,
         ));
     }

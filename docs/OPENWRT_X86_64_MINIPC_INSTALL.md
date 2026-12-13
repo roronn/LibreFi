@@ -36,11 +36,31 @@ Use the actual switch port numbers for your cabling. The mini-PC uplink must car
 
 Set each access port's PVID to its matching VLAN. Keep VLAN membership and port isolation consistent with the separation you want between customer devices and vendos.
 
-## 3. Configure OpenWrt manually
+## 3. Provision OpenWrt with the first-boot script
 
-Before installing LibreFi, confirm the OpenWrt image has the standard `ip`, `uci`, `ubus`, `nft`, and `dnsmasq` commands/services. Use LuCI's System → Software page to install missing packages. For dual-ISP routing, also install the OpenWrt `mwan3` package and its `iptables-nft` dependency. LuCI is optional, but if installed its HTTP listener must be moved to port 8081.
+The repository script `scripts/monitoring_librefi_v7.sh` provisions the OpenWrt network, DHCP, DNS, firewall and LuCI settings. It installs LuCI if it is missing (using `apk` on OpenWrt 25.12, with an `opkg` fallback).
 
-LibreFi does **not** provision OpenWrt infrastructure. Configure the VLAN devices, logical interfaces, DHCP, DNS, firewall zones, WAN NAT, LuCI listener and mwan3 in OpenWrt before starting LibreFi.
+Before running it:
+
+- Configure the TL-SG108E VLANs manually as described above.
+- Connect the mini-PC trunk NIC to the switch.
+- Make sure VLAN 1 is untagged/PVID 1 on the mini-PC trunk and management-laptop port.
+- Make sure VLAN 10 is tagged on the mini-PC trunk and the ISP 1 access port is untagged/PVID 10. WAN1 must provide an IPv4 lease and default route so LuCI can be installed.
+- Confirm the mini-PC NIC name. The script defaults to `eth0`; change it if OpenWrt uses another name.
+
+Run these commands from the OpenWrt shell as root:
+
+```sh
+wget -O /root/monitoring_librefi_v7.sh https://raw.githubusercontent.com/roronn/LibreFi/multivendo_monitoring/scripts/monitoring_librefi_v7.sh
+chmod 755 /root/monitoring_librefi_v7.sh
+UPLINK_DEV=eth0 /root/monitoring_librefi_v7.sh
+```
+
+The script backs up the existing network, DHCP, firewall and uHTTPd configuration under `/root/monitoring_librefi_v7-backup-*`. It applies the network VLAN configuration first, waits up to 30 seconds for WAN1 DHCP/default routing, installs LuCI if needed, then applies DHCP, DNS, firewall and management-only LuCI HTTP on port 8081.
+
+If WAN1 does not obtain an IPv4 lease, the script stops before package installation. Check the switch VLAN 10 membership, ISP connection and NIC name before rerunning it.
+
+The script does **not** configure the TL-SG108E, install the LibreFi executable/service, create per-Vendo static DHCP reservations, or configure/apply mwan3. Those remain separate steps.
 
 ### Network interfaces
 
@@ -50,20 +70,22 @@ Create these logical interfaces:
 
 | OpenWrt logical interface | VLAN device | Protocol | IPv4 address |
 |---|---|---|---|
-| `wan` | VLAN 10 device | DHCP client | From ISP 1 |
-| `wan2` | VLAN 20 device | DHCP client | From ISP 2 |
-| `lan` | VLAN 30 device | Static | `10.0.0.1/24` |
-| `vendo` | VLAN 40 device | Static | `10.40.0.1/24` |
+| `lan` (management) | `br-lan.1` | Static | `192.168.1.1/24` |
+| `wan` | `br-lan.10` | DHCP client | From ISP 1 |
+| `wan2` | `br-lan.20` | DHCP client | From ISP 2 |
+| `lan30` (customer) | `br-lan.30` | Static | `10.0.0.1/24` |
+| `vendo` | `br-lan.40` | Static | `10.40.0.1/24` |
 
-The customer interface's Linux L3 device is what you must enter in LibreFi's **Customer LAN interface** field. It may be `br-lan.30`, `vlan30`, or another device name depending on your OpenWrt configuration. Do not assume the physical Ethernet port or bridge parent is the L3 interface.
+With the provisioning script, the customer interface's Linux L3 device is `br-lan.30`. Enter that in LibreFi's **Customer LAN interface** field. Do not use the management interface `br-lan.1` or the physical Ethernet port.
 
 ### DHCP and DNS
 
-Configure DHCP scopes manually in OpenWrt:
+The script creates these DHCP scopes:
 
 | Scope | Start | Limit | DNS server advertised to clients |
 |---|---:|---:|---|
-| Customer (`lan`) | 100 | 150 | `10.0.0.1` |
+| Management (`lan`) | 100 | 150 | `192.168.1.1` |
+| Customer (`lan30`) | 100 | 150 | `10.0.0.1` |
 | Vendo (`vendo`) | 100 | 150 | `10.40.0.1` |
 
 This gives customer leases in `10.0.0.100–10.0.0.249` and Vendo leases in `10.40.0.100–10.40.0.249`. Add each Vendo's static MAC/IP reservation manually in OpenWrt using the reference information shown in Admin → Vendos.
@@ -110,21 +132,13 @@ The portal DNS listener port and upstream resolvers in Admin → Settings must m
 
 ### Firewall, NAT and isolation
 
-Configure OpenWrt firewall zones and forwarding manually:
-
-- Put `wan` and `wan2` in the WAN zone and enable WAN masquerading/NAT.
-- Allow customer VLAN 30 to forward to the WAN zone.
-- Allow Vendo VLAN 40 to forward to the WAN zone if the controllers need Internet access.
-- Do not allow Vendo VLAN 40 to initiate connections to customer VLAN 30.
-- Allow customer and Vendo clients to reach the router's LibreFi HTTP service on TCP port 80.
-- Allow DNS access to the router's dnsmasq listener on TCP/UDP port 5353 from the customer and Vendo networks.
-- Keep Admin access restricted to the customer LAN. Vendo devices should use the Vendo WebSocket endpoint, not the Admin panel.
+The script creates WAN masquerading, customer/Vendo outbound forwarding, separation between the customer and Vendo zones, and DHCP/DNS/HTTP access rules. Review the resulting firewall before deployment. Admin access remains restricted to the management LAN; Vendo devices should use the Vendo WebSocket endpoint, not the Admin panel.
 
 OpenWrt's firewall handles WAN forwarding and masquerading. LibreFi installs only its own runtime captive-portal redirect and access-control nftables rules; it does not create firewall zones, forwarding rules, or WAN NAT.
 
 ### LuCI and mwan3
 
-LibreFi serves the customer portal and Admin panel on TCP port 80. If LuCI's uhttpd HTTP listener is installed, move its HTTP listener to **8081** manually in OpenWrt to avoid a port conflict. Do not rely on LibreFi to change uhttpd.
+LibreFi serves the customer portal and Admin panel on TCP port 80. The provisioning script installs LuCI if missing and binds its HTTP listener to `192.168.1.1:8081`, clearing the HTTPS listener so LuCI is available only through the management HTTP address.
 
 If using two ISPs:
 

@@ -142,9 +142,7 @@ fn main() {
                 &network_config.lan_iface,
                 &wan_ifaces,
                 &network_config.portal_ip,
-                &network_config.lan_netmask,
-                &network_config.portal_dns_port.to_string(),
-                &network_config.upstream_dns,
+                network_config.portal_dns_port,
             )
         })();
 
@@ -157,7 +155,7 @@ fn main() {
             },
             Err(error) => {
                 eprintln!(
-                    "Captive portal setup failed; network settings were not fully applied: {}",
+                    "Captive-portal runtime setup failed; manually configured OpenWrt infrastructure was left unchanged: {}",
                     error
                 );
                 utils::network_config::NetworkApplyStatus {

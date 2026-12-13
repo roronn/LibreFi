@@ -113,7 +113,7 @@ echo "Applying network interfaces so WAN1 can reach package repositories..."
 # Wait for WAN1 to obtain an IPv4 lease and install a default route before
 # attempting package downloads. Do not mistake a slow DHCP response for success.
 WAN_READY=0
-for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
     if ip -4 addr show dev br-lan.10 2>/dev/null | grep -q 'inet ' &&
        ip -4 route show default 2>/dev/null | grep -q 'dev br-lan.10'; then
         WAN_READY=1

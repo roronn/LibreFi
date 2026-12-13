@@ -132,6 +132,8 @@ pub fn installation_network_status() -> serde_json::Value {
     let upstream_dns = uci_list("dhcp.@dnsmasq[0].server");
     let dhcp_start = uci("dhcp.lan30.start").unwrap_or_default();
     let dhcp_limit = uci("dhcp.lan30.limit").unwrap_or_default();
+    let dhcp_dns = uci_list("dhcp.lan30.dhcp_option").iter()
+        .find_map(|option| option.strip_prefix("6,").map(str::to_string));
     let luci_port = uci_list("uhttpd.main.listen_http").iter().find_map(|listen| {
         let (host, port) = listen.rsplit_once(':')?;
         (host == management_address.as_ref().map(|v| v.0.as_str()).unwrap_or("")).then(|| port.to_string())
@@ -148,6 +150,7 @@ pub fn installation_network_status() -> serde_json::Value {
         "upstream_dns": upstream_dns,
         "dhcp_start": dhcp_start,
         "dhcp_limit": dhcp_limit,
+        "dhcp_dns": dhcp_dns,
         "management_ip": management_address.as_ref().map(|v| v.0.clone()),
         "luci_url": luci_url,
         "message": if customer_address.is_some() && customer_device.is_some() {

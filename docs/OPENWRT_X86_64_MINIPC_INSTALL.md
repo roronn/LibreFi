@@ -198,7 +198,7 @@ LibreFi creates its database automatically at:
 2. Open `http://10.0.0.1/admin`.
 3. On first login, create the Admin password. It must be 12–128 characters.
 4. Open Admin → Settings → Installation Network. The page reads the customer interface, gateway, netmask, DHCP pool, DNS listener port, upstream resolvers, and LuCI address directly from OpenWrt. These values are read-only.
-5. To change them, use LuCI → Network → Interfaces to edit `lan30`, and Network → DHCP and DNS to edit the customer DHCP pool and dnsmasq settings. Apply the changes in LuCI.
+5. To change them, use LuCI → Network → Interfaces to edit `lan30`, and Network → DHCP and DNS to edit the customer DHCP pool, advertised DNS address, dnsmasq listener port, upstream resolvers, and captive-portal hostname address overrides. If changing the customer subnet or DNS port, also update the matching customer-zone DNS allow rule under Network → Firewall. Apply the changes in LuCI.
 6. Return to Installation Network and select **Refresh**. LibreFi reads the updated OpenWrt values and synchronizes its own captive-portal runtime nftables rules. The refresh does not edit OpenWrt configuration.
 7. In Admin → Settings → Multi-ISP Reference Settings, record `wan` and `wan2` if both are used. Configure the actual routing separately in OpenWrt.
 8. In Admin → Vendos, enter each controller's MAC address and reference IP. Create the matching static DHCP reservation manually in OpenWrt.

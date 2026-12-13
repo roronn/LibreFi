@@ -28,7 +28,6 @@ export default function AdminSettings() {
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
     const [coreVlanStatus, setCoreVlanStatus] = useState<any>(null);
-    const [coreVlanBusy, setCoreVlanBusy] = useState(false);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; routing_rules_present: boolean; interfaces_status: string; message: string } | null>(null);
     const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
@@ -116,26 +115,6 @@ export default function AdminSettings() {
             if (response.ok) setCoreVlanStatus(await response.json());
         } catch {
             setCoreVlanStatus(null);
-        }
-    }
-
-    async function applyCoreVlans() {
-        if (!window.confirm("Apply VLAN 10 (ISP 1), VLAN 20 (ISP 2), and VLAN 30 (customer network) on the selected physical trunk? This reloads OpenWrt networking and may temporarily disconnect Admin. The managed switch must already be configured to carry tagged VLANs 10, 20, 30 and 40.")) return;
-        setCoreVlanBusy(true);
-        try {
-            const response = await fetch("/api/admin/network/apply-vlans", {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(data.error || "Unable to apply VLAN 10/20/30.");
-            toast.success("Core VLANs applied", { position: "top-center", description: data.message || "VLAN 10, 20 and 30 were applied." });
-            await refreshCoreVlanStatus();
-            await loadSettings();
-        } catch (error) {
-            toast.error("VLAN apply failed", { position: "top-center", description: error instanceof Error ? error.message : "Unable to apply VLANs." });
-            await refreshCoreVlanStatus();
-        } finally {
-            setCoreVlanBusy(false);
         }
     }
 
@@ -519,7 +498,7 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Core VLAN Network</h2>
-                    <p className="text-sm text-foreground/60">Create the ISP and customer VLAN interfaces on the physical trunk selected in Admin &gt; Vendos. VLAN 10 maps to OpenWrt wan, VLAN 20 maps to wan2, and VLAN 30 maps to the customer LAN/captive portal. Saving settings does not apply these changes.</p>
+                    <p className="text-sm text-foreground/60">Read-only status of the VLAN interfaces configured manually in OpenWrt. VLAN 10 is ISP 1, VLAN 20 is ISP 2, and VLAN 30 is the customer LAN/captive portal. Configure VLANs on the switch and OpenWrt outside LibreFi.</p>
                 </div>
                 <div className="rounded-md border border-border p-3 text-sm space-y-1">
                     <p>Physical trunk: <span className="font-medium">{coreVlanStatus?.parent_iface || "Not selected"}</span></p>
@@ -535,12 +514,6 @@ export default function AdminSettings() {
                             ))}
                         </div>
                     )}
-                </div>
-                <div className="flex justify-end">
-                    <Button disabled={coreVlanBusy || !coreVlanStatus?.parent_iface} onClick={applyCoreVlans}>
-                        {coreVlanBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}
-                        Apply VLAN 10 / 20 / 30
-                    </Button>
                 </div>
             </div>
 

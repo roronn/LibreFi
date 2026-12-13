@@ -126,8 +126,8 @@ pub fn load_network_config() -> NetworkConfig {
     }
 }
 
-// Capture the configuration selected at process startup. Admin edits remain pending
-// until LibreFi restarts and cannot unexpectedly change the live admin subnet.
+// Retain the last successfully detected OpenWrt values for captive-portal request handling.
+// Admin Installation Network is read-only; network changes are made in OpenWrt and refreshed.
 pub fn initialize_network_config() -> NetworkConfig {
     let config = load_network_config();
     let active = ACTIVE_NETWORK_CONFIG.get_or_init(|| RwLock::new(config.clone()));

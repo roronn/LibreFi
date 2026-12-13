@@ -9,6 +9,27 @@ fn command_output(program: &str, args: &[&str]) -> Result<Output, String> {
         .map_err(|error| format!("Unable to run {program}: {error}"))
 }
 
+fn valid_interface_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 15
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
+fn available_interfaces() -> Vec<String> {
+    let mut names = std::fs::read_dir("/sys/class/net")
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            valid_interface_name(&name).then_some(name)
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
 fn uci_get(key: &str) -> Option<String> {
     let output = command_output("uci", &["-q", "get", key]).ok()?;
     output.status.success().then(|| {
@@ -68,6 +89,7 @@ pub fn network_status() -> serde_json::Value {
 
     serde_json::json!({
         "vlan_ids": VLAN_IDS,
+        "available_interfaces": available_interfaces(),
         "interfaces": interfaces,
         "configured": lan_configured && any_wan_configured,
         "note": "Interface presence only. Verify VLAN IDs, tagging, and switch port membership in OpenWrt and on the managed switch."

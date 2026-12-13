@@ -99,7 +99,16 @@ fn main() {
 
     #[cfg(not(windows))]
     {
-        let network_config = utils::network_config::initialize_network_config();
+        let network_config = match utils::core_vlan::installation_network_config() {
+            Ok(config) => {
+                utils::network_config::set_active_network_config(config.clone());
+                config
+            }
+            Err(error) => {
+                eprintln!("Unable to detect live OpenWrt customer network; using saved LibreFi network settings: {error}");
+                utils::network_config::initialize_network_config()
+            }
+        };
         let apply_result = utils::setup_captive_portal::setup_captive_portal(
             &network_config.lan_iface,
             &network_config.portal_ip,

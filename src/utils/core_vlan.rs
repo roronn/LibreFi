@@ -21,11 +21,9 @@ fn uci_get(key: &str) -> Option<String> {
 /// responsibility and are not inferred from interface names.
 pub fn network_status() -> serde_json::Value {
     let mut interfaces = serde_json::Map::new();
-    let mut all_configured = true;
 
     for name in ["lan", "wan", "wan2"] {
         let configured = uci_get(&format!("network.{name}")).is_some();
-        all_configured &= configured;
 
         let status = command_output(
             "ubus",
@@ -55,10 +53,23 @@ pub fn network_status() -> serde_json::Value {
         );
     }
 
+    let lan_configured = interfaces
+        .get("lan")
+        .and_then(|value| value.get("configured"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let any_wan_configured = ["wan", "wan2"].iter().any(|name| {
+        interfaces
+            .get(*name)
+            .and_then(|value| value.get("configured"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    });
+
     serde_json::json!({
         "vlan_ids": VLAN_IDS,
         "interfaces": interfaces,
-        "configured": all_configured,
+        "configured": lan_configured && any_wan_configured,
         "note": "Interface presence only. Verify VLAN IDs, tagging, and switch port membership in OpenWrt and on the managed switch."
     })
 }

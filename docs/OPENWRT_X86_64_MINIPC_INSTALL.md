@@ -106,7 +106,7 @@ Configure the OpenWrt dnsmasq service to:
   conn2.samsung.com
   ```
 
-The portal DNS listener port and upstream resolvers in Admin → Settings must match the dnsmasq settings you configure manually. LibreFi's runtime nftables rules redirect customer DNS requests from port 53 to `10.0.0.1:5353`. If the OpenWrt logical interface named `vendo` exists, LibreFi also redirects Vendo DNS requests to `10.40.0.1:5353`.
+The portal DNS listener port and upstream resolvers in Admin → Settings must match the dnsmasq settings you configure manually. LibreFi's runtime nftables rules redirect customer DNS requests from port 53 to `10.0.0.1:5353`. If the OpenWrt logical interface named `vendo` exists, LibreFi also redirects Vendo DNS requests to `10.40.0.1` on the same configured listener port (default `5353`).
 
 ### Firewall, NAT and isolation
 

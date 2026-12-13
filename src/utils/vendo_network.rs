@@ -76,6 +76,21 @@ pub fn resolve_vlan_parent(physical_iface: &str) -> Result<String, String> {
     {
         return Err(format!("The selected physical trunk is attached to {master_name}, which is not a Linux bridge. Refusing to create VLANs on an ambiguous parent."));
     }
+
+    // 802.1Q VLAN uppers on a bridge are not sufficient when bridge VLAN
+    // filtering is enabled: the bridge also needs explicit bridge-vlan
+    // membership for each tagged VLAN. LibreFi does not manage those bridge
+    // membership entries yet, so fail closed rather than applying a partial
+    // trunk configuration that may silently drop tagged traffic.
+    let filtering_path = format!("/sys/class/net/{master_name}/bridge/vlan_filtering");
+    let filtering = std::fs::read_to_string(&filtering_path)
+        .map_err(|error| format!("Unable to inspect VLAN filtering on bridge {master_name}: {error}"))?;
+    match filtering.trim() {
+        "0" => {}
+        "1" => return Err(format!("Bridge {master_name} has VLAN filtering enabled. LibreFi currently requires bridge VLAN filtering to be disabled for its 802.1Q trunk setup; no VLAN changes were applied. Disable bridge VLAN filtering or use a supported bridge-VLAN configuration before applying.")),
+        value => return Err(format!("Bridge {master_name} reported an unexpected VLAN filtering value '{value}'; refusing to apply VLANs.")),
+    }
+
     Ok(master_name.to_string())
 }
 

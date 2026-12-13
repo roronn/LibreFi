@@ -1,0 +1,308 @@
+use crate::utils::db::{CONFIG_TABLE, get_db};
+use redb::ReadableDatabase;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const CONFIG_KEY: &str = "vendo_network";
+const VLAN_DEVICE: &str = "vlan40";
+const VENDO_IFACE: &str = "vendo";
+const VENDO_GATEWAY: &str = "10.40.0.1";
+const MANAGED_FIREWALL_PREFIX: &str = "librefi_vendo_";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VendoNetworkConfig {
+    pub parent_iface: String,
+}
+
+impl Default for VendoNetworkConfig {
+    fn default() -> Self {
+        Self { parent_iface: String::new() }
+    }
+}
+
+fn command_output(program: &str, args: &[&str]) -> Result<Output, String> {
+    Command::new(program).args(args).output()
+        .map_err(|error| format!("Unable to run {program}: {error}"))
+}
+
+fn uci_get(key: &str) -> Result<Option<String>, String> {
+    let output = command_output("uci", &["-q", "get", key])?;
+    if output.status.success() {
+        Ok(Some(String::from_utf8_lossy(&output.stdout).trim().to_string()))
+    } else {
+        Ok(None)
+    }
+}
+
+fn run_uci(args: &[&str]) -> Result<(), String> {
+    let output = command_output("uci", args)?;
+    if !output.status.success() {
+        return Err(format!("uci {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(())
+}
+
+fn run_script(script: &str) -> Result<(), String> {
+    let output = command_output("sh", &["-c", script])?;
+    if !output.status.success() {
+        return Err(format!("Vendo VLAN apply command failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    Ok(())
+}
+
+fn valid_iface_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 15
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+}
+
+pub fn physical_interfaces() -> Vec<String> {
+    let mut interfaces = std::fs::read_dir("/sys/class/net")
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name == "lo" || name.contains('.') || name.starts_with("br")
+                || name.starts_with("wlan") || name.starts_with("phy")
+                || name.starts_with("docker") || name.starts_with("veth")
+                || name.starts_with("tun") || name.starts_with("tap")
+                || !entry.path().join("device").exists()
+            {
+                return None;
+            }
+            valid_iface_name(&name).then_some(name)
+        })
+        .collect::<Vec<_>>();
+    interfaces.sort();
+    interfaces
+}
+
+pub fn load_config() -> VendoNetworkConfig {
+    let db = get_db();
+    let Ok(txn) = db.begin_read() else { return VendoNetworkConfig::default(); };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return VendoNetworkConfig::default(); };
+    table.get(CONFIG_KEY).ok().flatten()
+        .and_then(|value| serde_json::from_str(value.value()).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_config(config: &VendoNetworkConfig) -> Result<(), String> {
+    if !valid_iface_name(&config.parent_iface) || !physical_interfaces().contains(&config.parent_iface) {
+        return Err("Select a detected physical Ethernet interface for the Vendo VLAN trunk.".to_string());
+    }
+    let json = serde_json::to_string(config).map_err(|error| error.to_string())?;
+    let db = get_db();
+    let txn = db.begin_write().map_err(|error| error.to_string())?;
+    {
+        let mut table = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+        table.insert(CONFIG_KEY, json.as_str()).map_err(|error| error.to_string())?;
+    }
+    txn.commit().map_err(|error| error.to_string())
+}
+
+fn require_existing_or_absent(key: &str, expected: &str) -> Result<(), String> {
+    if let Some(actual) = uci_get(key)? {
+        if actual != expected {
+            return Err(format!("Existing OpenWrt setting {key} is '{actual}', expected '{expected}'. It was left unchanged; inspect the existing VLAN configuration before applying."));
+        }
+    }
+    Ok(())
+}
+
+fn verify_or_allow_section(section: &str, expected: &[(&str, &str)]) -> Result<(), String> {
+    let section_exists = uci_get(&format!("network.{section}")).is_ok_and(|value| value.is_some());
+    if !section_exists { return Ok(()); }
+    for (field, value) in expected {
+        require_existing_or_absent(&format!("network.{section}.{field}"), value)?;
+    }
+    Ok(())
+}
+
+/// Explicitly provisions only VLAN 40. It does not touch the switch, WAN VLANs,
+/// customer VLAN 30, or any pre-existing unrelated UCI section.
+pub fn apply_vendo_vlan() -> Result<(), String> {
+    let config = load_config();
+    let parent = config.parent_iface;
+    if !valid_iface_name(&parent) || !physical_interfaces().contains(&parent) {
+        return Err("Choose a detected physical Ethernet interface before applying VLAN 40.".to_string());
+    }
+    if !Path::new(&format!("/sys/class/net/{parent}/device")).exists() {
+        return Err("The selected parent interface is not a physical network device.".to_string());
+    }
+
+    // Never overwrite a pre-existing interface/device that does not match the
+    // VLAN 40 definition LibreFi expects.
+    verify_or_allow_section("librefi_vendo_vlan40", &[
+        ("name", VLAN_DEVICE), ("type", "8021q"), ("ifname", &parent), ("vid", "40")
+    ])?;
+    verify_or_allow_section("vendo", &[
+        ("proto", "static"), ("device", VLAN_DEVICE), ("ipaddr", VENDO_GATEWAY), ("netmask", "255.255.255.0")
+    ])?;
+    require_existing_or_absent("dhcp.vendo.interface", VENDO_IFACE)?;
+    require_existing_or_absent("dhcp.vendo.start", "100")?;
+    require_existing_or_absent("dhcp.vendo.limit", "150")?;
+
+    let existing_zone = uci_get("firewall.librefi_vendo_zone")?;
+    if existing_zone.is_some() {
+        require_existing_or_absent("firewall.librefi_vendo_zone.name", "vendo")?;
+    }
+
+    let snapshot_dir = format!(
+        "/tmp/librefi-vendo-vlan-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+    );
+    let backup_script = format!(r#"
+        set -e
+        mkdir -p '{snapshot_dir}'
+        for name in network dhcp firewall; do
+            [ ! -f "/etc/config/$name" ] || cp -p "/etc/config/$name" '{snapshot_dir}/'$name
+        done
+        nft list table inet librefi > '{snapshot_dir}/librefi.nft'
+    "#);
+    run_script(&backup_script).map_err(|error| format!("Could not back up current network configuration; no changes were made. {error}"))?;
+
+    let apply_script = format!(r#"
+        set -e
+        if ! uci -q get network.librefi_vendo_vlan40 >/dev/null; then
+            uci set network.librefi_vendo_vlan40=device
+            uci set network.librefi_vendo_vlan40.name='{VLAN_DEVICE}'
+            uci set network.librefi_vendo_vlan40.type='8021q'
+            uci set network.librefi_vendo_vlan40.ifname='{parent}'
+            uci set network.librefi_vendo_vlan40.vid='40'
+        fi
+        if ! uci -q get network.vendo >/dev/null; then
+            uci set network.vendo=interface
+            uci set network.vendo.proto='static'
+            uci set network.vendo.device='{VLAN_DEVICE}'
+            uci set network.vendo.ipaddr='{VENDO_GATEWAY}'
+            uci set network.vendo.netmask='255.255.255.0'
+        fi
+        if ! uci -q get dhcp.vendo >/dev/null; then
+            uci set dhcp.vendo=dhcp
+            uci set dhcp.vendo.interface='vendo'
+            uci set dhcp.vendo.start='100'
+            uci set dhcp.vendo.limit='150'
+            uci set dhcp.vendo.leasetime='12h'
+            uci add_list dhcp.vendo.dhcp_option='3,{VENDO_GATEWAY}'
+            uci add_list dhcp.vendo.dhcp_option='6,{VENDO_GATEWAY}'
+        fi
+
+        if ! uci -q get firewall.librefi_vendo_zone >/dev/null; then
+            uci set firewall.librefi_vendo_zone=zone
+            uci set firewall.librefi_vendo_zone.name='vendo'
+            uci add_list firewall.librefi_vendo_zone.network='vendo'
+            uci set firewall.librefi_vendo_zone.input='REJECT'
+            uci set firewall.librefi_vendo_zone.output='ACCEPT'
+            uci set firewall.librefi_vendo_zone.forward='REJECT'
+        fi
+
+        for rule in dhcp dns_udp dns_tcp http; do
+            if uci -q get "firewall.librefi_vendo_$rule" >/dev/null; then
+                echo "Existing firewall section librefi_vendo_$rule must be reviewed; refusing to overwrite it." >&2
+                exit 1
+            fi
+        done
+        uci set firewall.librefi_vendo_dhcp=rule
+        uci set firewall.librefi_vendo_dhcp.name='LibreFi-Vendo-DHCP'
+        uci set firewall.librefi_vendo_dhcp.src='vendo'
+        uci set firewall.librefi_vendo_dhcp.proto='udp'
+        uci set firewall.librefi_vendo_dhcp.dest_port='67'
+        uci set firewall.librefi_vendo_dhcp.target='ACCEPT'
+
+        for proto in udp tcp; do
+            section="librefi_vendo_dns_$proto"
+            uci set "firewall.$section=rule"
+            uci set "firewall.$section.name=LibreFi-Vendo-DNS-$proto"
+            uci set "firewall.$section.src=vendo"
+            uci set "firewall.$section.proto=$proto"
+            uci set "firewall.$section.dest_port=5353"
+            uci set "firewall.$section.target=ACCEPT"
+        done
+        uci set firewall.librefi_vendo_http=rule
+        uci set firewall.librefi_vendo_http.name='LibreFi-Vendo-HTTP'
+        uci set firewall.librefi_vendo_http.src='vendo'
+        uci set firewall.librefi_vendo_http.proto='tcp'
+        uci set firewall.librefi_vendo_http.dest_port='80'
+        uci set firewall.librefi_vendo_http.target='ACCEPT'
+
+        uci commit network
+        uci commit dhcp
+        uci commit firewall
+        /etc/init.d/network reload
+        /etc/init.d/firewall reload
+        /etc/init.d/dnsmasq restart
+
+        # DNS requests from VLAN 40 are redirected only to LibreFi's local resolver.
+        nft list chain inet librefi captive_nat >/dev/null
+        if ! nft list chain inet librefi captive_nat | grep -q 'librefi-vendo-dns-udp'; then
+            nft add rule inet librefi captive_nat iifname '{VLAN_DEVICE}' udp dport 53 dnat ip to '{VENDO_GATEWAY}:5353' comment '"librefi-vendo-dns-udp"'
+        fi
+        if ! nft list chain inet librefi captive_nat | grep -q 'librefi-vendo-dns-tcp'; then
+            nft add rule inet librefi captive_nat iifname '{VLAN_DEVICE}' tcp dport 53 dnat ip to '{VENDO_GATEWAY}:5353' comment '"librefi-vendo-dns-tcp"'
+        fi
+    "#);
+
+    match run_script(&apply_script) {
+        Ok(()) => {
+            let _ = std::fs::remove_dir_all(&snapshot_dir);
+            Ok(())
+        }
+        Err(apply_error) => {
+            let rollback = format!(r#"
+                set -e
+                for name in network dhcp firewall; do
+                    if [ -f '{snapshot_dir}/'$name ]; then cp -p '{snapshot_dir}/'$name "/etc/config/$name"; fi
+                done
+                /etc/init.d/network reload
+                /etc/init.d/firewall reload
+                /etc/init.d/dnsmasq restart
+                nft delete table inet librefi 2>/dev/null || true
+                nft -f '{snapshot_dir}/librefi.nft'
+            "#);
+            let rollback_result = run_script(&rollback);
+            let _ = std::fs::remove_dir_all(&snapshot_dir);
+            match rollback_result {
+                Ok(()) => Err(format!("VLAN 40 apply failed; previous network, DHCP, firewall and LibreFi nftables configuration was restored. {apply_error}")),
+                Err(error) => Err(format!("VLAN 40 apply failed: {apply_error}. AUTOMATIC ROLLBACK FAILED: {error}")),
+            }
+        }
+    }
+}
+
+pub fn network_status() -> serde_json::Value {
+    let config = load_config();
+    let interface_status = command_output("ubus", &["call", "network.interface.vendo", "status"])
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok());
+    serde_json::json!({
+        "physical_interfaces": physical_interfaces(),
+        "parent_iface": config.parent_iface,
+        "configured": uci_get("network.vendo").ok().flatten().is_some(),
+        "interface_up": interface_status.as_ref().and_then(|value| value.get("up")).and_then(serde_json::Value::as_bool).unwrap_or(false),
+        "gateway": VENDO_GATEWAY,
+        "vlan_id": 40
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{valid_iface_name, VENDO_GATEWAY, VLAN_DEVICE};
+
+    #[test]
+    fn validates_interface_names() {
+        assert!(valid_iface_name("enp2s0"));
+        assert!(!valid_iface_name("eth0;reboot"));
+        assert!(!valid_iface_name("this-interface-name-is-too-long"));
+    }
+
+    #[test]
+    fn vendo_vlan_defaults_are_stable() {
+        assert_eq!(VENDO_GATEWAY, "10.40.0.1");
+        assert_eq!(VLAN_DEVICE, "vlan40");
+    }
+}

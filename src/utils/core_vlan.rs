@@ -212,7 +212,7 @@ pub fn network_status() -> serde_json::Value {
     }
     serde_json::json!({
         "parent_iface": parent,
-        "physical_parent_iface": parent,
+        "vlan_parent_iface": crate::utils::vendo_network::resolve_vlan_parent(&parent).ok(),
         "vlan_ids": VLAN_IDS,
         "interfaces": interfaces,
         "configured": uci_get("network.librefi_vlan10").ok().flatten().is_some()

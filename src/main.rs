@@ -109,7 +109,7 @@ fn main() {
         let apply_status = match apply_result {
             Ok(()) => utils::network_config::NetworkApplyStatus {
                 status: "applied".to_string(),
-                message: "LAN, WAN, DHCP, DNS, captive portal and firewall setup completed."
+                message: "LibreFi captive-portal runtime redirect and access-control rules loaded. OpenWrt VLANs, WAN routing, DHCP, DNS, firewall/NAT and mwan3 infrastructure were not modified."
                     .to_string(),
                 updated_at: utils::db::current_timestamp() as u64,
             },

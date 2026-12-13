@@ -247,7 +247,7 @@ mod tests {
     fn vendo_dhcp_pool_rejects_network_gateway_and_broadcast_addresses() {
         assert!(dhcp_pool_range(0, 10).is_err());
         assert!(dhcp_pool_range(1, 10).is_err());
-        assert!(dhcp_pool_range(250, 5).is_err());
+        assert!(dhcp_pool_range(251, 5).is_err());
     }
 
     #[test]

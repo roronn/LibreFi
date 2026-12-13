@@ -49,6 +49,26 @@ fn verify_vendo_network() -> Result<(), String> {
         return Err("Vendo network must have gateway 10.40.0.1/24 before DHCP reservations can be applied.".to_string());
     }
 
+    for (key, expected) in [
+        ("network.vendo.proto", "static"),
+        ("network.vendo.device", "vlan40"),
+        ("firewall.librefi_vendo_zone.name", "vendo"),
+        ("firewall.librefi_vendo_zone.network", "vendo"),
+        ("firewall.librefi_vendo_zone.input", "REJECT"),
+        ("firewall.librefi_vendo_zone.forward", "REJECT"),
+        ("firewall.librefi_vendo_dhcp.src", "vendo"),
+        ("firewall.librefi_vendo_dhcp.dest_port", "67"),
+        ("firewall.librefi_vendo_dns_udp.dest_port", "5353"),
+        ("firewall.librefi_vendo_dns_tcp.dest_port", "5353"),
+        ("firewall.librefi_vendo_http.src", "vendo"),
+        ("firewall.librefi_vendo_http.dest_port", "80"),
+    ] {
+        let actual = run_uci(&["-q", "get", key])?;
+        if actual != expected {
+            return Err(format!("Vendo VLAN firewall/network setting {key} is not configured as expected; DHCP reservations were not applied."));
+        }
+    }
+
     let dhcp_interface = run_uci(&["-q", "get", "dhcp.vendo.interface"])?;
     if dhcp_interface != VENDO_NETWORK {
         return Err("The DHCP section 'dhcp.vendo' must serve the 'vendo' network before reservations can be applied.".to_string());
@@ -104,6 +124,7 @@ pub fn apply_vendo_dhcp_reservations() -> Result<usize, String> {
     let mut assignments = Vec::new();
     let mut seen_macs = std::collections::HashSet::new();
     let mut seen_ips = std::collections::HashSet::new();
+    let mut seen_sections = std::collections::HashSet::new();
 
     for vendo in vendos {
         match (vendo.physical_mac, vendo.static_ip) {
@@ -129,6 +150,10 @@ pub fn apply_vendo_dhcp_reservations() -> Result<usize, String> {
                 }
                 if !seen_macs.insert(mac.clone()) || !seen_ips.insert(ip.clone()) {
                     return Err("Duplicate Vendo physical MAC or static IP assignments were found. No DHCP changes were made.".to_string());
+                }
+                let section = managed_section(&vendo.vendo_id);
+                if !seen_sections.insert(section) {
+                    return Err("Two Vendo IDs map to the same managed DHCP section name. No DHCP changes were made.".to_string());
                 }
                 assignments.push((vendo.vendo_id, mac, parsed_ip.to_string()));
             }

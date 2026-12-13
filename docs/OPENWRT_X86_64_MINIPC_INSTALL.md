@@ -38,6 +38,8 @@ Set each access port's PVID to its matching VLAN. Keep VLAN membership and port 
 
 ## 3. Configure OpenWrt manually
 
+Before installing LibreFi, confirm the OpenWrt image has the standard `ip`, `uci`, `ubus`, `nft`, and `dnsmasq` commands/services. Use LuCI's System → Software page to install missing packages. For dual-ISP routing, also install the OpenWrt `mwan3` package and its `iptables-nft` dependency. LuCI is optional, but if installed its HTTP listener must be moved to port 8081.
+
 LibreFi does **not** provision OpenWrt infrastructure. Configure the VLAN devices, logical interfaces, DHCP, DNS, firewall zones, WAN NAT, LuCI listener and mwan3 in OpenWrt before starting LibreFi.
 
 ### Network interfaces
@@ -68,7 +70,7 @@ This gives customer leases in `10.0.0.100–10.0.0.249` and Vendo leases in `10.
 
 Configure the OpenWrt dnsmasq service to:
 
-- Listen on DNS port **5353** (not port 53).
+- Listen on DNS port **5353** (not port 53) on both the customer and Vendo router addresses.
 - Use `1.1.1.1` and `8.8.8.8` as upstream resolvers, or the resolvers you choose in LibreFi Admin.
 - Disable reading upstream resolvers from `resolv.conf` if you are specifying upstream servers explicitly.
 - Advertise the appropriate gateway as the DNS server for each DHCP scope.

@@ -1,10 +1,6 @@
 use crate::network::server::Server;
 use crate::utils::db::{CONFIG_TABLE, get_db};
-use crate::utils::network_config::{
-    NetworkConfig, load_network_apply_status, load_network_config, save_network_config,
-};
-use redb::ReadableDatabase;
-use serde::Deserialize;
+use crate::utils::network_config::{NetworkApplyStatus, load_network_apply_status, save_network_apply_status};
 use serde_json::json;
 
 use super::auth::parse_admin_payload;
@@ -249,17 +245,15 @@ pub fn handle_network(server: &mut Server) {
             res.content_type = "application/json".to_string();
             return;
         }
-
-        res.status = 200;
-        let mut response =
-            serde_json::to_value(load_network_config()).unwrap_or_else(|_| json!({}));
-        response["apply_status"] =
+        let mut status = crate::utils::core_vlan::installation_network_status();
+        status["apply_status"] =
             serde_json::to_value(load_network_apply_status()).unwrap_or(serde_json::Value::Null);
-        res.body = serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec());
+        res.status = 200;
+        res.body = serde_json::to_vec(&status).unwrap_or_else(|_| b"{}".to_vec());
         res.content_type = "application/json".to_string();
     });
 
-    server.post("/api/admin/network", |req, res| {
+    server.post("/api/admin/network/refresh", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;
             res.body = body;
@@ -267,39 +261,49 @@ pub fn handle_network(server: &mut Server) {
             return;
         }
 
-        let payload: NetworkPayload = match serde_json::from_slice(&req.body) {
-            Ok(value) => value,
-            Err(_) => {
-                res.status = 400;
-                res.body =
-                    serde_json::to_vec(&json!({"error":"Invalid network configuration payload"}))
-                        .unwrap();
-                res.content_type = "application/json".to_string();
-                return;
+        #[cfg(windows)]
+        let result: Result<serde_json::Value, String> =
+            Err("Live OpenWrt network detection is available only on OpenWrt.".to_string());
+
+        #[cfg(not(windows))]
+        let result: Result<serde_json::Value, String> = (|| {
+            let config = crate::utils::core_vlan::installation_network_config()?;
+            crate::utils::setup_captive_portal::setup_captive_portal(
+                &config.lan_iface,
+                &config.portal_ip,
+                config.portal_dns_port,
+            )?;
+            crate::utils::network_config::set_active_network_config(config);
+            crate::utils::setup_captive_portal::authorize_active_users();
+
+            let status = NetworkApplyStatus {
+                status: "applied".to_string(),
+                message: "OpenWrt values detected. LibreFi captive-portal runtime rules were synchronized. OpenWrt configuration was read only and not changed.".to_string(),
+                updated_at: crate::utils::db::current_timestamp() as u64,
+            };
+            save_network_apply_status(&status)?;
+            Ok(crate::utils::core_vlan::installation_network_status())
+        })();
+
+        match result {
+            Ok(mut status) => {
+                status["apply_status"] =
+                    serde_json::to_value(load_network_apply_status()).unwrap_or(serde_json::Value::Null);
+                res.status = 200;
+                res.body = serde_json::to_vec(&status).unwrap_or_else(|_| b"{}".to_vec());
             }
-        };
-
-        let config = NetworkConfig {
-            lan_iface: payload.lan_iface.trim().to_string(),
-            portal_ip: payload.portal_ip.trim().to_string(),
-            lan_netmask: payload.lan_netmask.trim().to_string(),
-            portal_dns_port: payload.portal_dns_port,
-            upstream_dns: payload
-                .upstream_dns
-                .iter()
-                .map(|value| value.trim().to_string())
-                .collect(),
-        };
-
-        if let Err(error) = save_network_config(&config) {
-            res.status = 400;
-            res.body = serde_json::to_vec(&json!({"error":error})).unwrap();
-            res.content_type = "application/json".to_string();
-            return;
+            Err(error) => {
+                let status = NetworkApplyStatus {
+                    status: "failed".to_string(),
+                    message: error.clone(),
+                    updated_at: crate::utils::db::current_timestamp() as u64,
+                };
+                let _ = save_network_apply_status(&status);
+                res.status = 400;
+                res.body = serde_json::to_vec(&json!({"error": error, "apply_status": status}))
+                    .unwrap_or_else(|_| b"{\"error\":\"Network refresh failed\"}".to_vec());
+            }
         }
-
-        res.status = 200;
-        res.body = b"{\"ok\":true,\"apply\":\"restart_librefi\"}".to_vec();
         res.content_type = "application/json".to_string();
     });
 }

@@ -442,7 +442,7 @@ export default function AdminSettings() {
                 <div className="flex items-center justify-between gap-3">
                     <div>
                         <h2 className="text-lg font-semibold">Multi-ISP Routing Status</h2>
-                        <p className="text-sm text-foreground/60">Live detection of the OpenWrt mwan3-nft routing service.</p>
+                        <p className="text-sm text-foreground/60">Live detection of the OpenWrt mwan3 routing service.</p>
                     </div>
                     <div className="flex items-center gap-2">
                         <Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>

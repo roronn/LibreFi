@@ -2,18 +2,16 @@
 
 This guide is for the `multivendo_monitoring` branch and OpenWrt 25.12.x on an x86-64 EFI mini PC.
 
-The supported release target is **`x86_64-unknown-linux-musl`**. Do not install a Windows binary or the normal Ubuntu `x86_64-unknown-linux-gnu` binary on OpenWrt.
+The supported binary target is **`x86_64-unknown-linux-musl`**. Do not install a Windows binary or a normal Ubuntu `x86_64-unknown-linux-gnu` binary on OpenWrt.
 
-## 1. Get the tested binary
-
-The GitHub Actions workflow builds the OpenWrt binary and publishes it as an artifact after the automated checks pass.
+## 1. Download the tested LibreFi binary
 
 1. Open the repository's **Actions** tab.
 2. Open the latest successful **Rust build and tests** run for branch `multivendo_monitoring`.
 3. Download the artifact named `librefi-openwrt-x86_64`.
-4. Extract the artifact. It contains the executable named `librefi`.
+4. Extract it. The executable is named `librefi`.
 
-You can also build it from Linux or WSL with the nightly Rust toolchain:
+You can also build it from Linux or WSL with nightly Rust:
 
 ```sh
 rustup toolchain install nightly --profile minimal
@@ -21,32 +19,95 @@ rustup target add x86_64-unknown-linux-musl --toolchain nightly
 cargo build --release --locked --target x86_64-unknown-linux-musl
 ```
 
-The embedded frontend is already committed under `dist/`, so Node.js is not required just to build or install the backend. Frontend source changes are rebuilt by the separate **Rebuild embedded frontend** workflow.
+The frontend is already embedded in the binary through the committed `dist/` assets. Node.js is not required to install the CI artifact.
 
-## 2. Prepare the mini PC network
+## 2. Configure the managed switch
 
-Connect the mini PC's upstream/WAN interface to your main router and its hotspot/LAN interface to your managed switch. Connect the customer access points and vendos to the hotspot LAN as appropriate.
+Configure the TP-Link managed switch manually. Do not use LibreFi to create VLANs.
 
-LibreFi's default network settings are:
+| VLAN | Purpose | Mini-PC trunk | Access ports |
+|---|---|---|---|
+| 10 | ISP 1 WAN | Tagged | ISP 1 modem/router port untagged, PVID 10 |
+| 20 | ISP 2 WAN | Tagged | ISP 2 modem/router port untagged, PVID 20 |
+| 30 | Customer Wi-Fi/AP network | Tagged | Customer AP ports untagged, PVID 30 |
+| 40 | Vendo network | Tagged | Vendo ports untagged, PVID 40 |
 
-| Setting | Default |
-|---|---|
-| LAN interface | `br-lan` |
-| Portal/gateway IP | `10.0.0.1` |
-| LAN netmask | `255.255.255.0` |
-| Captive DNS port | `5353` |
-| Upstream DNS | `1.1.1.1`, `8.8.8.8` |
-| WAN interface | Automatic detection |
+Use the actual switch port numbers for your cabling. The mini-PC uplink must carry all four VLANs tagged. Do not place customer APs or vendos on the ISP access VLANs.
 
-The LAN and WAN interfaces must be different. If automatic WAN detection does not find the correct interface, set it explicitly in **Admin → Settings → Network**.
+Set each access port's PVID to its matching VLAN. Keep VLAN membership and port isolation consistent with the separation you want between customer devices and vendos.
 
-**Access point mode is important for device recognition.** Configure TP-Link access points in AP mode and converted routers in AP/bridge mode, with their DHCP servers disabled and LAN-to-LAN uplinks. This lets the mini PC see each customer's individual MAC address. If an access point runs in router/NAT mode, LibreFi may see the access point's MAC for several different phones; do not use that topology for the MAC-based cross-browser recovery behavior.
+## 3. Configure OpenWrt manually
 
-Phone private Wi-Fi MAC addresses can also change. Cross-browser recognition by MAC is therefore best-effort, not cryptographic proof of a physical device.
+LibreFi does **not** provision OpenWrt infrastructure. Configure the VLAN devices, logical interfaces, DHCP, DNS, firewall zones, WAN NAT, LuCI listener and mwan3 in OpenWrt before starting LibreFi.
 
-## 3. Install the binary
+### Network interfaces
 
-From your computer, copy the extracted executable to the mini PC (replace the IP if you changed the initial OpenWrt address):
+Create VLAN devices on the mini-PC port connected to the switch trunk. The exact Linux device names depend on the mini-PC NIC and the OpenWrt bridge configuration. Common names are `br-lan.10`, `br-lan.20`, `br-lan.30`, and `br-lan.40`; use the names actually shown by OpenWrt.
+
+Create these logical interfaces:
+
+| OpenWrt logical interface | VLAN device | Protocol | IPv4 address |
+|---|---|---|---|
+| `wan` | VLAN 10 device | DHCP client | From ISP 1 |
+| `wan2` | VLAN 20 device | DHCP client | From ISP 2 |
+| `lan` | VLAN 30 device | Static | `10.0.0.1/24` |
+| `vendo` | VLAN 40 device | Static | `10.40.0.1/24` |
+
+The customer interface's Linux L3 device is what you must enter in LibreFi's **Customer LAN interface** field. It may be `br-lan.30`, `vlan30`, or another device name depending on your OpenWrt configuration. Do not assume the physical Ethernet port or bridge parent is the L3 interface.
+
+### DHCP and DNS
+
+Configure DHCP scopes manually in OpenWrt:
+
+| Scope | Start | Limit | DNS server advertised to clients |
+|---|---:|---:|---|
+| Customer (`lan`) | 100 | 150 | `10.0.0.1` |
+| Vendo (`vendo`) | 100 | 150 | `10.40.0.1` |
+
+This gives customer leases in `10.0.0.100–10.0.0.249` and Vendo leases in `10.40.0.100–10.40.0.249`. Add each Vendo's static MAC/IP reservation manually in OpenWrt using the reference information shown in Admin → Vendos.
+
+Configure the OpenWrt dnsmasq service to:
+
+- Listen on DNS port **5353** (not port 53).
+- Use `1.1.1.1` and `8.8.8.8` as upstream resolvers, or the resolvers you choose in LibreFi Admin.
+- Disable reading upstream resolvers from `resolv.conf` if you are specifying upstream servers explicitly.
+- Advertise the appropriate gateway as the DNS server for each DHCP scope.
+- Add address overrides pointing captive-portal connectivity-check domains to `10.0.0.1`.
+
+The portal DNS listener port and upstream resolvers in Admin → Settings must match the dnsmasq settings you configure manually. LibreFi's runtime nftables rules redirect customer DNS requests from port 53 to `10.0.0.1:5353`. If the OpenWrt logical interface named `vendo` exists, LibreFi also redirects Vendo DNS requests to `10.40.0.1:5353`.
+
+### Firewall, NAT and isolation
+
+Configure OpenWrt firewall zones and forwarding manually:
+
+- Put `wan` and `wan2` in the WAN zone and enable WAN masquerading/NAT.
+- Allow customer VLAN 30 to forward to the WAN zone.
+- Allow Vendo VLAN 40 to forward to the WAN zone if the controllers need Internet access.
+- Do not allow Vendo VLAN 40 to initiate connections to customer VLAN 30.
+- Allow customer and Vendo clients to reach the router's LibreFi HTTP service on TCP port 80.
+- Allow DNS access to the router's dnsmasq listener on TCP/UDP port 5353 from the customer and Vendo networks.
+- Keep Admin access restricted to the customer LAN. Vendo devices should use the Vendo WebSocket endpoint, not the Admin panel.
+
+OpenWrt's firewall handles WAN forwarding and masquerading. LibreFi installs only its own runtime captive-portal redirect and access-control nftables rules; it does not create firewall zones, forwarding rules, or WAN NAT.
+
+### LuCI and mwan3
+
+LibreFi serves the customer portal and Admin panel on TCP port 80. If LuCI's uhttpd HTTP listener is installed, move its HTTP listener to **8081** manually in OpenWrt to avoid a port conflict. Do not rely on LibreFi to change uhttpd.
+
+If using two ISPs:
+
+1. Install the OpenWrt `mwan3` package and its required dependencies.
+2. Configure the `wan` and `wan2` interfaces, tracking targets, policies, rules, weights, and failback behavior manually in OpenWrt.
+3. Include both WAN interfaces in the WAN firewall zone with masquerading enabled.
+4. Enable and start mwan3 in OpenWrt.
+
+Admin → Settings → Multi-ISP Reference Settings stores interface names and reference weights for LibreFi's runtime interface selection. It does **not** write `/etc/config/mwan3` or apply routing. The Multi-ISP Routing Status card is read-only.
+
+## 4. Install LibreFi
+
+Connect the mini PC's customer VLAN interface to the managed switch trunk and make sure you can reach the mini PC over SSH before changing its network configuration.
+
+From your computer, copy the downloaded executable to the mini PC. Replace the address if your initial OpenWrt management address is different:
 
 ```sh
 scp librefi root@10.0.0.1:/usr/bin/librefi
@@ -77,45 +138,60 @@ chmod 755 /etc/init.d/librefi
 /etc/init.d/librefi start
 ```
 
-LibreFi creates its database directory and database automatically at:
+LibreFi creates its database automatically at:
 
 ```
 /etc/librefi/data.redb
 ```
 
-**Do not delete or replace this database when updating the executable.** It contains the installation's settings, admin password, vouchers, sessions, vendo registrations, and monitoring records.
+**Do not delete or replace this database when updating the executable.** It contains the Admin password, settings, vouchers, customer sessions, vendo registrations, and monitoring records.
 
-## 4. First login and configuration
+## 5. First login and LibreFi settings
 
-1. Connect a device to the LibreFi hotspot LAN.
+1. Connect a test phone or laptop to an AP on VLAN 30.
 2. Open `http://10.0.0.1/admin`.
 3. On first login, create the Admin password. It must be 12–128 characters.
-4. Open **Settings → Network** and set the correct LAN interface, portal IP, netmask, DNS settings, and WAN interface for this mini PC.
-5. Save the settings and reboot OpenWrt so the network changes are applied.
+4. Open Admin → Settings → Installation Network.
+5. Set the Customer LAN interface to the actual Linux L3 device for VLAN 30. Set the gateway to `10.0.0.1`, netmask to `255.255.255.0`, DNS port to `5353`, and upstream resolvers to the same values configured in dnsmasq.
+6. Save. Restart LibreFi to load changed settings. Saving these settings does not change OpenWrt network interfaces, DHCP, DNS, firewall, LuCI or mwan3.
+7. In Admin → Settings → Multi-ISP Reference Settings, record `wan` and `wan2` if both are used. Configure the actual routing separately in OpenWrt.
+8. In Admin → Vendos, enter each controller's MAC address and reference IP. Create the matching static DHCP reservation manually in OpenWrt.
 
-The initial defaults are intended to make the first setup reachable at `10.0.0.1`. If you need a different address, change it in Admin after first login and then reboot.
+QoS remains an optional explicit LibreFi feature. Applying QoS writes LibreFi's rate-limit nftables include and reloads the OpenWrt firewall; it is separate from VLAN, WAN, DHCP, DNS and mwan3 provisioning.
 
-LibreFi configures the OpenWrt LAN/DHCP/DNS and captive-portal nftables rules at startup. The installation needs the standard OpenWrt tools and services used by that setup, including `ip`, `uci`, `ubus`, `nft`, `dnsmasq`, and the network/firewall init scripts. LuCI's `uhttpd` service is optional.
+## 6. Verify before connecting customers
 
-Admin access is restricted to the local device and the configured LibreFi LAN. Use the OpenWrt console or SSH for system-level recovery.
-
-## 5. Verify the service
-
-On OpenWrt:
+On OpenWrt, check the service and LibreFi runtime firewall table:
 
 ```sh
 pgrep -af librefi
 logread | grep -i librefi
+nft list table inet librefi
 ```
 
-From a device on the hotspot LAN, verify that:
+Check the manually configured interfaces and services:
+
+```sh
+ubus call network.interface.lan status
+ubus call network.interface.wan status
+ubus call network.interface.wan2 status
+ubus call network.interface.vendo status
+mwan3 status
+```
+
+From a test device on VLAN 30, verify:
 
 - `http://10.0.0.1` opens the NetSnop PisoWifi customer page.
 - `http://10.0.0.1/admin` opens the Admin panel.
-- Admin **System Health** reports the mini PC's resources.
-- Admin **Network** shows the expected LAN/WAN interfaces and apply status.
+- An uncredited client is redirected to the portal and cannot browse through the WAN.
+- A test voucher or coin payment grants Internet access.
+- Pausing and resuming a session updates access correctly.
+- A device on VLAN 40 can reach LibreFi's Vendo endpoint, but cannot access the customer LAN.
+- Both ISP links and failover/balancing behave as configured in OpenWrt.
 
-## 6. Updating LibreFi
+Test with one AP and one Vendo first. Verify the physical coin acceptor and controller firmware with small test transactions before opening the service to customers.
+
+## 7. Updating LibreFi
 
 Download the new `librefi-openwrt-x86_64` artifact from a successful workflow run. Copy it to a temporary filename first:
 
@@ -142,6 +218,8 @@ mv /usr/bin/librefi.previous /usr/bin/librefi
 /etc/init.d/librefi start
 ```
 
-## Automated checks
+## Automated checks and hardware testing
 
-The Rust workflow checks the edited Rust module's formatting, compiles the application, builds the OpenWrt x86-64 musl release binary, runs Rust unit tests, compiles all test targets, and runs the Windows API integration tests. These checks do not replace a first-boot test on the actual mini PC and access-point network.
+The Rust workflow formats and compiles the application, builds the OpenWrt x86-64 musl release binary, runs unit tests, compiles all test targets, and runs the Windows API integration tests. The frontend workflow rebuilds and embeds the React application.
+
+CI cannot test the actual mini-PC NIC mapping, managed-switch VLAN membership, OpenWrt firewall behavior, access points, Vendo controllers, or coin acceptor. Those require the first-boot checks above on the physical installation.

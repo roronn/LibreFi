@@ -238,16 +238,16 @@ fn test_external_access_point_registry_lifecycle() {
         .expect("Failed to load LAN settings for access point test")
         .into_json()
         .expect("Invalid LAN settings response");
-    let gateway: Ipv4Addr = network["portal_ip"]
+    let gateway: Ipv4Addr = network["gateway"]
         .as_str()
-        .expect("Missing portal IP")
+        .unwrap_or("10.0.0.1")
         .parse()
-        .expect("Invalid portal IP");
-    let netmask: Ipv4Addr = network["lan_netmask"]
+        .expect("Invalid detected customer gateway");
+    let netmask: Ipv4Addr = network["netmask"]
         .as_str()
-        .expect("Missing LAN netmask")
+        .unwrap_or("255.255.255.0")
         .parse()
-        .expect("Invalid LAN netmask");
+        .expect("Invalid detected customer netmask");
     let mask_bits = u32::from(netmask);
     let network_bits = u32::from(gateway) & mask_bits;
     let broadcast_bits = network_bits | !mask_bits;
@@ -334,58 +334,36 @@ fn test_external_access_point_registry_lifecycle() {
 }
 
 #[test]
-fn test_network_settings_validation_and_persistence() {
+fn test_installation_network_status_is_read_only() {
     let _guard = api_test_guard();
     let base_url = format!("{BASE_URL}/api/admin/network");
     let get_payload = query_payload(json!({"action": "get"}));
     let get_url = format!("{base_url}?payload={}", query_string(&get_payload));
-    let original: Value = admin_get(&get_url)
-        .expect("Failed to load existing network settings")
+    let status: Value = admin_get(&get_url)
+        .expect("Failed to load live OpenWrt network status")
         .into_json()
-        .expect("Invalid network settings response");
-    assert!(original.get("apply_status").is_some(), "Network response must expose startup apply status");
+        .expect("Invalid live network status response");
 
-    let updated = json!({
+    assert_eq!(status["customer_interface"], "lan30");
+    assert!(status.get("available").is_some());
+    assert!(status.get("apply_status").is_some());
+    assert!(status.get("gateway").is_some());
+    assert!(status.get("netmask").is_some());
+    assert!(status.get("portal_ip").is_none());
+    assert!(status.get("lan_iface").is_none());
+
+    let old_write_endpoint = admin_post(&base_url, json!({
         "lan_iface": "br-lan",
         "portal_ip": "10.20.30.1",
         "lan_netmask": "255.255.0.0",
         "portal_dns_port": 5353,
-        "upstream_dns": ["1.1.1.1", "8.8.8.8"],
-        "wan_iface": ""
-    });
-    let saved = admin_post(&base_url, updated.clone()).expect("Failed to save valid network settings");
-    assert_eq!(saved.status(), 200);
-    let saved_json: Value = saved.into_json().expect("Invalid network save response");
-    assert_eq!(saved_json["ok"], true);
-    assert_eq!(saved_json["apply"], "restart_librefi");
-
-    let persisted: Value = admin_get(&get_url)
-        .expect("Failed to reload network settings")
-        .into_json()
-        .expect("Invalid persisted network settings");
-    assert_eq!(persisted["portal_ip"], updated["portal_ip"]);
-    assert_eq!(persisted["lan_netmask"], updated["lan_netmask"]);
-    assert_eq!(persisted["upstream_dns"], updated["upstream_dns"]);
-
-    let invalid = admin_post(&base_url, json!({
-        "lan_iface": "br-lan",
-        "portal_ip": "10.20.30.1",
-        "lan_netmask": "255.0.255.0",
-        "portal_dns_port": 5353,
-        "upstream_dns": ["1.1.1.1"],
-        "wan_iface": ""
+        "upstream_dns": ["1.1.1.1"]
     }));
-    assert!(matches!(invalid, Err(ureq::Error::Status(400, _))));
+    assert!(matches!(old_write_endpoint, Err(ureq::Error::Status(404, _))));
 
-    let restore = json!({
-        "lan_iface": original["lan_iface"],
-        "portal_ip": original["portal_ip"],
-        "lan_netmask": original["lan_netmask"],
-        "portal_dns_port": original["portal_dns_port"],
-        "upstream_dns": original["upstream_dns"],
-        "wan_iface": original["wan_iface"]
-    });
-    assert_eq!(admin_post(&base_url, restore).expect("Failed to restore original network settings").status(), 200);
+    let refresh_url = format!("{BASE_URL}/api/admin/network/refresh");
+    let refresh = admin_post(&refresh_url, json!({}));
+    assert!(matches!(refresh, Err(ureq::Error::Status(400, _))));
 }
 
 #[test]

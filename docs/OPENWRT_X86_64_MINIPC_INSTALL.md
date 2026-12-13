@@ -189,7 +189,7 @@ LibreFi creates its database automatically at:
 7. In Admin → Settings → Multi-ISP Reference Settings, record `wan` and `wan2` if both are used. Configure the actual routing separately in OpenWrt.
 8. In Admin → Vendos, enter each controller's MAC address and reference IP. Create the matching static DHCP reservation manually in OpenWrt.
 
-QoS remains an optional explicit LibreFi feature. Applying QoS writes LibreFi's rate-limit nftables include and reloads the OpenWrt firewall; it is separate from VLAN, WAN, DHCP, DNS and mwan3 provisioning.
+QoS remains an optional explicit LibreFi feature. Applying QoS writes LibreFi's rate-limit nftables include and reloads the OpenWrt firewall; saved QoS settings are restored when LibreFi starts. Leave all QoS limits at 0 if you do not want LibreFi to manage rate limits. This is separate from VLAN, WAN, DHCP, DNS and mwan3 provisioning.
 
 ## 6. Verify before connecting customers
 

@@ -60,7 +60,8 @@ pub fn resolve_vlan_parent(physical_iface: &str) -> Result<String, String> {
         return Err("The selected VLAN trunk is not a detected physical Ethernet interface.".to_string());
     }
 
-    let master_path = Path::new(&format!("/sys/class/net/{physical_iface}/master"));
+    let master_path_string = format!("/sys/class/net/{physical_iface}/master");
+    let master_path = Path::new(&master_path_string);
     if !master_path.exists() {
         return Ok(physical_iface.to_string());
     }

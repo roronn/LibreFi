@@ -48,7 +48,7 @@ Before running it:
 - Make sure VLAN 10 is tagged on the mini-PC trunk and the ISP 1 access port is untagged/PVID 10. WAN1 must provide an IPv4 lease and default route so LuCI can be installed.
 - Confirm the mini-PC NIC name. The script defaults to `eth0`; change it if OpenWrt uses another name.
 
-Run these commands from the OpenWrt shell as root:
+Run these commands from the OpenWrt shell as root. Prefer the mini-PC's local console (monitor and keyboard): the script restarts networking, which can disconnect an SSH session while it is running.
 
 ```sh
 wget -O /root/monitoring_librefi_v7.sh https://raw.githubusercontent.com/roronn/LibreFi/multivendo_monitoring/scripts/monitoring_librefi_v7.sh

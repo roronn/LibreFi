@@ -7,53 +7,53 @@ pub struct Mwan3RuntimeStatus {
     pub installed: bool,
     pub service_enabled: bool,
     pub running: bool,
-    pub nft_table_present: bool,
+    pub routing_rules_present: bool,
     pub interfaces_status: String,
     pub message: String,
 }
 
-/// Inspect the OpenWrt mwan3-nft runtime without changing network state.
+/// Inspect the OpenWrt 25.12 mwan3 runtime without changing network state.
 /// A present CLI alone is not treated as proof that routing is active.
 pub fn runtime_status() -> Mwan3RuntimeStatus {
     let binary_present = Path::new("/usr/sbin/mwan3").is_file();
     let init_present = Path::new("/etc/init.d/mwan3").is_file();
-    let installed = binary_present && init_present;
+    let iptables_present = Path::new("/usr/sbin/iptables").is_file();
+    let installed = binary_present && init_present && iptables_present;
 
     let service_enabled = Path::new("/etc/rc.d/S20mwan3").exists()
         || Path::new("/etc/rc.d/S19mwan3").exists();
 
-    // Check independently of the mwan3 binaries: a stale nftables table
-    // must still be detected when the package or init script is missing.
-    let nft_table_present = Command::new("nft")
-        .args(["list", "table", "inet", "mwan3"])
+    // OpenWrt 25.12's official mwan3 package uses iptables/ipset. On fw4
+    // systems the iptables frontend is nft-backed; it does not create a
+    // standalone table named "inet mwan3". Detect its actual mangle rules.
+    let routing_rules_present = Command::new("/usr/sbin/iptables")
+        .args(["-t", "mangle", "-S"])
         .output()
-        .map(|output| output.status.success())
+        .map(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("mwan3_")
+        })
         .unwrap_or(false);
 
-    let (running, interfaces_status) = if installed && nft_table_present {
+    let interfaces_status = if installed {
         match Command::new("/usr/sbin/mwan3").arg("interfaces").output() {
-            Ok(output) if output.status.success() => (
-                true,
-                String::from_utf8_lossy(&output.stdout).trim().to_string(),
-            ),
-            Ok(output) => (
-                false,
-                String::from_utf8_lossy(&output.stderr).trim().to_string(),
-            ),
-            Err(error) => (false, error.to_string()),
+            Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout).trim().to_string(),
+            Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            Err(error) => error.to_string(),
         }
     } else {
-        (false, String::new())
+        String::new()
     };
+    let running = installed && routing_rules_present;
 
     let message = if !installed {
-        "mwan3-nft is not installed. Multi-ISP settings are saved but routing is not active."
+        "mwan3 is not installed. Multi-ISP settings are saved but routing is not active."
     } else if !service_enabled {
-        "mwan3-nft is installed but its service is not enabled at startup."
+        "mwan3 is installed but its service is not enabled at startup."
     } else if !running {
-        "mwan3-nft is installed, but its routing table or interface status is unavailable."
+        "mwan3 is installed, but its routing rules are not active."
     } else {
-        "mwan3-nft routing service is active. Check interface status for upstream health."
+        "mwan3 routing rules are active. Check interface status for upstream health."
     }
     .to_string();
 
@@ -61,7 +61,7 @@ pub fn runtime_status() -> Mwan3RuntimeStatus {
         installed,
         service_enabled,
         running,
-        nft_table_present,
+        routing_rules_present,
         interfaces_status,
         message,
     }
@@ -97,7 +97,7 @@ pub fn apply_saved_config() -> Result<Mwan3RuntimeStatus, String> {
         }
 
         let status = runtime_status();
-        if status.nft_table_present || status.running {
+        if status.routing_rules_present || status.running {
             return Err("mwan3 was stopped, but its routing table or interface runtime is still present. Check the OpenWrt mwan3 service before relying on single-WAN routing.".to_string());
         }
         if status.service_enabled {
@@ -116,8 +116,9 @@ pub fn apply_saved_config() -> Result<Mwan3RuntimeStatus, String> {
     if !Path::new("/etc/init.d/mwan3").is_file()
         || !Path::new("/usr/sbin/mwan3").is_file()
         || !Path::new("/usr/sbin/mwan3track").is_file()
+        || !Path::new("/usr/sbin/iptables").is_file()
     {
-        return Err("mwan3-nft is not installed. Install and verify the OpenWrt package before applying ISP settings.".to_string());
+        return Err("The OpenWrt mwan3 package, init script, tracker, or iptables frontend is missing. Install the official mwan3 package before applying ISP settings.".to_string());
     }
 
     let original = fs::read(CONFIG_PATH).ok();
@@ -158,10 +159,10 @@ pub fn apply_saved_config() -> Result<Mwan3RuntimeStatus, String> {
             return Err(format!("mwan3 rejected the new configuration: {}", String::from_utf8_lossy(&reload.stderr).trim()));
         }
 
-        let nft = Command::new("nft").args(["list", "table", "inet", "mwan3"]).output()
-            .map_err(|error| format!("Unable to verify mwan3 nftables table: {error}"))?;
-        if !nft.status.success() {
-            return Err("mwan3 reload returned success, but its nftables routing table is missing.".to_string());
+        let rules = Command::new("/usr/sbin/iptables").args(["-t", "mangle", "-S"]).output()
+            .map_err(|error| format!("Unable to verify mwan3 routing rules: {error}"))?;
+        if !rules.status.success() || !String::from_utf8_lossy(&rules.stdout).contains("mwan3_") {
+            return Err("mwan3 reload returned success, but its mangle routing rules are missing.".to_string());
         }
 
         let status = Command::new("/usr/sbin/mwan3").arg("interfaces").output()

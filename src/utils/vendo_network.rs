@@ -9,7 +9,6 @@ const CONFIG_KEY: &str = "vendo_network";
 const VLAN_DEVICE: &str = "vlan40";
 const VENDO_IFACE: &str = "vendo";
 const VENDO_GATEWAY: &str = "10.40.0.1";
-const MANAGED_FIREWALL_PREFIX: &str = "librefi_vendo_";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VendoNetworkConfig {

@@ -1,4 +1,4 @@
-use crate::utils::db::{CONFIG_TABLE, get_db};
+use crate::utils::db::get_db;
 use redb::ReadableDatabase;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -76,8 +76,14 @@ pub fn apply_core_vlans() -> Result<(), String> {
     }
 
     for (index, vid) in VLAN_IDS.iter().enumerate() {
+        let section = format!("librefi_vlan{vid}");
+        let link_exists = command_output("ip", &["link", "show", "dev", VLAN_DEVICES[index]])
+            .is_ok_and(|output| output.status.success());
+        if link_exists && uci_get(&format!("network.{section}"))?.is_none() {
+            return Err(format!("A Linux interface named {} already exists but is not managed by LibreFi; it was left untouched.", VLAN_DEVICES[index]));
+        }
         verify_vlan_device(
-            &format!("librefi_vlan{vid}"),
+            &section,
             VLAN_DEVICES[index],
             &parent,
             &vid.to_string(),

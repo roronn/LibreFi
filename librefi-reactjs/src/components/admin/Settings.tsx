@@ -371,7 +371,7 @@ export default function AdminSettings() {
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div><h2 className="text-lg font-semibold">Multi-ISP Reference Settings</h2><p className="text-sm text-foreground/60">List the OpenWrt logical WAN interfaces LibreFi should include in captive-portal NAT. Configure VLANs, DHCP WAN interfaces, mwan3 policies, weights, and failover manually in OpenWrt. LibreFi does not write mwan3 configuration.</p></div>
-                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP routing</Label><p className="text-xs text-foreground/50">This only controls which WAN devices LibreFi includes in its runtime NAT rules.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
+                <div className="flex items-center justify-between gap-4"><div><Label>Use multiple WAN interfaces</Label><p className="text-xs text-foreground/50">This only controls which WAN devices LibreFi includes in its runtime NAT rules.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
                 <div className="space-y-3">
                     {mwanConfig.isps.map((isp, index) => (
                         <div key={isp.id} className="rounded-lg border border-border p-4 space-y-3">
@@ -381,8 +381,8 @@ export default function AdminSettings() {
                                 <div className="space-y-1.5"><Label>OpenWrt logical interface</Label><Input maxLength={15} placeholder="wan / wan2" value={isp.interface} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, interface: e.target.value } : item) }))} /></div>
                                 <div className="space-y-1.5"><Label>Weight (0–100)</Label><Input type="number" min={0} max={100} step={1} value={isp.weight} disabled={isp.backup_only} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, weight: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : item) }))} /></div>
                             </div>
-                            <div className="flex items-center justify-between gap-3"><div><Label>Backup-only ISP</Label><p className="text-xs text-foreground/50">Excluded from normal balancing; reserved for primary ISP failure.</p></div><Switch checked={isp.backup_only} onCheckedChange={backup_only => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, backup_only, weight: backup_only ? 0 : item.weight } : item) }))} /></div>
-                            {!isp.backup_only && isp.enabled && isp.weight > 0 && <p className="text-xs text-foreground/60">Configured share: {primaryShares.find(item => item.id === isp.id)?.percent.toFixed(1) ?? "0.0"}% of new connections.</p>}
+                            <div className="flex items-center justify-between gap-3"><div><Label>Backup-only ISP</Label><p className="text-xs text-foreground/50">Reference only: configure this ISP as backup-only in OpenWrt mwan3.</p></div><Switch checked={isp.backup_only} onCheckedChange={backup_only => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, backup_only, weight: backup_only ? 0 : item.weight } : item) }))} /></div>
+                            {!isp.backup_only && isp.enabled && isp.weight > 0 && <p className="text-xs text-foreground/60">Reference share: {primaryShares.find(item => item.id === isp.id)?.percent.toFixed(1) ?? "0.0"}% for manual mwan3 configuration.</p>}
                         </div>
                     ))}
                     {mwanConfig.isps.length < 2 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}

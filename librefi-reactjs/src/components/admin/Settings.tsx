@@ -16,7 +16,7 @@ export default function AdminSettings() {
     });
     const [network, setNetwork] = useState({
         lan_iface: "br-lan", portal_ip: "10.0.0.1", lan_netmask: "255.255.255.0",
-        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8", wan_iface: "", max_dhcp_clients: 150
+        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8", wan_iface: ""
     });
     const [loadingNetwork, setLoadingNetwork] = useState(false);
     const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
@@ -73,7 +73,6 @@ export default function AdminSettings() {
                 portal_dns_port: data.portal_dns_port || 5353,
                 upstream_dns: Array.isArray(data.upstream_dns) ? data.upstream_dns.join(", ") : "1.1.1.1, 8.8.8.8",
                 wan_iface: data.wan_iface || "",
-                max_dhcp_clients: data.max_dhcp_clients || 150
             });
         }
 

@@ -299,7 +299,7 @@ pub fn handle_network(server: &mut Server) {
         }
 
         res.status = 200;
-        res.body = b"{\"ok\":true,\"apply\":\"next_reboot\"}".to_vec();
+        res.body = b"{\"ok\":true,\"apply\":\"restart_librefi\"}".to_vec();
         res.content_type = "application/json".to_string();
     });
 }

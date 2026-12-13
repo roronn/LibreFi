@@ -196,11 +196,11 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
             uci set firewall.librefi_vendo_zone.forward='REJECT'
         fi
 
-        ensure_value() {
+        ensure_value() {{
             actual=$(uci -q get "$1" 2>/dev/null || true)
             if [ "$actual" != "$2" ]; then echo "Existing $1 does not match expected value; refusing to overwrite." >&2; exit 1; fi
-        }
-        ensure_rule() {
+        }}
+        ensure_rule() {{
             section="$1"; rule_name="$2"; proto="$3"; port="$4"
             if ! uci -q get "firewall.$section" >/dev/null; then
                 uci set "firewall.$section=rule"
@@ -216,7 +216,7 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
                 ensure_value "firewall.$section.dest_port" "$port"
                 ensure_value "firewall.$section.target" ACCEPT
             fi
-        }
+        }}
         ensure_rule librefi_vendo_dhcp LibreFi-Vendo-DHCP udp 67
         ensure_rule librefi_vendo_dns_udp LibreFi-Vendo-DNS-udp udp 5353
         ensure_rule librefi_vendo_dns_tcp LibreFi-Vendo-DNS-tcp tcp 5353

@@ -113,10 +113,12 @@ fn require_existing_or_absent(key: &str, expected: &str) -> Result<(), String> {
 }
 
 fn verify_or_allow_section(section: &str, expected: &[(&str, &str)]) -> Result<(), String> {
-    let section_exists = uci_get(&format!("network.{section}")).is_ok_and(|value| value.is_some());
-    if !section_exists { return Ok(()); }
+    if uci_get(&format!("network.{section}"))?.is_none() { return Ok(()); }
     for (field, value) in expected {
-        require_existing_or_absent(&format!("network.{section}.{field}"), value)?;
+        let key = format!("network.{section}.{field}");
+        if uci_get(&key)?.as_deref() != Some(*value) {
+            return Err(format!("Existing OpenWrt section {section} does not match required VLAN 40 setting {field}={value}; left unchanged."));
+        }
     }
     Ok(())
 }
@@ -141,13 +143,15 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
     verify_or_allow_section("vendo", &[
         ("proto", "static"), ("device", VLAN_DEVICE), ("ipaddr", VENDO_GATEWAY), ("netmask", "255.255.255.0")
     ])?;
-    require_existing_or_absent("dhcp.vendo.interface", VENDO_IFACE)?;
-    require_existing_or_absent("dhcp.vendo.start", "100")?;
-    require_existing_or_absent("dhcp.vendo.limit", "150")?;
-
-    let existing_zone = uci_get("firewall.librefi_vendo_zone")?;
-    if existing_zone.is_some() {
-        require_existing_or_absent("firewall.librefi_vendo_zone.name", "vendo")?;
+    if uci_get("dhcp.vendo")?.is_some() {
+        for (key, expected) in [("dhcp.vendo.interface", VENDO_IFACE), ("dhcp.vendo.start", "100"), ("dhcp.vendo.limit", "150")] {
+            if uci_get(key)?.as_deref() != Some(expected) { return Err(format!("Existing {key} must be {expected}; left unchanged.")); }
+        }
+    }
+    if uci_get("firewall.librefi_vendo_zone")?.is_some() {
+        for (key, expected) in [("firewall.librefi_vendo_zone.name", "vendo"), ("firewall.librefi_vendo_zone.network", "vendo"), ("firewall.librefi_vendo_zone.input", "REJECT"), ("firewall.librefi_vendo_zone.output", "ACCEPT"), ("firewall.librefi_vendo_zone.forward", "REJECT")] {
+            if uci_get(key)?.as_deref() != Some(expected) { return Err(format!("Existing {key} does not match isolated Vendo firewall zone; left unchanged.")); }
+        }
     }
 
     let snapshot_dir = format!(

@@ -407,30 +407,52 @@ export default function AdminSettings() {
                         <p className="mt-1 text-xs text-foreground/50">Updated: {new Date(installationNetwork.apply_status.updated_at * 1000).toLocaleString()}</p>
                     </div>
                 )}
-                {installationNetwork?.available ? (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer interface</p><p className="font-medium">{installationNetwork.customer_interface} ({installationNetwork.device})</p></div>
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer gateway/portal IP</p><p className="font-medium">{installationNetwork.gateway}</p><p className="mt-1 text-xs text-foreground/50">Change this IP in LuCI under Network → Interfaces → lan30 → IPv4 address. Save and apply, then select Refresh here.</p></div>
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer subnet mask</p><p className="font-medium">{installationNetwork.netmask}</p><p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30 → IPv4 netmask.</p></div>
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">DNS listener port</p><p className="font-medium">{installationNetwork.dns_port}</p><p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → DHCP and DNS → DNS forwardings / dnsmasq settings.</p></div>
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">DHCP pool</p><p className="font-medium">{installationNetwork.dhcp_start && installationNetwork.dhcp_limit ? `Start offset ${installationNetwork.dhcp_start}, ${installationNetwork.dhcp_limit} addresses` : "Not detected"}</p><p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30 → DHCP Server → General Setup.</p></div>
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">DNS advertised to customers</p><p className="font-medium">{installationNetwork.dhcp_dns || "Not explicitly configured"}</p><p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30 → DHCP Server → Advanced Settings.</p></div>
-                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Upstream DNS servers</p><p className="font-medium break-words">{installationNetwork.upstream_dns?.length ? installationNetwork.upstream_dns.join(", ") : "Not explicitly configured"}</p><p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → DHCP and DNS → Forwards.</p></div>
+                {!installationNetwork?.available && (
+                    <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+                        {installationNetwork?.message || "OpenWrt network information has not been detected yet. Values will appear when LibreFi is running on the OpenWrt mini PC."}
+                    </p>
+                )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">Customer interface</p>
+                        <p className="font-medium">{installationNetwork?.available ? `${installationNetwork.customer_interface} (${installationNetwork.device})` : "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30. Change the interface device here.</p>
                     </div>
-                ) : <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">{installationNetwork?.message || "OpenWrt network information has not been detected yet."}</p>}
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">Customer gateway/portal IP</p>
+                        <p className="font-medium">{installationNetwork?.gateway || "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30 → IPv4 address. Save and apply, then select Refresh here.</p>
+                    </div>
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">Customer subnet mask</p>
+                        <p className="font-medium">{installationNetwork?.netmask || "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30 → IPv4 netmask.</p>
+                    </div>
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">DNS listener port</p>
+                        <p className="font-medium">{installationNetwork?.dns_port ?? "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → DHCP and DNS → dnsmasq settings → DNS server port.</p>
+                    </div>
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">DHCP pool</p>
+                        <p className="font-medium">{installationNetwork?.dhcp_start && installationNetwork?.dhcp_limit ? `Start offset ${installationNetwork.dhcp_start}, ${installationNetwork.dhcp_limit} addresses` : "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30 → DHCP Server → General Setup.</p>
+                    </div>
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">DNS advertised to customers</p>
+                        <p className="font-medium">{installationNetwork?.dhcp_dns || "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → lan30 → DHCP Server → Advanced Settings.</p>
+                    </div>
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">Upstream DNS servers</p>
+                        <p className="font-medium break-words">{installationNetwork?.upstream_dns?.length ? installationNetwork.upstream_dns.join(", ") : "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → DHCP and DNS → Forwards.</p>
+                    </div>
+                </div>
                 <div className="flex flex-wrap items-center gap-3 text-sm">
-                    {installationNetwork?.luci_url ? <a href={installationNetwork.luci_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Open OpenWrt LuCI</a> : <span className="text-foreground/50">LuCI URL unavailable until the management interface is detected.</span>}
+                    {installationNetwork?.luci_url ? <a href={installationNetwork.luci_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Open OpenWrt LuCI</a> : <span className="text-foreground/50">LuCI link appears when the management interface is detected on OpenWrt.</span>}
                 </div>
-                <div className="rounded-md border border-border p-3 text-sm space-y-2">
-                    <p className="font-medium">How to change the network</p>
-                    <ol className="list-decimal pl-5 space-y-1 text-foreground/70">
-                        <li><strong>Customer interface (lan30):</strong> Change the device, IPv4 address, and netmask in LuCI under Network → Interfaces.</li>
-                        <li><strong>DHCP and DNS:</strong> Change the DHCP pool, advertised DNS, listener port, upstream DNS, and captive-portal hostname overrides.</li>
-                        <li><strong>Firewall:</strong> Ensure the customer zone and DNS allow rule match the customer interface and DNS port.</li>
-                        <li><strong>Refresh:</strong> Save and apply changes in LuCI, then return here and select Refresh.</li>
-                    </ol>
-                    <p className="text-xs text-foreground/50">Keep management on VLAN 1. Do not change it while connected through that interface.</p>
-                </div>
+                <p className="text-xs text-foreground/50">Keep management on VLAN 1. Do not change it while connected through that interface. Configure the customer firewall zone, DNS allow rule, and captive-portal hostname overrides in LuCI as needed.</p>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>

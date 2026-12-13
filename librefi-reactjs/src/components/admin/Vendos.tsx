@@ -36,7 +36,7 @@ export default function AdminVendos() {
     const [ipRangeEnd, setIpRangeEnd] = useState("10.40.0.50");
     const [suggestedIp, setSuggestedIp] = useState<string | null>(null);
     const [networkSaving, setNetworkSaving] = useState(false);
-    const [vendoVlanStatus, setVendoVlanStatus] = useState<{ configured: boolean; interface_up: boolean; gateway: string; vlan_id: number } | null>(null);
+    const [vendoVlanStatus, setVendoVlanStatus] = useState<{ configured: boolean; interface_up: boolean; gateway: string; gateway_present: boolean; vlan_id: number } | null>(null);
 
     const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
 
@@ -355,7 +355,7 @@ export default function AdminVendos() {
                     </p>
                 </div>
                 <p className="text-sm">
-                    Status: <span className="font-medium">{vendoVlanStatus?.interface_up ? "Online" : vendoVlanStatus?.configured ? "Configured, but offline" : "Not configured in OpenWrt"}</span>
+                    Status: <span className="font-medium">{vendoVlanStatus?.interface_up && vendoVlanStatus?.gateway_present ? "Online · gateway verified" : vendoVlanStatus?.configured ? "Configured, but offline or gateway mismatch" : "Not configured in OpenWrt"}</span>
                     {" · "}Gateway: 10.40.0.1/24{" · "}VLAN ID: 40
                 </p>
             </section>

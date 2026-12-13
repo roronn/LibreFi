@@ -36,14 +36,6 @@ fn uci_get(key: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn run_uci(args: &[&str]) -> Result<(), String> {
-    let output = command_output("uci", args)?;
-    if !output.status.success() {
-        return Err(format!("uci {} failed: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
-    }
-    Ok(())
-}
-
 fn run_script(script: &str) -> Result<(), String> {
     let output = command_output("sh", &["-c", script])?;
     if !output.status.success() {
@@ -101,15 +93,6 @@ pub fn save_config(config: &VendoNetworkConfig) -> Result<(), String> {
         table.insert(CONFIG_KEY, json.as_str()).map_err(|error| error.to_string())?;
     }
     txn.commit().map_err(|error| error.to_string())
-}
-
-fn require_existing_or_absent(key: &str, expected: &str) -> Result<(), String> {
-    if let Some(actual) = uci_get(key)? {
-        if actual != expected {
-            return Err(format!("Existing OpenWrt setting {key} is '{actual}', expected '{expected}'. It was left unchanged; inspect the existing VLAN configuration before applying."));
-        }
-    }
-    Ok(())
 }
 
 fn verify_or_allow_section(section: &str, expected: &[(&str, &str)]) -> Result<(), String> {
@@ -191,7 +174,11 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
             uci set dhcp.vendo.start='100'
             uci set dhcp.vendo.limit='150'
             uci set dhcp.vendo.leasetime='12h'
+        fi
+        if ! uci -q show dhcp.vendo | grep -Fq '3,{VENDO_GATEWAY}'; then
             uci add_list dhcp.vendo.dhcp_option='3,{VENDO_GATEWAY}'
+        fi
+        if ! uci -q show dhcp.vendo | grep -Fq '6,{VENDO_GATEWAY}'; then
             uci add_list dhcp.vendo.dhcp_option='6,{VENDO_GATEWAY}'
         fi
 

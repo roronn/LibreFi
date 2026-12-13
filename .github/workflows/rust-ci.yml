@@ -6,6 +6,9 @@ on:
       - multivendo_monitoring
     paths:
       - "src/**"
+      - "librefi-reactjs/**"
+      - "scripts/**"
+      - "docs/**"
       - "tests/**"
       - "dist/**"
       - "Cargo.toml"
@@ -17,6 +20,9 @@ on:
       - multivendo_monitoring
     paths:
       - "src/**"
+      - "librefi-reactjs/**"
+      - "scripts/**"
+      - "docs/**"
       - "tests/**"
       - "dist/**"
       - "Cargo.toml"
@@ -55,7 +61,7 @@ jobs:
           rustup component add rustfmt --toolchain nightly
 
       - name: Check Rust formatting
-        run: rustfmt --check src/routes/init.rs
+        run: cargo fmt --all -- --check
 
       - name: Compile application
         run: cargo check --locked

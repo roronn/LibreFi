@@ -76,7 +76,7 @@ Create these logical interfaces:
 | `lan30` (customer) | `br-lan.30` | Static | `10.0.0.1/24` |
 | `vendo` | `br-lan.40` | Static | `10.40.0.1/24` |
 
-With the provisioning script, the customer interface's Linux L3 device is `br-lan.30`. Enter that in LibreFi's **Customer LAN interface** field. Do not use the management interface `br-lan.1` or the physical Ethernet port.
+With the provisioning script, the customer interface's Linux L3 device is `br-lan.30`. LibreFi detects this from OpenWrt's `lan30` interface status; the Admin page displays it read-only. Do not use the management interface `br-lan.1` or the physical Ethernet port.
 
 ### DHCP and DNS
 
@@ -197,9 +197,9 @@ LibreFi creates its database automatically at:
 1. Connect a test phone or laptop to an AP on VLAN 30.
 2. Open `http://10.0.0.1/admin`.
 3. On first login, create the Admin password. It must be 12–128 characters.
-4. Open Admin → Settings → Installation Network.
-5. Set the Customer LAN interface to the actual Linux L3 device for VLAN 30. Set the gateway to `10.0.0.1`, netmask to `255.255.255.0`, DNS port to `5353`, and upstream resolvers to the same values configured in dnsmasq.
-6. Save. Restart LibreFi to load changed settings. Saving these settings does not change OpenWrt network interfaces, DHCP, DNS, firewall, LuCI or mwan3.
+4. Open Admin → Settings → Installation Network. The page reads the customer interface, gateway, netmask, DHCP pool, DNS listener port, upstream resolvers, and LuCI address directly from OpenWrt. These values are read-only.
+5. To change them, use LuCI → Network → Interfaces to edit `lan30`, and Network → DHCP and DNS to edit the customer DHCP pool and dnsmasq settings. Apply the changes in LuCI.
+6. Return to Installation Network and select **Refresh**. LibreFi reads the updated OpenWrt values and synchronizes its own captive-portal runtime nftables rules. The refresh does not edit OpenWrt configuration.
 7. In Admin → Settings → Multi-ISP Reference Settings, record `wan` and `wan2` if both are used. Configure the actual routing separately in OpenWrt.
 8. In Admin → Vendos, enter each controller's MAC address and reference IP. Create the matching static DHCP reservation manually in OpenWrt.
 

@@ -62,6 +62,7 @@ export default function AdminVendos() {
                     configured: vlanData.configured === true,
                     interface_up: vlanData.interface_up === true,
                     gateway: vlanData.gateway || "10.40.0.1",
+                    gateway_present: vlanData.gateway_present === true,
                     vlan_id: Number(vlanData.vlan_id || 40),
                 });
             }

@@ -119,7 +119,7 @@ pub fn installation_network_status() -> serde_json::Value {
         output("uci", &["-q", "get", key]).filter(|value| !value.is_empty())
     }
     fn uci_list(key: &str) -> Vec<String> {
-        uci(key).unwrap_or_default().lines().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string).collect()
+        uci(key).unwrap_or_default().split_whitespace().map(str::to_string).collect()
     }
 
     let customer = interface_status("lan30");

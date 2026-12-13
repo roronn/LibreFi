@@ -48,6 +48,36 @@ fn valid_iface_name(name: &str) -> bool {
         && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
+/// Resolve the selected physical trunk to its bridge master when OpenWrt
+/// has already enslaved it to a bridge (the common x86 br-lan layout).
+/// VLAN upper devices must be created on the bridge in that case, not on
+/// the enslaved physical port.
+pub fn resolve_vlan_parent(physical_iface: &str) -> Result<String, String> {
+    if !valid_iface_name(physical_iface)
+        || !physical_interfaces().contains(&physical_iface.to_string())
+        || !Path::new(&format!("/sys/class/net/{physical_iface}/device")).exists()
+    {
+        return Err("The selected VLAN trunk is not a detected physical Ethernet interface.".to_string());
+    }
+
+    let master_path = Path::new(&format!("/sys/class/net/{physical_iface}/master"));
+    if !master_path.exists() {
+        return Ok(physical_iface.to_string());
+    }
+
+    let master = std::fs::read_link(master_path)
+        .map_err(|error| format!("Unable to inspect the selected trunk's network master: {error}"))?;
+    let master_name = master.file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "The selected trunk has an invalid network master.".to_string())?;
+    if !valid_iface_name(master_name)
+        || !Path::new(&format!("/sys/class/net/{master_name}/bridge")).exists()
+    {
+        return Err(format!("The selected physical trunk is attached to {master_name}, which is not a Linux bridge. Refusing to create VLANs on an ambiguous parent."));
+    }
+    Ok(master_name.to_string())
+}
+
 pub fn physical_interfaces() -> Vec<String> {
     let mut interfaces = std::fs::read_dir("/sys/class/net")
         .ok()
@@ -113,13 +143,8 @@ fn verify_or_allow_section(section: &str, section_type: &str, expected: &[(&str,
 /// customer VLAN 30, or any pre-existing unrelated UCI section.
 pub fn apply_vendo_vlan() -> Result<(), String> {
     let config = load_config();
-    let parent = config.parent_iface;
-    if !valid_iface_name(&parent) || !physical_interfaces().contains(&parent) {
-        return Err("Choose a detected physical Ethernet interface before applying VLAN 40.".to_string());
-    }
-    if !Path::new(&format!("/sys/class/net/{parent}/device")).exists() {
-        return Err("The selected parent interface is not a physical network device.".to_string());
-    }
+    let physical_parent = config.parent_iface;
+    let parent = resolve_vlan_parent(&physical_parent)?;
     let vlan_link_exists = command_output("ip", &["link", "show", "dev", VLAN_DEVICE])
         .is_ok_and(|output| output.status.success());
     let vlan_uci_exists = uci_get("network.librefi_vendo_vlan40")?.is_some();
@@ -290,6 +315,7 @@ pub fn network_status() -> serde_json::Value {
     serde_json::json!({
         "physical_interfaces": physical_interfaces(),
         "parent_iface": config.parent_iface,
+        "vlan_parent_iface": resolve_vlan_parent(&config.parent_iface).ok(),
         "configured": uci_get("network.vendo").ok().flatten().is_some(),
         "interface_up": interface_status.as_ref().and_then(|value| value.get("up")).and_then(serde_json::Value::as_bool).unwrap_or(false),
         "gateway": VENDO_GATEWAY,

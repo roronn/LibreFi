@@ -427,10 +427,18 @@ export default function AdminSettings() {
                         </div>
                     )}
                 </div>
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                    <a href={`http://${network.portal_ip}:8081`} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Open OpenWrt LuCI (port 8081)</a>
+                    <span className="text-xs text-foreground/50">Configure LuCI to use port 8081 manually so it does not conflict with LibreFi on port 80.</span>
+                </div>
                 <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-1.5">
                         <Label>Customer LAN interface</Label>
-                        <Input value={network.lan_iface} maxLength={15} placeholder="br-lan" onChange={e => setNetwork({ ...network, lan_iface: e.target.value })} />
+                        <Input list="librefi-customer-lan-interfaces" value={network.lan_iface} maxLength={15} placeholder="br-lan.30" onChange={e => setNetwork({ ...network, lan_iface: e.target.value })} />
+                        <datalist id="librefi-customer-lan-interfaces">
+                            {(coreVlanStatus?.available_interfaces || []).map((iface: string) => <option key={iface} value={iface} />)}
+                        </datalist>
+                        <p className="text-xs text-foreground/50">Select the existing Linux L3 interface carrying VLAN 30. Detected interfaces are suggestions; this field does not create or modify interfaces.</p>
                     </div>
                     <div className="space-y-1.5">
                         <Label>Customer gateway / portal IP</Label>

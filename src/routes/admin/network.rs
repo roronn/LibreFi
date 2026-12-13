@@ -18,18 +18,10 @@ struct NetworkPayload {
     portal_dns_port: u16,
     #[serde(default = "default_upstream_dns")]
     upstream_dns: Vec<String>,
-    #[serde(default)]
-    wan_iface: String,
-    #[serde(default = "default_max_dhcp_clients")]
-    max_dhcp_clients: u32,
 }
 
 fn default_lan_netmask() -> String {
     "255.255.255.0".to_string()
-}
-
-fn default_max_dhcp_clients() -> u32 {
-    150
 }
 
 fn default_upstream_dns() -> Vec<String> {
@@ -297,8 +289,6 @@ pub fn handle_network(server: &mut Server) {
                 .iter()
                 .map(|value| value.trim().to_string())
                 .collect(),
-            wan_iface: payload.wan_iface.trim().to_string(),
-            max_dhcp_clients: payload.max_dhcp_clients,
         };
 
         if let Err(error) = save_network_config(&config) {

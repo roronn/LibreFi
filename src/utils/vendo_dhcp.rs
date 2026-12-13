@@ -55,11 +55,24 @@ fn verify_vendo_network() -> Result<(), String> {
     }
     let dhcp_start = run_uci(&["-q", "get", "dhcp.vendo.start"])?;
     let dhcp_limit = run_uci(&["-q", "get", "dhcp.vendo.limit"])?;
-    if dhcp_start.is_empty() || dhcp_limit.is_empty()
-        || dhcp_start.parse::<u32>().is_err()
-        || dhcp_limit.parse::<u32>().is_err()
+    let start_offset = dhcp_start.parse::<u32>()
+        .map_err(|_| "The Vendo DHCP scope start value is invalid".to_string())?;
+    let lease_limit = dhcp_limit.parse::<u32>()
+        .map_err(|_| "The Vendo DHCP scope limit value is invalid".to_string())?;
+    if lease_limit == 0 || start_offset + lease_limit > 254 {
+        return Err("The Vendo DHCP scope has an invalid start/limit for the 10.40.0.0/24 subnet.".to_string());
+    }
+    let pool_start = u32::from(std::net::Ipv4Addr::new(10, 40, 0, 1)) + start_offset;
+    let pool_end = pool_start + lease_limit - 1;
+    let range = get_vendo_ip_range()?;
+    let range_start: std::net::Ipv4Addr = range.start_ip.parse()
+        .map_err(|_| "Configured Vendo IP range start is invalid".to_string())?;
+    let range_end: std::net::Ipv4Addr = range.end_ip.parse()
+        .map_err(|_| "Configured Vendo IP range end is invalid".to_string())?;
+    if (u32::from(range_start)..=u32::from(range_end))
+        .any(|address| (pool_start..=pool_end).contains(&address))
     {
-        return Err("The Vendo DHCP scope must have valid start and limit values before reservations can be applied.".to_string());
+        return Err("The configured static Vendo IP range overlaps the dynamic DHCP pool. Adjust the DHCP pool or static IP range before applying reservations.".to_string());
     }
     Ok(())
 }
@@ -156,6 +169,7 @@ pub fn apply_vendo_dhcp_reservations() -> Result<usize, String> {
             run_uci(&["set", &format!("dhcp.{section}.name=librefi-{}", section.trim_start_matches(MANAGED_PREFIX))])?;
             run_uci(&["set", &format!("dhcp.{section}.mac={mac}")])?;
             run_uci(&["set", &format!("dhcp.{section}.ip={ip}")])?;
+            run_uci(&["set", &format!("dhcp.{section}.network={VENDO_NETWORK}")])?;
         }
         run_uci(&["commit", "dhcp"])?;
         let restart = command_output("/etc/init.d/dnsmasq", &["restart"])?;

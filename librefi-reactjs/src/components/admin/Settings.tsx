@@ -27,6 +27,8 @@ export default function AdminSettings() {
     const [creditValidityMultiplier, setCreditValidityMultiplier] = useState(1.5);
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
+    const [coreVlanStatus, setCoreVlanStatus] = useState<any>(null);
+    const [coreVlanBusy, setCoreVlanBusy] = useState(false);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; nft_table_present: boolean; interfaces_status: string; message: string } | null>(null);
     const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
@@ -95,6 +97,7 @@ export default function AdminSettings() {
 
     useEffect(() => {
         loadSettings();
+        refreshCoreVlanStatus();
         refreshUsbBackup();
         refreshMwanStatus();
         loadMwanConfig();
@@ -105,6 +108,36 @@ export default function AdminSettings() {
             window.clearInterval(mwanInterval);
         };
     }, []);
+
+    async function refreshCoreVlanStatus() {
+        try {
+            const query = adminQuery({ action: "get" });
+            const response = await fetch(`/api/admin/network/vlan-status?payload=${encodeURIComponent(query)}`);
+            if (response.ok) setCoreVlanStatus(await response.json());
+        } catch {
+            setCoreVlanStatus(null);
+        }
+    }
+
+    async function applyCoreVlans() {
+        if (!window.confirm("Apply VLAN 10 (ISP 1), VLAN 20 (ISP 2), and VLAN 30 (customer network) on the selected physical trunk? This reloads OpenWrt networking and may temporarily disconnect Admin. The managed switch must already be configured to carry tagged VLANs 10, 20, 30 and 40.")) return;
+        setCoreVlanBusy(true);
+        try {
+            const response = await fetch("/api/admin/network/apply-vlans", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to apply VLAN 10/20/30.");
+            toast.success("Core VLANs applied", { position: "top-center", description: data.message || "VLAN 10, 20 and 30 were applied." });
+            await refreshCoreVlanStatus();
+            await loadSettings();
+        } catch (error) {
+            toast.error("VLAN apply failed", { position: "top-center", description: error instanceof Error ? error.message : "Unable to apply VLANs." });
+            await refreshCoreVlanStatus();
+        } finally {
+            setCoreVlanBusy(false);
+        }
+    }
 
     async function refreshMwanStatus() {
         try {
@@ -479,6 +512,34 @@ export default function AdminSettings() {
                     <Button disabled={loadingNetwork} onClick={saveNetwork}>
                         {loadingNetwork ? <Loader2 className="animate-spin mr-2" size={16} /> : null}
                         Save Network Settings
+                    </Button>
+                </div>
+            </div>
+
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
+                <div>
+                    <h2 className="text-lg font-semibold">Core VLAN Network</h2>
+                    <p className="text-sm text-foreground/60">Create the ISP and customer VLAN interfaces on the physical trunk selected in Admin &gt; Vendos. VLAN 10 maps to OpenWrt wan, VLAN 20 maps to wan2, and VLAN 30 maps to the customer LAN/captive portal. Saving settings does not apply these changes.</p>
+                </div>
+                <div className="rounded-md border border-border p-3 text-sm space-y-1">
+                    <p>Physical trunk: <span className="font-medium">{coreVlanStatus?.parent_iface || "Not selected"}</span></p>
+                    <p>Configured: <span className="font-medium">{coreVlanStatus?.configured ? "Yes" : "No"}</span></p>
+                    {coreVlanStatus?.interfaces && (
+                        <div className="grid gap-1 sm:grid-cols-3 pt-2">
+                            {(["lan", "wan", "wan2"] as const).map(name => (
+                                <div key={name} className="rounded bg-muted p-2">
+                                    <p className="font-medium">{name.toUpperCase()}</p>
+                                    <p className="text-xs text-foreground/60">{coreVlanStatus.interfaces[name]?.device || "Not active"}</p>
+                                    <p className="text-xs">{coreVlanStatus.interfaces[name]?.up ? "Up" : "Down"}</p>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+                <div className="flex justify-end">
+                    <Button disabled={coreVlanBusy || !coreVlanStatus?.parent_iface} onClick={applyCoreVlans}>
+                        {coreVlanBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}
+                        Apply VLAN 10 / 20 / 30
                     </Button>
                 </div>
             </div>

@@ -52,6 +52,7 @@ fn verify_vendo_network() -> Result<(), String> {
     for (key, expected) in [
         ("network.vendo.proto", "static"),
         ("network.vendo.device", "vlan40"),
+        ("dhcp.vendo.networkid", "vendo"),
         ("firewall.librefi_vendo_zone.name", "vendo"),
         ("firewall.librefi_vendo_zone.network", "vendo"),
         ("firewall.librefi_vendo_zone.input", "REJECT"),
@@ -203,7 +204,7 @@ pub fn apply_vendo_dhcp_reservations() -> Result<usize, String> {
             run_uci(&["set", &format!("dhcp.{section}.name=librefi-{}", section.trim_start_matches(MANAGED_PREFIX))])?;
             run_uci(&["set", &format!("dhcp.{section}.mac={mac}")])?;
             run_uci(&["set", &format!("dhcp.{section}.ip={ip}")])?;
-            run_uci(&["set", &format!("dhcp.{section}.network={VENDO_NETWORK}")])?;
+            run_uci(&["add_list", &format!("dhcp.{section}.match_tag=vendo")])?;
         }
         run_uci(&["commit", "dhcp"])?;
         let restart = command_output("/etc/init.d/dnsmasq", &["restart"])?;

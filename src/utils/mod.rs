@@ -1,4 +1,5 @@
 pub mod cmds;
+pub mod core_vlan;
 pub mod crypto;
 pub mod customer_cleanup;
 pub mod customer_identity;

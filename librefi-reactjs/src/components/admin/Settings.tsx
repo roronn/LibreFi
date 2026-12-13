@@ -14,10 +14,7 @@ export default function AdminSettings() {
         ssid_2g: "", key_2g: "", disabled_2g: false, supports_2g: true,
         ssid_5g: "", key_5g: "", disabled_5g: false, supports_5g: false
     });
-    const [network, setNetwork] = useState({
-        lan_iface: "br-lan", portal_ip: "10.0.0.1", lan_netmask: "255.255.255.0",
-        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8"
-    });
+    const [installationNetwork, setInstallationNetwork] = useState<any>(null);
     const [loadingNetwork, setLoadingNetwork] = useState(false);
     const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
     const [wifiDetectionIntervalSeconds, setWifiDetectionIntervalSeconds] = useState(15);
@@ -26,7 +23,6 @@ export default function AdminSettings() {
     const [creditValidityEnabled, setCreditValidityEnabled] = useState(false);
     const [creditValidityMultiplier, setCreditValidityMultiplier] = useState(1.5);
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
-    const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
     const [coreVlanStatus, setCoreVlanStatus] = useState<any>(null);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; routing_rules_present: boolean; interfaces_status: string; message: string } | null>(null);
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
@@ -63,17 +59,7 @@ export default function AdminSettings() {
         }
 
         const resNetwork = await fetch(`/api/admin/network?payload=${encodeURIComponent(query)}`);
-        if (resNetwork.ok) {
-            const data = await resNetwork.json();
-            setNetworkApplyStatus(data.apply_status || null);
-            setNetwork({
-                lan_iface: data.lan_iface || "br-lan",
-                portal_ip: data.portal_ip || "10.0.0.1",
-                lan_netmask: data.lan_netmask || "255.255.255.0",
-                portal_dns_port: data.portal_dns_port || 5353,
-                upstream_dns: Array.isArray(data.upstream_dns) ? data.upstream_dns.join(", ") : "1.1.1.1, 8.8.8.8",
-            });
-        }
+        if (resNetwork.ok) setInstallationNetwork(await resNetwork.json());
 
         const resCreditValidity = await fetch(`/api/admin/credit-validity-settings?payload=${encodeURIComponent(query)}`);
         if (resCreditValidity.ok) {
@@ -220,31 +206,20 @@ export default function AdminSettings() {
         } finally { setUsbBackupBusy(false); }
     }
 
-    async function saveNetwork() {
+    async function refreshInstallationNetwork() {
         setLoadingNetwork(true);
         try {
-            const response = await fetch("/api/admin/network", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    ...network,
-                    upstream_dns: network.upstream_dns.split(",").map(value => value.trim()).filter(Boolean)
-                })
+            const response = await fetch("/api/admin/network/refresh", {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: "{}"
             });
             const data = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(data.error || "Failed to save network settings.");
-            toast.success("Saved", {
-                position: "top-center",
-                description: "LibreFi settings saved. Restart LibreFi to load them; OpenWrt network and DHCP settings were not changed."
-            });
+            if (!response.ok) throw new Error(data.error || "Unable to refresh OpenWrt network status.");
+            setInstallationNetwork(data);
+            toast.success("Network status refreshed", { position: "top-center", description: "OpenWrt values were read and LibreFi's captive-portal runtime rules were synchronized." });
+            await refreshCoreVlanStatus();
         } catch (error) {
-            toast.error("Error", {
-                position: "top-center",
-                description: error instanceof Error ? error.message : "Failed to save network settings."
-            });
-        } finally {
-            setLoadingNetwork(false);
-        }
+            toast.error("Network refresh failed", { position: "top-center", description: error instanceof Error ? error.message : "Unable to refresh OpenWrt network status." });
+        } finally { setLoadingNetwork(false); }
     }
 
     async function saveSessionSettings() {
@@ -416,56 +391,47 @@ export default function AdminSettings() {
                 ) : <p className="text-sm text-foreground/60">Unable to read mwan3 status.</p>}
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
-                <div>
-                    <h2 className="text-lg font-semibold">Installation Network</h2>
-                    <p className="text-sm text-foreground/60">Set the interface and address information LibreFi uses for captive-portal runtime rules. Configure the VLAN interface, gateway address, DHCP, DNS, firewall, and LuCI listener manually in OpenWrt. Saving here never changes OpenWrt network infrastructure; restart LibreFi to load changed values.</p>
-                    {networkApplyStatus && (
-                        <div className={`mt-3 rounded-md border p-3 text-sm ${networkApplyStatus.status === "applied" ? "border-green-500/30 bg-green-500/5" : "border-destructive/30 bg-destructive/5"}`}>
-                            <p className="font-medium">Last captive-portal runtime setup: {networkApplyStatus.status === "applied" ? "Successful" : "Failed"}</p>
-                            <p className="mt-1 text-foreground/70">{networkApplyStatus.message}</p>
-                            <p className="mt-1 text-xs text-foreground/50">Recorded: {new Date(networkApplyStatus.updated_at * 1000).toLocaleString()}</p>
-                        </div>
-                    )}
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-sm">
-                    <a href={`http://${network.portal_ip}:8081`} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Open OpenWrt LuCI (port 8081)</a>
-                    <span className="text-xs text-foreground/50">Configure LuCI to use port 8081 manually so it does not conflict with LibreFi on port 80.</span>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-1.5">
-                        <Label>Customer LAN interface</Label>
-                        <Input list="librefi-customer-lan-interfaces" value={network.lan_iface} maxLength={15} placeholder="br-lan.30" onChange={e => setNetwork({ ...network, lan_iface: e.target.value })} />
-                        <datalist id="librefi-customer-lan-interfaces">
-                            {(coreVlanStatus?.available_interfaces || []).map((iface: string) => <option key={iface} value={iface} />)}
-                        </datalist>
-                        <p className="text-xs text-foreground/50">Select the existing Linux L3 interface carrying VLAN 30. Detected interfaces are suggestions; this field does not create or modify interfaces.</p>
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <h2 className="text-lg font-semibold">Installation Network</h2>
+                        <p className="text-sm text-foreground/60">Read-only values detected directly from OpenWrt. Change network settings in LuCI, apply them there, then refresh here. LibreFi does not edit OpenWrt interfaces, DHCP, DNS, firewall, or LuCI configuration.</p>
                     </div>
-                    <div className="space-y-1.5">
-                        <Label>Customer gateway / portal IP</Label>
-                        <Input value={network.portal_ip} placeholder="10.0.0.1" onChange={e => setNetwork({ ...network, portal_ip: e.target.value })} />
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label>Customer subnet mask</Label>
-                        <Input value={network.lan_netmask} placeholder="255.255.255.0" onChange={e => setNetwork({ ...network, lan_netmask: e.target.value })} />
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label>Captive DNS listener port</Label>
-                        <Input type="number" min={1} max={65535} value={network.portal_dns_port} onChange={e => setNetwork({ ...network, portal_dns_port: Number(e.target.value) })} />
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label>Upstream DNS servers</Label>
-                        <Input value={network.upstream_dns} placeholder="1.1.1.1, 8.8.8.8" onChange={e => setNetwork({ ...network, upstream_dns: e.target.value })} />
-                        <p className="text-xs text-foreground/50">These upstream resolvers must also be configured manually in OpenWrt dnsmasq. Enter 1–4 IPv4 addresses separated by commas.</p>
-                    </div>
-                </div>
-                <div className="flex justify-end">
-                    <Button disabled={loadingNetwork} onClick={saveNetwork}>
-                        {loadingNetwork ? <Loader2 className="animate-spin mr-2" size={16} /> : null}
-                        Save Network Settings
+                    <Button size="sm" variant="outline" disabled={loadingNetwork} onClick={refreshInstallationNetwork}>
+                        {loadingNetwork ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Refresh
                     </Button>
                 </div>
+                {installationNetwork?.apply_status && (
+                    <div className={`rounded-md border p-3 text-sm ${installationNetwork.apply_status.status === "applied" ? "border-green-500/30 bg-green-500/5" : "border-destructive/30 bg-destructive/5"}`}>
+                        <p className="font-medium">LibreFi runtime synchronization: {installationNetwork.apply_status.status === "applied" ? "Successful" : "Needs attention"}</p>
+                        <p className="mt-1 text-foreground/70">{installationNetwork.apply_status.message}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Updated: {new Date(installationNetwork.apply_status.updated_at * 1000).toLocaleString()}</p>
+                    </div>
+                )}
+                {installationNetwork?.available ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer interface</p><p className="font-medium">{installationNetwork.customer_interface} ({installationNetwork.device})</p></div>
+                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer gateway / portal IP</p><p className="font-medium">{installationNetwork.gateway}</p></div>
+                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Customer subnet mask</p><p className="font-medium">{installationNetwork.netmask}</p></div>
+                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">DNS listener port</p><p className="font-medium">{installationNetwork.dns_port}</p></div>
+                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">DHCP pool</p><p className="font-medium">{installationNetwork.dhcp_start && installationNetwork.dhcp_limit ? `Start offset ${installationNetwork.dhcp_start}, ${installationNetwork.dhcp_limit} addresses` : "Not detected"}</p></div>
+                        <div className="rounded-md bg-muted p-3"><p className="text-xs text-foreground/60">Upstream DNS servers</p><p className="font-medium break-words">{installationNetwork.upstream_dns?.length ? installationNetwork.upstream_dns.join(", ") : "Not explicitly configured"}</p></div>
+                    </div>
+                ) : <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">{installationNetwork?.message || "OpenWrt network information has not been detected yet."}</p>}
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                    {installationNetwork?.luci_url ? <a href={installationNetwork.luci_url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-4">Open OpenWrt LuCI</a> : <span className="text-foreground/50">LuCI URL unavailable until the management interface is detected.</span>}
+                </div>
+                <div className="rounded-md border border-border p-3 text-sm space-y-2">
+                    <p className="font-medium">How to change the network</p>
+                    <ol className="list-decimal pl-5 space-y-1 text-foreground/70">
+                        <li>Open LuCI using the management-network link above.</li>
+                        <li>Go to <strong>Network → Interfaces</strong>, edit customer interface <strong>lan30</strong>, and change its device, IPv4 address, and netmask.</li>
+                        <li>Go to <strong>Network → DHCP and DNS</strong> to change the customer DHCP pool, DNS listener port, and upstream DNS servers.</li>
+                        <li>Save and apply in LuCI. Ensure the DHCP gateway/DNS advertisement and firewall rules match the new customer subnet.</li>
+                        <li>Return here and select <strong>Refresh</strong>. LibreFi will read the new settings and reload its own captive-portal runtime rules.</li>
+                    </ol>
+                    <p className="text-xs text-foreground/50">The provisioning layout uses VLAN 30 for customers and the OpenWrt logical interface lan30. Keep management on VLAN 1; do not change the management interface while connected through it.</p>
+                </div>
             </div>
-
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">OpenWrt Network Interface Status</h2>

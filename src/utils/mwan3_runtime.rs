@@ -12,6 +12,10 @@ pub struct Mwan3RuntimeStatus {
     pub message: String,
 }
 
+fn has_mwan3_rules(rules: &str) -> bool {
+    rules.lines().any(|line| line.contains("mwan3_"))
+}
+
 /// Inspect the OpenWrt 25.12 mwan3 runtime without changing network state.
 /// A present CLI alone is not treated as proof that routing is active.
 pub fn runtime_status() -> Mwan3RuntimeStatus {
@@ -31,7 +35,7 @@ pub fn runtime_status() -> Mwan3RuntimeStatus {
         .output()
         .map(|output| {
             output.status.success()
-                && String::from_utf8_lossy(&output.stdout).contains("mwan3_")
+                && has_mwan3_rules(&String::from_utf8_lossy(&output.stdout))
         })
         .unwrap_or(false);
 
@@ -161,7 +165,7 @@ pub fn apply_saved_config() -> Result<Mwan3RuntimeStatus, String> {
 
         let rules = Command::new("/usr/sbin/iptables").args(["-t", "mangle", "-S"]).output()
             .map_err(|error| format!("Unable to verify mwan3 routing rules: {error}"))?;
-        if !rules.status.success() || !String::from_utf8_lossy(&rules.stdout).contains("mwan3_") {
+        if !rules.status.success() || !has_mwan3_rules(&String::from_utf8_lossy(&rules.stdout)) {
             return Err("mwan3 reload returned success, but its mangle routing rules are missing.".to_string());
         }
 
@@ -202,6 +206,12 @@ pub fn apply_saved_config() -> Result<Mwan3RuntimeStatus, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_official_mwan3_mangle_rules() {
+        assert!(has_mwan3_rules("-N mwan3_hook\n-A PREROUTING -j mwan3_hook"));
+        assert!(!has_mwan3_rules("-N INPUT\n-A INPUT -j ACCEPT"));
+    }
 
     #[test]
     fn runtime_status_is_safe_when_openwrt_tools_are_missing() {

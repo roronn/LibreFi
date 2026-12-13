@@ -29,7 +29,7 @@ export default function AdminSettings() {
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
     const [coreVlanStatus, setCoreVlanStatus] = useState<any>(null);
     const [coreVlanBusy, setCoreVlanBusy] = useState(false);
-    const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; nft_table_present: boolean; interfaces_status: string; message: string } | null>(null);
+    const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; routing_rules_present: boolean; interfaces_status: string; message: string } | null>(null);
     const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
     const [mwanConfigBusy, setMwanConfigBusy] = useState(false);
@@ -461,7 +461,7 @@ export default function AdminSettings() {
                         <p className="text-sm text-foreground/70">{mwanStatus.message}</p>
                         {mwanStatus.interfaces_status && <pre className="max-h-40 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">{mwanStatus.interfaces_status}</pre>}
                     </>
-                ) : <p className="text-sm text-foreground/60">Unable to read mwan3-nft status.</p>}
+                ) : <p className="text-sm text-foreground/60">Unable to read mwan3 status.</p>}
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>

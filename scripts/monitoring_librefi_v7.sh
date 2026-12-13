@@ -2,8 +2,8 @@
 # monitoring_librefi_v7.sh
 # LibreFi first-boot provisioning for OpenWrt 25.12.x on an x86-64 mini PC.
 #
-# Run as root after a clean OpenWrt install, with LuCI installed and the
-# mini-PC switch-trunk NIC connected. The managed switch must already have:
+# Run as root after a clean OpenWrt install, with the mini-PC switch-trunk
+# NIC connected and the managed switch already configured as follows:
 # VLAN 1 untagged/PVID 1 for management; VLANs 10/20/30/40 tagged to this NIC.
 #
 # Defaults match the LibreFi mini-PC layout. Override UPLINK_DEV if needed:
@@ -34,19 +34,18 @@ command -v ip >/dev/null 2>&1 || fail "ip command is missing."
 [ -f /etc/config/network ] || fail "Missing /etc/config/network."
 [ -f /etc/config/dhcp ] || fail "Missing /etc/config/dhcp."
 [ -f /etc/config/firewall ] || fail "Missing /etc/config/firewall."
-[ -f /etc/config/uhttpd ] || fail "Missing /etc/config/uhttpd."
 [ -x /etc/init.d/network ] || fail "OpenWrt network service is missing."
 [ -x /etc/init.d/dnsmasq ] || fail "dnsmasq service is missing."
 [ -x /etc/init.d/firewall ] || fail "firewall service is missing."
-[ -x /etc/init.d/uhttpd ] || fail "uHTTPd is missing."
-[ -e /www/cgi-bin/luci ] || fail "LuCI is not installed. Install LuCI before running this script."
 ip link show dev "$UPLINK_DEV" >/dev/null 2>&1 || fail "Uplink device '$UPLINK_DEV' was not found."
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="/root/monitoring_librefi_v7-backup-$STAMP"
 mkdir -p "$BACKUP"
 for cfg in network dhcp firewall uhttpd; do
-    cp -p "/etc/config/$cfg" "$BACKUP/$cfg"
+    if [ -f "/etc/config/$cfg" ]; then
+        cp -p "/etc/config/$cfg" "$BACKUP/$cfg"
+    fi
 done
 
 echo "Backup created: $BACKUP"
@@ -104,6 +103,33 @@ uci set network.vendo.device='br-lan.40'
 uci set network.vendo.proto='static'
 uci set network.vendo.ipaddr="$VENDO_IP"
 uci set network.vendo.netmask="$NETMASK"
+
+# Bring up the VLAN interfaces before installing LuCI so package downloads
+# use WAN1 on VLAN 10. The switch trunk and ISP VLAN must already work.
+uci commit network
+echo "Applying network interfaces so WAN1 can reach package repositories..."
+/etc/init.d/network restart
+sleep 3
+
+if [ ! -e /www/cgi-bin/luci ]; then
+    echo "LuCI is missing; installing it now..."
+    if command -v apk >/dev/null 2>&1; then
+        apk update
+        apk add luci
+    elif command -v opkg >/dev/null 2>&1; then
+        opkg update
+        opkg install luci
+    else
+        fail "Neither apk nor opkg is available; cannot install LuCI."
+    fi
+fi
+
+[ -f /etc/config/uhttpd ] || fail "LuCI installation did not create /etc/config/uhttpd."
+[ -x /etc/init.d/uhttpd ] || fail "LuCI installation did not provide the uHTTPd service."
+[ -e /www/cgi-bin/luci ] || fail "LuCI installation completed but /www/cgi-bin/luci is missing."
+if [ ! -f "$BACKUP/uhttpd" ]; then
+    cp -p /etc/config/uhttpd "$BACKUP/uhttpd"
+fi
 
 echo "Configuring DHCP and DNS on port $DNS_PORT..."
 
@@ -259,10 +285,10 @@ done
 echo "Moving LuCI to management-only HTTP port $LUCI_PORT..."
 uci -q delete uhttpd.main.listen_http || true
 uci add_list uhttpd.main.listen_http="$MGMT_IP:$LUCI_PORT"
+uci -q delete uhttpd.main.listen_https || true
 uci set uhttpd.main.redirect_https='0'
 
 # Save all configuration before applying services.
-uci commit network
 uci commit dhcp
 uci commit firewall
 uci commit uhttpd
@@ -271,8 +297,7 @@ if command -v fw4 >/dev/null 2>&1; then
     fw4 check || fail "Firewall validation failed. Original configs are backed up at $BACKUP."
 fi
 
-echo "Applying configuration. Network restart may briefly disconnect SSH..."
-/etc/init.d/network restart
+echo "Applying DHCP, firewall, and LuCI settings..."
 /etc/init.d/dnsmasq restart
 /etc/init.d/firewall restart
 /etc/init.d/uhttpd restart
@@ -289,5 +314,5 @@ echo "DNS listener: port $DNS_PORT; upstream: 1.1.1.1 and 8.8.8.8"
 echo
 echo "The managed switch must already carry VLAN 1 untagged and VLANs 10/20/30/40 tagged to $UPLINK_DEV."
 echo "Keep laptop management on a switch port assigned untagged VLAN 1 / PVID 1."
-echo "Verify LuCI and network interfaces before installing the LibreFi binary."
-echo "This script does not install LibreFi, create Vendo reservations, or configure mwan3."
+echo "LuCI was installed if missing and is bound to management HTTP port $LUCI_PORT."
+echo "This script does not install LibreFi, create Vendo reservations, configure the switch, or configure mwan3."

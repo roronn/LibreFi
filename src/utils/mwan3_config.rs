@@ -1,7 +1,7 @@
 use crate::utils::multi_wan::{validate_multi_wan_config, MultiWanConfig};
 use std::fmt::Write;
 
-/// Render a complete IPv4 mwan3-nft UCI configuration.
+/// Render a complete IPv4 mwan3 UCI configuration.
 ///
 /// Primary members share metric 1 and retain their configured weights.
 /// A backup-only ISP uses metric 2, so mwan3 selects it only after all

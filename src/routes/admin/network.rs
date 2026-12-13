@@ -37,6 +37,61 @@ fn default_upstream_dns() -> Vec<String> {
 }
 
 pub fn handle_network(server: &mut Server) {
+    server.get("/api/admin/network/vlan-status", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+        res.status = 200;
+        res.body = serde_json::to_vec(&crate::utils::core_vlan::network_status())
+            .unwrap_or_else(|_| b"{}".to_vec());
+        res.content_type = "application/json".to_string();
+    });
+
+    server.post("/api/admin/network/apply-vlans", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        let previous = load_network_config();
+        let mut next = previous.clone();
+        next.lan_iface = "vlan30".to_string();
+        next.wan_iface.clear();
+        if let Err(error) = save_network_config(&next) {
+            res.status = 400;
+            res.body = serde_json::to_vec(&json!({"ok": false, "error": error}))
+                .unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        match crate::utils::core_vlan::apply_core_vlans() {
+            Ok(()) => {
+                res.status = 200;
+                res.body = serde_json::to_vec(&json!({
+                    "ok": true,
+                    "apply": "applied",
+                    "message": "VLAN 10 (ISP 1), VLAN 20 (ISP 2), and VLAN 30 (customer LAN) were applied. Captive portal settings will be applied at the next LibreFi startup."
+                })).unwrap_or_else(|_| b"{\"ok\":true}".to_vec());
+            }
+            Err(error) => {
+                let restore = save_network_config(&previous);
+                let message = match restore {
+                    Ok(()) => error,
+                    Err(restore_error) => format!("{error}. Also failed to restore the previous saved LAN/WAN settings: {restore_error}"),
+                };
+                res.status = 400;
+                res.body = serde_json::to_vec(&json!({"ok": false, "error": message}))
+                    .unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+            }
+        }
+        res.content_type = "application/json".to_string();
+    });
     server.get("/api/admin/credit-validity-settings", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;

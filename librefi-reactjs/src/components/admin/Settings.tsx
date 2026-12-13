@@ -29,7 +29,6 @@ export default function AdminSettings() {
     const [networkApplyStatus, setNetworkApplyStatus] = useState<{ status: string; message: string; updated_at: number } | null>(null);
     const [coreVlanStatus, setCoreVlanStatus] = useState<any>(null);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; routing_rules_present: boolean; interfaces_status: string; message: string } | null>(null);
-    const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
     const [mwanConfigBusy, setMwanConfigBusy] = useState(false);
 
@@ -155,7 +154,7 @@ export default function AdminSettings() {
             const response = await fetch("/api/admin/multi-wan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mwanConfig) });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || "Unable to save ISP settings.");
-            toast.success("ISP settings saved", { position: "top-center", description: "Routing is unchanged until you explicitly apply the saved settings." });
+            toast.success("ISP reference settings saved", { position: "top-center", description: "LibreFi will use the selected WAN interfaces for captive-portal NAT. OpenWrt mwan3 routing must be configured manually." });
             await loadMwanConfig();
         } catch (error) {
             toast.error("Could not save ISP settings", { position: "top-center", description: error instanceof Error ? error.message : "Unable to save ISP settings." });
@@ -164,27 +163,6 @@ export default function AdminSettings() {
 
     const primaryWeightTotal = mwanConfig.isps.filter(isp => isp.enabled && !isp.backup_only && isp.weight > 0).reduce((total, isp) => total + isp.weight, 0);
     const primaryShares = mwanConfig.isps.filter(isp => isp.enabled && !isp.backup_only && isp.weight > 0).map(isp => ({ id: isp.id, percent: primaryWeightTotal ? isp.weight * 100 / primaryWeightTotal : 0 }));
-
-    async function applyMwanConfig() {
-        if (!window.confirm("Apply the saved multi-ISP routing configuration now? Existing internet connections may reconnect while routing is updated.")) return;
-        setMwanApplyBusy(true);
-        try {
-            const response = await fetch("/api/admin/multi-wan/apply", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: "{}"
-            });
-            const data = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(data.error || "Unable to apply multi-ISP routing.");
-            toast.success("Multi-ISP routing applied", { position: "top-center", description: "OpenWrt accepted the configuration and the mwan3 runtime checks passed." });
-            await refreshMwanStatus();
-        } catch (error) {
-            toast.error("Multi-ISP apply failed", { position: "top-center", description: error instanceof Error ? error.message : "Unable to apply multi-ISP routing." });
-            await refreshMwanStatus();
-        } finally {
-            setMwanApplyBusy(false);
-        }
-    }
 
     async function refreshUsbBackup() {
         try {
@@ -259,7 +237,7 @@ export default function AdminSettings() {
             if (!response.ok) throw new Error(data.error || "Failed to save network settings.");
             toast.success("Saved", {
                 position: "top-center",
-                description: "Network settings saved. They will take effect after the next reboot."
+                description: "LibreFi settings saved. Restart LibreFi to load them; OpenWrt network and DHCP settings were not changed."
             });
         } catch (error) {
             toast.error("Error", {
@@ -394,8 +372,8 @@ export default function AdminSettings() {
                 <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. Restart LibreFi after restore so runtime session state reloads. The current USB's backup files are not overwritten by restore.</p>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
-                <div><h2 className="text-lg font-semibold">Multi-ISP Configuration</h2><p className="text-sm text-foreground/60">Configure up to two OpenWrt logical WAN interfaces. Weights set the relative share of new connections, not bandwidth. Existing connections remain on their current healthy ISP.</p></div>
-                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP routing</Label><p className="text-xs text-foreground/50">Save settings first, then apply routing separately.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
+                <div><h2 className="text-lg font-semibold">Multi-ISP Reference Settings</h2><p className="text-sm text-foreground/60">List the OpenWrt logical WAN interfaces LibreFi should include in captive-portal NAT. Configure VLANs, DHCP WAN interfaces, mwan3 policies, weights, and failover manually in OpenWrt. LibreFi does not write mwan3 configuration.</p></div>
+                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP routing</Label><p className="text-xs text-foreground/50">This only controls which WAN devices LibreFi includes in its runtime NAT rules.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
                 <div className="space-y-3">
                     {mwanConfig.isps.map((isp, index) => (
                         <div key={isp.id} className="rounded-lg border border-border p-4 space-y-3">
@@ -412,7 +390,7 @@ export default function AdminSettings() {
                     {mwanConfig.isps.length < 2 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
                     {mwanConfig.isps.length === 0 && <p className="text-sm text-foreground/60">No ISP entries configured.</p>}
                 </div>
-                <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">An ISP must pass health checks for this long before it can rejoin routing. Allowed: 30–3600 seconds.</p></div>
+                <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">Reference only; set the matching failback delay in your manual OpenWrt mwan3 configuration.</p></div>
                 {mwanConfig.enabled && primaryWeightTotal === 0 && <p className="text-sm text-destructive">At least one enabled primary ISP must have a weight greater than zero.</p>}
                 {mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1 && <p className="text-sm text-destructive">Only one backup-only ISP is supported.</p>}
                 <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={mwanConfigBusy} onClick={loadMwanConfig}>Reload Saved Settings</Button><Button disabled={mwanConfigBusy || (mwanConfig.enabled && primaryWeightTotal === 0) || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={saveMwanConfig}>{mwanConfigBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save ISP Settings</Button></div>
@@ -420,14 +398,11 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
                     <div>
-                        <h2 className="text-lg font-semibold">Multi-ISP Routing Status</h2>
-                        <p className="text-sm text-foreground/60">Live detection of the OpenWrt mwan3 routing service.</p>
+                        <h2 className="text-lg font-semibold">OpenWrt Multi-ISP Routing Status</h2>
+                        <p className="text-sm text-foreground/60">Read-only detection of the manually installed and configured OpenWrt mwan3 service.</p>
                     </div>
                     <div className="flex items-center gap-2">
                         <Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
-                        <Button size="sm" disabled={!mwanStatus?.installed || mwanApplyBusy} onClick={applyMwanConfig}>
-                            {mwanApplyBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Apply Saved Routing
-                        </Button>
                     </div>
                 </div>
                 {mwanStatus ? (
@@ -445,10 +420,10 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Installation Network</h2>
-                    <p className="text-sm text-foreground/60">Configure the LibreFi LAN and captive portal network. Changes are saved now and applied during the next startup. Applying a new LAN address may change the address used to open Admin.</p>
+                    <p className="text-sm text-foreground/60">Set the interface and address information LibreFi uses for captive-portal runtime rules. Configure the VLAN interface, gateway address, DHCP, DNS, firewall, and LuCI listener manually in OpenWrt. Saving here never changes OpenWrt network infrastructure; restart LibreFi to load changed values.</p>
                     {networkApplyStatus && (
                         <div className={`mt-3 rounded-md border p-3 text-sm ${networkApplyStatus.status === "applied" ? "border-green-500/30 bg-green-500/5" : "border-destructive/30 bg-destructive/5"}`}>
-                            <p className="font-medium">Last startup apply: {networkApplyStatus.status === "applied" ? "Successful" : "Failed"}</p>
+                            <p className="font-medium">Last captive-portal runtime setup: {networkApplyStatus.status === "applied" ? "Successful" : "Failed"}</p>
                             <p className="mt-1 text-foreground/70">{networkApplyStatus.message}</p>
                             <p className="mt-1 text-xs text-foreground/50">Recorded: {new Date(networkApplyStatus.updated_at * 1000).toLocaleString()}</p>
                         </div>
@@ -456,35 +431,30 @@ export default function AdminSettings() {
                 </div>
                 <div className="grid gap-4 md:grid-cols-2">
                     <div className="space-y-1.5">
-                        <Label>LAN interface</Label>
+                        <Label>Customer LAN interface</Label>
                         <Input value={network.lan_iface} maxLength={15} placeholder="br-lan" onChange={e => setNetwork({ ...network, lan_iface: e.target.value })} />
                     </div>
                     <div className="space-y-1.5">
-                        <Label>LAN gateway / portal IP</Label>
+                        <Label>Customer gateway / portal IP</Label>
                         <Input value={network.portal_ip} placeholder="10.0.0.1" onChange={e => setNetwork({ ...network, portal_ip: e.target.value })} />
                     </div>
                     <div className="space-y-1.5">
-                        <Label>LAN subnet mask</Label>
+                        <Label>Customer subnet mask</Label>
                         <Input value={network.lan_netmask} placeholder="255.255.255.0" onChange={e => setNetwork({ ...network, lan_netmask: e.target.value })} />
                     </div>
                     <div className="space-y-1.5">
-                        <Label>Portal DNS port</Label>
+                        <Label>Captive DNS listener port</Label>
                         <Input type="number" min={1} max={65535} value={network.portal_dns_port} onChange={e => setNetwork({ ...network, portal_dns_port: Number(e.target.value) })} />
                     </div>
                     <div className="space-y-1.5">
                         <Label>Upstream DNS servers</Label>
                         <Input value={network.upstream_dns} placeholder="1.1.1.1, 8.8.8.8" onChange={e => setNetwork({ ...network, upstream_dns: e.target.value })} />
-                        <p className="text-xs text-foreground/50">Enter 1–4 IPv4 addresses separated by commas.</p>
+                        <p className="text-xs text-foreground/50">These upstream resolvers must also be configured manually in OpenWrt dnsmasq. Enter 1–4 IPv4 addresses separated by commas.</p>
                     </div>
                     <div className="space-y-1.5">
-                        <Label>Maximum DHCP clients</Label>
-                        <Input type="number" min={1} max={150} step={1} value={network.max_dhcp_clients} onChange={e => setNetwork({ ...network, max_dhcp_clients: Math.max(1, Math.min(150, Number(e.target.value) || 1)) })} />
-                        <p className="text-xs text-foreground/50">Maximum number of DHCP leases. The actual pool is also limited by the configured subnet. Default: 150.</p>
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label>WAN interface (optional)</Label>
+                        <Label>Primary OpenWrt WAN interface (optional)</Label>
                         <Input value={network.wan_iface} maxLength={15} placeholder="Blank = automatic detection" onChange={e => setNetwork({ ...network, wan_iface: e.target.value })} />
-                        <p className="text-xs text-foreground/50">Leave blank to detect the WAN interface automatically at startup.</p>
+                        <p className="text-xs text-foreground/50">Leave blank to detect the default OpenWrt WAN interface at startup. Use the logical interface name, such as wan.</p>
                     </div>
                 </div>
                 <div className="flex justify-end">

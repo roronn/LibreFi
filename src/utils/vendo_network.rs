@@ -204,34 +204,31 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
             uci set firewall.librefi_vendo_zone.forward='REJECT'
         fi
 
-        for rule in dhcp dns_udp dns_tcp http; do
-            if uci -q get "firewall.librefi_vendo_$rule" >/dev/null; then
-                echo "Existing firewall section librefi_vendo_$rule must be reviewed; refusing to overwrite it." >&2
-                exit 1
+        ensure_value() {
+            actual=$(uci -q get "$1" 2>/dev/null || true)
+            if [ "$actual" != "$2" ]; then echo "Existing $1 does not match expected value; refusing to overwrite." >&2; exit 1; fi
+        }
+        ensure_rule() {
+            section="$1"; rule_name="$2"; proto="$3"; port="$4"
+            if ! uci -q get "firewall.$section" >/dev/null; then
+                uci set "firewall.$section=rule"
+                uci set "firewall.$section.name=$rule_name"
+                uci set "firewall.$section.src=vendo"
+                uci set "firewall.$section.proto=$proto"
+                uci set "firewall.$section.dest_port=$port"
+                uci set "firewall.$section.target=ACCEPT"
+            else
+                ensure_value "firewall.$section.name" "$rule_name"
+                ensure_value "firewall.$section.src" vendo
+                ensure_value "firewall.$section.proto" "$proto"
+                ensure_value "firewall.$section.dest_port" "$port"
+                ensure_value "firewall.$section.target" ACCEPT
             fi
-        done
-        uci set firewall.librefi_vendo_dhcp=rule
-        uci set firewall.librefi_vendo_dhcp.name='LibreFi-Vendo-DHCP'
-        uci set firewall.librefi_vendo_dhcp.src='vendo'
-        uci set firewall.librefi_vendo_dhcp.proto='udp'
-        uci set firewall.librefi_vendo_dhcp.dest_port='67'
-        uci set firewall.librefi_vendo_dhcp.target='ACCEPT'
-
-        for proto in udp tcp; do
-            section="librefi_vendo_dns_$proto"
-            uci set "firewall.$section=rule"
-            uci set "firewall.$section.name=LibreFi-Vendo-DNS-$proto"
-            uci set "firewall.$section.src=vendo"
-            uci set "firewall.$section.proto=$proto"
-            uci set "firewall.$section.dest_port=5353"
-            uci set "firewall.$section.target=ACCEPT"
-        done
-        uci set firewall.librefi_vendo_http=rule
-        uci set firewall.librefi_vendo_http.name='LibreFi-Vendo-HTTP'
-        uci set firewall.librefi_vendo_http.src='vendo'
-        uci set firewall.librefi_vendo_http.proto='tcp'
-        uci set firewall.librefi_vendo_http.dest_port='80'
-        uci set firewall.librefi_vendo_http.target='ACCEPT'
+        }
+        ensure_rule librefi_vendo_dhcp LibreFi-Vendo-DHCP udp 67
+        ensure_rule librefi_vendo_dns_udp LibreFi-Vendo-DNS-udp udp 5353
+        ensure_rule librefi_vendo_dns_tcp LibreFi-Vendo-DNS-tcp tcp 5353
+        ensure_rule librefi_vendo_http LibreFi-Vendo-HTTP tcp 80
 
         uci commit network
         uci commit dhcp

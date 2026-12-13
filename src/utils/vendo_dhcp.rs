@@ -79,11 +79,7 @@ fn verify_vendo_network() -> Result<(), String> {
         .map_err(|_| "The Vendo DHCP scope start value is invalid".to_string())?;
     let lease_limit = dhcp_limit.parse::<u32>()
         .map_err(|_| "The Vendo DHCP scope limit value is invalid".to_string())?;
-    if lease_limit == 0 || start_offset + lease_limit > 254 {
-        return Err("The Vendo DHCP scope has an invalid start/limit for the 10.40.0.0/24 subnet.".to_string());
-    }
-    let pool_start = u32::from(std::net::Ipv4Addr::new(10, 40, 0, 1)) + start_offset;
-    let pool_end = pool_start + lease_limit - 1;
+    let (pool_start, pool_end) = dhcp_pool_range(start_offset, lease_limit)?;
     let range = get_vendo_ip_range()?;
     let range_start: std::net::Ipv4Addr = range.start_ip.parse()
         .map_err(|_| "Configured Vendo IP range start is invalid".to_string())?;
@@ -95,6 +91,19 @@ fn verify_vendo_network() -> Result<(), String> {
         return Err("The configured static Vendo IP range overlaps the dynamic DHCP pool. Adjust the DHCP pool or static IP range before applying reservations.".to_string());
     }
     Ok(())
+}
+
+fn dhcp_pool_range(start_offset: u32, lease_limit: u32) -> Result<(u32, u32), String> {
+    let end_offset = start_offset
+        .checked_add(lease_limit.saturating_sub(1))
+        .ok_or_else(|| "The Vendo DHCP scope has an invalid start/limit for the 10.40.0.0/24 subnet.".to_string())?;
+    // dnsmasq start is an offset from the subnet network address (10.40.0.0),
+    // not from the gateway address (10.40.0.1).
+    if start_offset < 2 || lease_limit == 0 || end_offset > 254 {
+        return Err("The Vendo DHCP scope has an invalid start/limit for the 10.40.0.0/24 subnet.".to_string());
+    }
+    let network_base = u32::from(std::net::Ipv4Addr::new(10, 40, 0, 0));
+    Ok((network_base + start_offset, network_base + end_offset))
 }
 
 fn managed_section(vendo_id: &str) -> String {
@@ -222,7 +231,24 @@ pub fn apply_vendo_dhcp_reservations() -> Result<usize, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::managed_section;
+    use super::{dhcp_pool_range, managed_section};
+
+    #[test]
+    fn vendo_dhcp_pool_uses_subnet_network_offset_and_includes_last_valid_host() {
+        let (start, end) = dhcp_pool_range(100, 150).unwrap();
+        assert_eq!(std::net::Ipv4Addr::from(start).to_string(), "10.40.0.100");
+        assert_eq!(std::net::Ipv4Addr::from(end).to_string(), "10.40.0.249");
+
+        let (_, end) = dhcp_pool_range(100, 155).unwrap();
+        assert_eq!(std::net::Ipv4Addr::from(end).to_string(), "10.40.0.254");
+    }
+
+    #[test]
+    fn vendo_dhcp_pool_rejects_network_gateway_and_broadcast_addresses() {
+        assert!(dhcp_pool_range(0, 10).is_err());
+        assert!(dhcp_pool_range(1, 10).is_err());
+        assert!(dhcp_pool_range(250, 5).is_err());
+    }
 
     #[test]
     fn managed_uci_section_names_are_safe_and_stable() {

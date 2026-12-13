@@ -123,7 +123,19 @@ fn main() {
                 } else {
                     network_config.wan_iface.clone()
                 };
-                vec![wan_iface]
+                let mut devices = vec![wan_iface];
+                // Keep NAT available on the secondary DHCP WAN as well. When
+                // mwan3 is disabled, OpenWrt route metrics prefer WAN 1 and
+                // can fall back to WAN 2 if the primary lease disappears.
+                if let Ok(secondary) = utils::setup_captive_portal::resolve_wan_device(
+                    "wan2",
+                    &network_config.lan_iface,
+                ) {
+                    if !devices.contains(&secondary) {
+                        devices.push(secondary);
+                    }
+                }
+                devices
             };
 
             utils::setup_captive_portal::setup_captive_portal(

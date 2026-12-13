@@ -1,28 +1,10 @@
 use crate::network::server::Server;
 use crate::utils::db::{CONFIG_TABLE, get_db};
 use crate::utils::network_config::{NetworkApplyStatus, load_network_apply_status, save_network_apply_status};
+use redb::ReadableDatabase;
 use serde_json::json;
 
 use super::auth::parse_admin_payload;
-
-#[derive(Deserialize)]
-struct NetworkPayload {
-    lan_iface: String,
-    portal_ip: String,
-    #[serde(default = "default_lan_netmask")]
-    lan_netmask: String,
-    portal_dns_port: u16,
-    #[serde(default = "default_upstream_dns")]
-    upstream_dns: Vec<String>,
-}
-
-fn default_lan_netmask() -> String {
-    "255.255.255.0".to_string()
-}
-
-fn default_upstream_dns() -> Vec<String> {
-    vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
-}
 
 pub fn handle_network(server: &mut Server) {
     server.get("/api/admin/network/vlan-status", |req, res| {

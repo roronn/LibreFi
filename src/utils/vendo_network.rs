@@ -197,6 +197,10 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
             uci add_list dhcp.vendo.dhcp_option='6,{VENDO_GATEWAY}'
         fi
 
+        if uci -q show firewall | grep -F "name='vendo'" | grep -vF "firewall.librefi_vendo_zone.name='vendo'" >/dev/null; then
+            echo "Another firewall zone is already named vendo; refusing to create a duplicate zone." >&2
+            exit 1
+        fi
         if ! uci -q get firewall.librefi_vendo_zone >/dev/null; then
             uci set firewall.librefi_vendo_zone=zone
             uci set firewall.librefi_vendo_zone.name='vendo'
@@ -220,6 +224,7 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
                 uci set "firewall.$section.dest_port=$port"
                 uci set "firewall.$section.target=ACCEPT"
             else
+                ensure_value "firewall.$section" rule
                 ensure_value "firewall.$section.name" "$rule_name"
                 ensure_value "firewall.$section.src" vendo
                 ensure_value "firewall.$section.proto" "$proto"

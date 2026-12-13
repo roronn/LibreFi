@@ -72,7 +72,37 @@ Configure the OpenWrt dnsmasq service to:
 - Use `1.1.1.1` and `8.8.8.8` as upstream resolvers, or the resolvers you choose in LibreFi Admin.
 - Disable reading upstream resolvers from `resolv.conf` if you are specifying upstream servers explicitly.
 - Advertise the appropriate gateway as the DNS server for each DHCP scope.
-- Add address overrides pointing captive-portal connectivity-check domains to `10.0.0.1`.
+- Add dnsmasq address overrides pointing the following captive-portal connectivity-check hostnames to `10.0.0.1`:
+
+  ```
+  connectivitycheck.gstatic.com
+  connectivitycheck.android.com
+  clients1.google.com
+  clients3.google.com
+  clients4.google.com
+  play.googleapis.com
+  developers.google.cn
+  g.cn
+  captive.apple.com
+  www.apple.com
+  www.appleiphonecell.com
+  www.airport.us
+  www.itools.info
+  www.ibook.info
+  www.thinkdifferent.us
+  msftconnecttest.com
+  www.msftconnecttest.com
+  ipv6.msftconnecttest.com
+  www.msftncsi.com
+  ipv6.msftncsi.com
+  detectportal.firefox.com
+  connect.rom.miui.com
+  connectivitycheck.platform.hicloud.com
+  connectivitycheck.oppomobile.com
+  wifi.vivo.com.cn
+  conn1.samsung.com
+  conn2.samsung.com
+  ```
 
 The portal DNS listener port and upstream resolvers in Admin → Settings must match the dnsmasq settings you configure manually. LibreFi's runtime nftables rules redirect customer DNS requests from port 53 to `10.0.0.1:5353`. If the OpenWrt logical interface named `vendo` exists, LibreFi also redirects Vendo DNS requests to `10.40.0.1:5353`.
 

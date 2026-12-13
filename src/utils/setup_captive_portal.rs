@@ -132,7 +132,7 @@ fn setup_captive_portal_inner(
 
     // Vendo DNS is redirected only when the manually configured OpenWrt
     // logical interface exists. The interface's DNS service must listen on
-    // 10.40.0.1:5353 as documented in the mini-PC setup guide.
+    // 10.40.0.1 on the same configured DNS listener port.
     if let Some(vendo_device) = resolve_optional_interface_device("vendo") {
         commands.push((
             format!(r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "10.40.0.1:{}" comment "librefi-vendo-dns-udp""#, vendo_device, portal_dns_port),

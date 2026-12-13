@@ -145,9 +145,11 @@ pub fn apply_core_vlans() -> Result<(), String> {
 
         uci set network.lan.device=vlan30
 
-        if ! uci -q show firewall.wan.network | grep -Fq "'wan2'"; then
-            uci add_list firewall.wan.network='wan2'
-        fi
+        wan_networks="$(uci -q get firewall.wan.network 2>/dev/null || true)"
+        case " $wan_networks " in
+            *" wan2 "*) ;;
+            *) uci add_list firewall.wan.network='wan2' ;;
+        esac
 
         uci commit network
         uci commit firewall

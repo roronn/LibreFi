@@ -357,7 +357,7 @@ fn test_network_settings_validation_and_persistence() {
     assert_eq!(saved.status(), 200);
     let saved_json: Value = saved.into_json().expect("Invalid network save response");
     assert_eq!(saved_json["ok"], true);
-    assert_eq!(saved_json["apply"], "next_reboot");
+    assert_eq!(saved_json["apply"], "restart_librefi");
 
     let persisted: Value = admin_get(&get_url)
         .expect("Failed to reload network settings")

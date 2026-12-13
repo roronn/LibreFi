@@ -115,6 +115,53 @@ fn json_response(
 }
 
 pub fn handle_vendos(server: &mut Server) {
+    server.get("/api/admin/vendos/network-status", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+        let mut status = crate::utils::vendo_network::network_status();
+        if let Some(object) = status.as_object_mut() {
+            object.insert("ok".to_string(), serde_json::json!(true));
+        }
+        json_response(res, 200, status);
+    });
+
+    server.put("/api/admin/vendos/network-config", |req, res| {
+        #[derive(Deserialize)]
+        struct Payload { parent_iface: String }
+        let Some(payload) = parse_payload::<Payload>(req, res) else { return; };
+        let config = crate::utils::vendo_network::VendoNetworkConfig {
+            parent_iface: payload.parent_iface,
+        };
+        match crate::utils::vendo_network::save_config(&config) {
+            Ok(()) => json_response(res, 200, serde_json::json!({
+                "ok": true,
+                "message": "Vendo VLAN parent interface saved. Network settings have not been applied."
+            })),
+            Err(error) => json_response(res, 400, serde_json::json!({"ok": false, "error": error})),
+        }
+    });
+
+    server.post("/api/admin/vendos/apply-network", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+        match crate::utils::vendo_network::apply_vendo_vlan() {
+            Ok(()) => json_response(res, 200, serde_json::json!({
+                "ok": true,
+                "message": "VLAN 40, its isolated firewall zone, and Vendo DHCP scope were applied."
+            })),
+            Err(error) => json_response(res, 400, serde_json::json!({"ok": false, "error": error})),
+        }
+    });
+
+
     // List vendos. Raw credentials and stored credential hashes are never returned.
     server.get("/api/admin/vendos", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {

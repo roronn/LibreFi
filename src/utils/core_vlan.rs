@@ -69,7 +69,8 @@ fn verify_vlan_device(section: &str, device: &str, parent: &str, vid: &str) -> R
 /// Create the customer and ISP VLAN interfaces on the saved physical trunk.
 /// Existing WAN/LAN sections are only accepted when their protocol/type is compatible.
 pub fn apply_core_vlans() -> Result<(), String> {
-    let parent = selected_parent()?;
+    let physical_parent = selected_parent()?;
+    let parent = crate::utils::vendo_network::resolve_vlan_parent(&physical_parent)?;
     let parent_link = command_output("ip", &["link", "show", "dev", &parent])?;
     if !parent_link.status.success() {
         return Err(format!("Selected trunk interface {parent} is not currently present."));
@@ -211,6 +212,7 @@ pub fn network_status() -> serde_json::Value {
     }
     serde_json::json!({
         "parent_iface": parent,
+        "physical_parent_iface": parent,
         "vlan_ids": VLAN_IDS,
         "interfaces": interfaces,
         "configured": uci_get("network.librefi_vlan10").ok().flatten().is_some()

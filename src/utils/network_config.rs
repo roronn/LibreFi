@@ -2,9 +2,9 @@ use crate::utils::db::{CONFIG_TABLE, get_db};
 use redb::ReadableDatabase;
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
-static ACTIVE_NETWORK_CONFIG: OnceLock<NetworkConfig> = OnceLock::new();
+static ACTIVE_NETWORK_CONFIG: OnceLock<RwLock<NetworkConfig>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NetworkConfig {
@@ -130,14 +130,24 @@ pub fn load_network_config() -> NetworkConfig {
 // until LibreFi restarts and cannot unexpectedly change the live admin subnet.
 pub fn initialize_network_config() -> NetworkConfig {
     let config = load_network_config();
-    let _ = ACTIVE_NETWORK_CONFIG.set(config.clone());
+    let active = ACTIVE_NETWORK_CONFIG.get_or_init(|| RwLock::new(config.clone()));
+    if let Ok(mut current) = active.write() {
+        *current = config.clone();
+    }
     config
+}
+
+pub fn set_active_network_config(config: NetworkConfig) {
+    let active = ACTIVE_NETWORK_CONFIG.get_or_init(|| RwLock::new(config.clone()));
+    if let Ok(mut current) = active.write() {
+        *current = config;
+    }
 }
 
 pub fn active_network_config() -> NetworkConfig {
     ACTIVE_NETWORK_CONFIG
         .get()
-        .cloned()
+        .and_then(|config| config.read().ok().map(|value| value.clone()))
         .unwrap_or_else(load_network_config)
 }
 

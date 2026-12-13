@@ -32,11 +32,19 @@ export default function AdminVendos() {
     const [saving, setSaving] = useState(false);
     const [busyId, setBusyId] = useState("");
     const [credentialNotice, setCredentialNotice] = useState<CredentialNotice | null>(null);
-    const [ipRangeStart, setIpRangeStart] = useState("10.40.0.10");
-    const [ipRangeEnd, setIpRangeEnd] = useState("10.40.0.50");
     const [suggestedIp, setSuggestedIp] = useState<string | null>(null);
-    const [networkSaving, setNetworkSaving] = useState(false);
-    const [vendoVlanStatus, setVendoVlanStatus] = useState<{ configured: boolean; interface_up: boolean; gateway: string; gateway_present: boolean; vlan_id: number } | null>(null);
+    const [vendoVlanStatus, setVendoVlanStatus] = useState<{
+        configured: boolean;
+        interface_up: boolean;
+        gateway: string | null;
+        gateway_present: boolean;
+        vlan_id: number;
+        dhcp_configured: boolean;
+        dhcp_range_start: string | null;
+        dhcp_range_end: string | null;
+        dhcp_start: number | null;
+        dhcp_limit: number | null;
+    } | null>(null);
 
     const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
 
@@ -52,8 +60,6 @@ export default function AdminVendos() {
                 throw new Error(data.error || `Request failed (HTTP ${response.status})`);
             }
             setVendos(data.vendos || []);
-            setIpRangeStart(data.ip_range?.start_ip || "10.40.0.10");
-            setIpRangeEnd(data.ip_range?.end_ip || "10.40.0.50");
             setSuggestedIp(data.suggested_static_ip || null);
             const vlanResponse = await fetch(`/api/admin/vendos/network-status?payload=${encodeURIComponent(btoa(adminPayload({ action: "get" })))}`);
             if (vlanResponse.ok) {
@@ -61,9 +67,14 @@ export default function AdminVendos() {
                 setVendoVlanStatus({
                     configured: vlanData.configured === true,
                     interface_up: vlanData.interface_up === true,
-                    gateway: vlanData.gateway || "10.40.0.1",
+                    gateway: typeof vlanData.gateway === "string" ? vlanData.gateway : null,
                     gateway_present: vlanData.gateway_present === true,
                     vlan_id: Number(vlanData.vlan_id || 40),
+                    dhcp_configured: vlanData.dhcp_configured === true,
+                    dhcp_range_start: typeof vlanData.dhcp_range_start === "string" ? vlanData.dhcp_range_start : null,
+                    dhcp_range_end: typeof vlanData.dhcp_range_end === "string" ? vlanData.dhcp_range_end : null,
+                    dhcp_start: Number.isFinite(Number(vlanData.dhcp_start)) ? Number(vlanData.dhcp_start) : null,
+                    dhcp_limit: Number.isFinite(Number(vlanData.dhcp_limit)) ? Number(vlanData.dhcp_limit) : null,
                 });
             }
         } catch (error) {
@@ -79,32 +90,6 @@ export default function AdminVendos() {
     useEffect(() => {
         void loadVendos();
     }, [loadVendos]);
-
-    async function saveVendoIpRange() {
-        setNetworkSaving(true);
-        try {
-            const response = await fetch("/api/admin/vendos/ip-range", {
-                method: "PUT",
-                headers: { "Content-Type": "application/json" },
-                body: adminPayload({ start_ip: ipRangeStart.trim(), end_ip: ipRangeEnd.trim() }),
-            });
-            const data = await response.json();
-            if (!response.ok || !data.ok) throw new Error(data.error || "Could not save Vendo IP range.");
-            setSuggestedIp(data.suggested_static_ip || null);
-            toast.success("Vendo IP range saved", {
-                position: "top-center",
-                description: "This range is only a reference for assigning Vendo static IPs. Configure DHCP reservations manually in OpenWrt.",
-            });
-            await loadVendos();
-        } catch (error) {
-            toast.error("Could not save Vendo IP range", {
-                position: "top-center",
-                description: error instanceof Error ? error.message : "Network error.",
-            });
-        } finally {
-            setNetworkSaving(false);
-        }
-    }
 
     async function configureVendoNetwork(vendo: Vendo) {
         const macText = window.prompt(
@@ -348,47 +333,43 @@ export default function AdminVendos() {
 
     return (
         <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pt-0 pb-24">
-            <section className="rounded-xl border border-border p-5 flex flex-col gap-3">
-                <div>
-                    <h2 className="text-lg font-semibold">Vendo network status (VLAN 40)</h2>
-                    <p className="text-sm text-foreground/60">
-                        VLAN 40, its gateway, DHCP scope, and firewall isolation are configured manually in OpenWrt. LibreFi only checks the existing interface and does not apply network changes.
-                    </p>
-                </div>
-                <p className="text-sm">
-                    Status: <span className="font-medium">{vendoVlanStatus?.interface_up && vendoVlanStatus?.gateway_present ? "Online · gateway verified" : vendoVlanStatus?.configured ? "Configured, but offline or gateway mismatch" : "Not configured in OpenWrt"}</span>
-                    {" · "}Gateway: 10.40.0.1/24{" · "}VLAN ID: 40
-                </p>
-            </section>
-
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
                 <div>
-                    <h2 className="text-lg font-semibold">Vendo DHCP address range</h2>
+                    <h2 className="text-lg font-semibold">Vendo Network — OpenWrt Status</h2>
                     <p className="text-sm text-foreground/60">
-                        Suggestions are selected from this range on the Vendo subnet (10.40.0.0/24). Saving does not apply DHCP changes.
+                        Live values read from OpenWrt. To change them, use LuCI and refresh this page.
                     </p>
                 </div>
-                <div className="flex flex-col gap-3 sm:flex-row">
-                    <div className="flex-1 space-y-1.5">
-                        <Label htmlFor="vendo-ip-start">Range start</Label>
-                        <Input id="vendo-ip-start" value={ipRangeStart} onChange={(event) => setIpRangeStart(event.target.value)} placeholder="10.40.0.10" />
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">Interface status</p>
+                        <p className="font-medium">{vendoVlanStatus?.interface_up && vendoVlanStatus?.gateway_present && vendoVlanStatus?.dhcp_configured
+                            ? "Online · gateway and DHCP verified"
+                            : vendoVlanStatus?.configured
+                                ? "Configured, but interface, gateway, or DHCP scope is unavailable"
+                                : "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Check in LuCI: Network → Interfaces → vendo.</p>
                     </div>
-                    <div className="flex-1 space-y-1.5">
-                        <Label htmlFor="vendo-ip-end">Range end</Label>
-                        <Input id="vendo-ip-end" value={ipRangeEnd} onChange={(event) => setIpRangeEnd(event.target.value)} placeholder="10.40.0.50" />
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">VLAN ID</p>
+                        <p className="font-medium">{vendoVlanStatus?.configured ? vendoVlanStatus.vlan_id : "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Check in LuCI: Network → Interfaces → vendo → Device.</p>
                     </div>
-                    <div className="flex items-end">
-                        <Button onClick={() => void saveVendoIpRange()} disabled={networkSaving}>
-                            {networkSaving && <Loader2 className="mr-2 animate-spin" size={16} />}
-                            Save range
-                        </Button>
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">Gateway</p>
+                        <p className="font-medium">{vendoVlanStatus?.gateway_present ? `${vendoVlanStatus.gateway}/24` : "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → vendo → General Settings.</p>
+                    </div>
+                    <div className="rounded-md bg-muted p-3">
+                        <p className="text-xs text-foreground/60">DHCP address range</p>
+                        <p className="font-medium">{vendoVlanStatus?.dhcp_configured && vendoVlanStatus.dhcp_range_start && vendoVlanStatus.dhcp_range_end
+                            ? `${vendoVlanStatus.dhcp_range_start} – ${vendoVlanStatus.dhcp_range_end}`
+                            : "Not detected"}</p>
+                        <p className="mt-1 text-xs text-foreground/50">Edit in LuCI: Network → Interfaces → vendo → DHCP Server → General Setup.</p>
                     </div>
                 </div>
                 <p className="text-xs text-foreground/50">
-                    Next available suggestion: {suggestedIp || "No free address in the configured range"}
-                </p>
-                <p className="text-xs text-foreground/60 border-t border-border pt-3">
-                    Configure the Vendo DHCP scope and each MAC/IP reservation manually in OpenWrt. LibreFi stores these values as reference information only.
+                    Next available Vendo IP suggestion: {suggestedIp || (vendoVlanStatus?.dhcp_configured ? "No free address in the detected DHCP range" : "Not detected")}
                 </p>
             </section>
 

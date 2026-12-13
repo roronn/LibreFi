@@ -80,6 +80,15 @@ pub fn resolve_vlan_parent(physical_iface: &str) -> Result<String, String> {
     {
         return Err(format!("The selected physical trunk is attached to {master_name}, which is not a Linux bridge."));
     }
+
+    let filtering_path = format!("/sys/class/net/{master_name}/bridge/vlan_filtering");
+    let filtering = std::fs::read_to_string(&filtering_path)
+        .map_err(|error| format!("Unable to inspect VLAN filtering on bridge {master_name}: {error}"))?;
+    match filtering.trim() {
+        "0" => {}
+        "1" => return Err(format!("Bridge {master_name} has VLAN filtering enabled. The existing trunk diagnostics cannot validate this configuration; no changes were made.")),
+        value => return Err(format!("Bridge {master_name} reported an unexpected VLAN filtering value '{value}'; refusing to resolve the trunk.")),
+    }
     Ok(master_name.to_string())
 }
 

@@ -144,10 +144,12 @@ pub fn apply_core_vlans() -> Result<(), String> {
         if ! uci -q get network.wan >/dev/null; then uci set network.wan=interface; fi
         uci set network.wan.proto=dhcp
         uci set network.wan.device=vlan10
+        uci set network.wan.metric=10
 
         if ! uci -q get network.wan2 >/dev/null; then uci set network.wan2=interface; fi
         uci set network.wan2.proto=dhcp
         uci set network.wan2.device=vlan20
+        uci set network.wan2.metric=20
 
         uci set network.lan.device=vlan30
 

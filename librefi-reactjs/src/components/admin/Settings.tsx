@@ -16,7 +16,7 @@ export default function AdminSettings() {
     });
     const [network, setNetwork] = useState({
         lan_iface: "br-lan", portal_ip: "10.0.0.1", lan_netmask: "255.255.255.0",
-        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8", wan_iface: ""
+        portal_dns_port: 5353, upstream_dns: "1.1.1.1, 8.8.8.8"
     });
     const [loadingNetwork, setLoadingNetwork] = useState(false);
     const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
@@ -72,7 +72,6 @@ export default function AdminSettings() {
                 lan_netmask: data.lan_netmask || "255.255.255.0",
                 portal_dns_port: data.portal_dns_port || 5353,
                 upstream_dns: Array.isArray(data.upstream_dns) ? data.upstream_dns.join(", ") : "1.1.1.1, 8.8.8.8",
-                wan_iface: data.wan_iface || "",
             });
         }
 
@@ -449,11 +448,6 @@ export default function AdminSettings() {
                         <Label>Upstream DNS servers</Label>
                         <Input value={network.upstream_dns} placeholder="1.1.1.1, 8.8.8.8" onChange={e => setNetwork({ ...network, upstream_dns: e.target.value })} />
                         <p className="text-xs text-foreground/50">These upstream resolvers must also be configured manually in OpenWrt dnsmasq. Enter 1–4 IPv4 addresses separated by commas.</p>
-                    </div>
-                    <div className="space-y-1.5">
-                        <Label>Primary OpenWrt WAN interface (optional)</Label>
-                        <Input value={network.wan_iface} maxLength={15} placeholder="Blank = automatic detection" onChange={e => setNetwork({ ...network, wan_iface: e.target.value })} />
-                        <p className="text-xs text-foreground/50">Leave blank to detect the default OpenWrt WAN interface at startup. Use the logical interface name, such as wan.</p>
                     </div>
                 </div>
                 <div className="flex justify-end">

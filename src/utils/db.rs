@@ -1537,9 +1537,8 @@ pub fn set_vendo_ip_range(range: VendoIpRange) -> Result<VendoIpRange, String> {
     Ok(range)
 }
 
-pub fn suggest_vendo_static_ip() -> Result<Option<String>, String> {
-    let range = get_vendo_ip_range()?;
-    let (start, end) = validate_vendo_ip_range(&range)?;
+pub fn suggest_vendo_static_ip_in_range(range: &VendoIpRange) -> Result<Option<String>, String> {
+    let (start, end) = validate_vendo_ip_range(range)?;
     let txn = get_db().begin_read().map_err(|error| error.to_string())?;
     let table = txn.open_table(VENDOS_TABLE).map_err(|error| error.to_string())?;
     let mut used = std::collections::HashSet::new();
@@ -1565,6 +1564,7 @@ pub fn set_vendo_network_identity(
     vendo_id: &str,
     physical_mac: Option<&str>,
     static_ip: Option<&str>,
+    openwrt_dhcp_range: Option<&VendoIpRange>,
 ) -> Result<Vendo, String> {
     let normalized_mac = match physical_mac.map(str::trim).filter(|value| !value.is_empty()) {
         Some(value) => {
@@ -1593,12 +1593,14 @@ pub fn set_vendo_network_identity(
         return Err("A physical MAC address and static IP address must be assigned together".to_string());
     }
     if let Some(ip) = normalized_ip.as_deref() {
-        let range = get_vendo_ip_range()?;
-        let (start, end) = validate_vendo_ip_range(&range)?;
+        let range = openwrt_dhcp_range.ok_or_else(|| {
+            "The Vendo DHCP range is not detected in OpenWrt. Configure the Vendo DHCP scope before assigning an IP.".to_string()
+        })?;
+        let (start, end) = validate_vendo_ip_range(range)?;
         let address: std::net::Ipv4Addr = ip.parse().map_err(|_| "Invalid Vendo IP address".to_string())?;
         let numeric = u32::from(address);
         if numeric < start || numeric > end {
-            return Err(format!("Vendo IP must be within the configured range {}–{}", range.start_ip, range.end_ip));
+            return Err(format!("Vendo IP must be within the OpenWrt DHCP range {}–{}", range.start_ip, range.end_ip));
         }
     }
 

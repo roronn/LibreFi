@@ -115,7 +115,7 @@ echo "Applying network interfaces so WAN1 can reach package repositories..."
 WAN_READY=0
 for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
     if ip -4 addr show dev br-lan.10 2>/dev/null | grep -q 'inet ' &&
-       ip -4 route show default 2>/dev/null | grep -q '^default '; then
+       ip -4 route show default 2>/dev/null | grep -q 'dev br-lan.10'; then
         WAN_READY=1
         break
     fi
@@ -179,6 +179,7 @@ uci set dhcp.lan.interface='lan'
 uci set dhcp.lan.start='100'
 uci set dhcp.lan.limit='150'
 uci set dhcp.lan.leasetime='12h'
+uci -q delete dhcp.lan.dhcp_option || true
 uci add_list dhcp.lan.dhcp_option="6,$MGMT_IP"
 
 # Customer DHCP.
@@ -187,6 +188,7 @@ uci set dhcp.lan30.interface='lan30'
 uci set dhcp.lan30.start='100'
 uci set dhcp.lan30.limit='150'
 uci set dhcp.lan30.leasetime='12h'
+uci -q delete dhcp.lan30.dhcp_option || true
 uci add_list dhcp.lan30.dhcp_option="6,$CUSTOMER_IP"
 uci set dhcp.lan30.ra='disabled'
 uci set dhcp.lan30.dhcpv6='disabled'
@@ -198,6 +200,7 @@ uci set dhcp.vendo.interface='vendo'
 uci set dhcp.vendo.start='100'
 uci set dhcp.vendo.limit='150'
 uci set dhcp.vendo.leasetime='12h'
+uci -q delete dhcp.vendo.dhcp_option || true
 uci add_list dhcp.vendo.dhcp_option="6,$VENDO_IP"
 uci set dhcp.vendo.ra='disabled'
 uci set dhcp.vendo.dhcpv6='disabled'

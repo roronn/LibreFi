@@ -180,7 +180,7 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
         if section_type != "dhcp" {
             return Err(format!("Existing dhcp.vendo is a {section_type} section, expected dhcp; it was left unchanged."));
         }
-        for (key, expected) in [("dhcp.vendo.interface", VENDO_IFACE), ("dhcp.vendo.start", "100"), ("dhcp.vendo.limit", "150")] {
+        for (key, expected) in [("dhcp.vendo.interface", VENDO_IFACE), ("dhcp.vendo.networkid", "vendo"), ("dhcp.vendo.start", "100"), ("dhcp.vendo.limit", "150")] {
             if uci_get(key)?.as_deref() != Some(expected) { return Err(format!("Existing {key} must be {expected}; left unchanged.")); }
         }
     }
@@ -227,6 +227,7 @@ pub fn apply_vendo_vlan() -> Result<(), String> {
         if ! uci -q get dhcp.vendo >/dev/null; then
             uci set dhcp.vendo=dhcp
             uci set dhcp.vendo.interface='vendo'
+            uci set dhcp.vendo.networkid='vendo'
             uci set dhcp.vendo.start='100'
             uci set dhcp.vendo.limit='150'
             uci set dhcp.vendo.leasetime='12h'

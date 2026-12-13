@@ -99,47 +99,52 @@ fn main() {
 
     #[cfg(not(windows))]
     {
-        let network_config = match utils::core_vlan::installation_network_config() {
-            Ok(config) => {
-                utils::network_config::set_active_network_config(config.clone());
-                config
-            }
-            Err(error) => {
-                eprintln!("Unable to detect live OpenWrt customer network; using saved LibreFi network settings: {error}");
-                utils::network_config::initialize_network_config()
-            }
-        };
-        let apply_result = utils::setup_captive_portal::setup_captive_portal(
-            &network_config.lan_iface,
-            &network_config.portal_ip,
-            network_config.portal_dns_port,
-        );
-
-        let apply_status = match apply_result {
-            Ok(()) => utils::network_config::NetworkApplyStatus {
-                status: "applied".to_string(),
-                message: "LibreFi captive-portal runtime redirect and access-control rules loaded. OpenWrt VLANs, WAN routing, DHCP, DNS, firewall/NAT and mwan3 infrastructure were not modified."
-                    .to_string(),
-                updated_at: utils::db::current_timestamp() as u64,
-            },
-            Err(error) => {
-                eprintln!(
-                    "Captive-portal runtime setup failed; manually configured OpenWrt infrastructure was left unchanged: {}",
-                    error
+        match utils::core_vlan::installation_network_config() {
+            Ok(network_config) => {
+                utils::network_config::set_active_network_config(network_config.clone());
+                let apply_result = utils::setup_captive_portal::setup_captive_portal(
+                    &network_config.lan_iface,
+                    &network_config.portal_ip,
+                    network_config.portal_dns_port,
                 );
-                utils::network_config::NetworkApplyStatus {
+                let apply_status = match apply_result {
+                    Ok(()) => {
+                        utils::setup_captive_portal::authorize_active_users();
+                        utils::network_config::NetworkApplyStatus {
+                            status: "applied".to_string(),
+                            message: "Live OpenWrt network settings detected. LibreFi captive-portal runtime rules loaded; OpenWrt infrastructure was not modified.".to_string(),
+                            updated_at: utils::db::current_timestamp() as u64,
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("Captive-portal runtime setup failed; OpenWrt infrastructure was left unchanged: {error}");
+                        utils::network_config::NetworkApplyStatus {
+                            status: "failed".to_string(),
+                            message: error,
+                            updated_at: utils::db::current_timestamp() as u64,
+                        }
+                    }
+                };
+                if let Err(error) = utils::network_config::save_network_apply_status(&apply_status) {
+                    eprintln!("Failed to persist network apply status: {error}");
+                }
+                utils::setup_captive_portal::restore_qos_settings();
+            }
+            Err(error) => {
+                eprintln!("Live OpenWrt customer network detection failed. LibreFi will not apply stale database network settings: {error}");
+                utils::network_config::set_active_network_config(
+                    utils::network_config::NetworkConfig::default(),
+                );
+                let status = utils::network_config::NetworkApplyStatus {
                     status: "failed".to_string(),
                     message: error,
                     updated_at: utils::db::current_timestamp() as u64,
+                };
+                if let Err(save_error) = utils::network_config::save_network_apply_status(&status) {
+                    eprintln!("Failed to persist network apply status: {save_error}");
                 }
             }
-        };
-
-        if let Err(error) = utils::network_config::save_network_apply_status(&apply_status) {
-            eprintln!("Failed to persist network apply status: {}", error);
         }
-        utils::setup_captive_portal::authorize_active_users();
-        utils::setup_captive_portal::restore_qos_settings();
     }
 
     crate::utils::system_logs::log_event("Info", "Service and system", "LibreFi started", "main", "Success", "LibreFi service initialized", None);

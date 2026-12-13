@@ -460,12 +460,11 @@ export default function AdminSettings() {
 
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
-                    <h2 className="text-lg font-semibold">Core VLAN Network</h2>
-                    <p className="text-sm text-foreground/60">Read-only status of the VLAN interfaces configured manually in OpenWrt. VLAN 10 is ISP 1, VLAN 20 is ISP 2, and VLAN 30 is the customer LAN/captive portal. Configure VLANs on the switch and OpenWrt outside LibreFi.</p>
+                    <h2 className="text-lg font-semibold">OpenWrt Network Interface Status</h2>
+                    <p className="text-sm text-foreground/60">Read-only status of the manually configured OpenWrt logical interfaces. Expected layout: VLAN 10 = ISP 1, VLAN 20 = ISP 2, VLAN 30 = customer network. LibreFi does not create VLANs or configure switch ports; verify VLAN IDs and tagging in OpenWrt and on the managed switch.</p>
                 </div>
                 <div className="rounded-md border border-border p-3 text-sm space-y-1">
-                    <p>Physical trunk: <span className="font-medium">{coreVlanStatus?.parent_iface || "Not selected"}</span></p>
-                    <p>Configured: <span className="font-medium">{coreVlanStatus?.configured ? "Yes" : "No"}</span></p>
+                    <p>Customer LAN and at least one WAN interface configured: <span className="font-medium">{coreVlanStatus?.configured ? "Yes" : "No"}</span></p>
                     {coreVlanStatus?.interfaces && (
                         <div className="grid gap-1 sm:grid-cols-3 pt-2">
                             {(["lan", "wan", "wan2"] as const).map(name => (

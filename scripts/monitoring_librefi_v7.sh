@@ -1,0 +1,293 @@
+#!/bin/sh
+# monitoring_librefi_v7.sh
+# LibreFi first-boot provisioning for OpenWrt 25.12.x on an x86-64 mini PC.
+#
+# Run as root after a clean OpenWrt install, with LuCI installed and the
+# mini-PC switch-trunk NIC connected. The managed switch must already have:
+# VLAN 1 untagged/PVID 1 for management; VLANs 10/20/30/40 tagged to this NIC.
+#
+# Defaults match the LibreFi mini-PC layout. Override UPLINK_DEV if needed:
+#   UPLINK_DEV=eth0 sh monitoring_librefi_v7.sh
+#
+# This provisions OpenWrt only. It does not install the LibreFi executable,
+# configure the managed switch, or configure mwan3. wan2 is created but may
+# remain down until a second ISP is connected.
+
+set -eu
+
+UPLINK_DEV="${UPLINK_DEV:-eth0}"
+MGMT_IP="192.168.1.1"
+CUSTOMER_IP="10.0.0.1"
+VENDO_IP="10.40.0.1"
+NETMASK="255.255.255.0"
+LUCI_PORT="8081"
+DNS_PORT="5353"
+
+fail() {
+    echo "ERROR: $*" >&2
+    exit 1
+}
+
+[ "$(id -u)" = "0" ] || fail "Run this script as root."
+command -v uci >/dev/null 2>&1 || fail "uci is missing; this is not an OpenWrt system."
+command -v ip >/dev/null 2>&1 || fail "ip command is missing."
+[ -f /etc/config/network ] || fail "Missing /etc/config/network."
+[ -f /etc/config/dhcp ] || fail "Missing /etc/config/dhcp."
+[ -f /etc/config/firewall ] || fail "Missing /etc/config/firewall."
+[ -f /etc/config/uhttpd ] || fail "Missing /etc/config/uhttpd."
+[ -x /etc/init.d/network ] || fail "OpenWrt network service is missing."
+[ -x /etc/init.d/dnsmasq ] || fail "dnsmasq service is missing."
+[ -x /etc/init.d/firewall ] || fail "firewall service is missing."
+[ -x /etc/init.d/uhttpd ] || fail "uHTTPd is missing."
+[ -e /www/cgi-bin/luci ] || fail "LuCI is not installed. Install LuCI before running this script."
+ip link show dev "$UPLINK_DEV" >/dev/null 2>&1 || fail "Uplink device '$UPLINK_DEV' was not found."
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+BACKUP="/root/monitoring_librefi_v7-backup-$STAMP"
+mkdir -p "$BACKUP"
+for cfg in network dhcp firewall uhttpd; do
+    cp -p "/etc/config/$cfg" "$BACKUP/$cfg"
+done
+
+echo "Backup created: $BACKUP"
+echo "Configuring bridge VLANs and interfaces on $UPLINK_DEV..."
+
+# Single-NIC trunk bridge. VLAN 1 is untagged management; 10/20/30/40
+# are tagged on the mini-PC uplink.
+uci -q delete network.br_lan || true
+uci set network.br_lan='device'
+uci set network.br_lan.name='br-lan'
+uci set network.br_lan.type='bridge'
+uci set network.br_lan.vlan_filtering='1'
+uci add_list network.br_lan.ports="$UPLINK_DEV"
+
+for section in vlan1 vlan10 vlan20 vlan30 vlan40; do
+    uci -q delete "network.$section" || true
+done
+
+uci set network.vlan1='bridge-vlan'
+uci set network.vlan1.device='br-lan'
+uci set network.vlan1.vlan='1'
+uci add_list network.vlan1.ports="$UPLINK_DEV:u*"
+
+for vid in 10 20 30 40; do
+    uci set "network.vlan$vid=bridge-vlan"
+    uci set "network.vlan$vid.device=br-lan"
+    uci set "network.vlan$vid.vlan=$vid"
+    uci add_list "network.vlan$vid.ports=$UPLINK_DEV:t"
+done
+
+# Management LAN: VLAN 1, 192.168.1.1/24.
+uci set network.lan='interface'
+uci set network.lan.device='br-lan.1'
+uci set network.lan.proto='static'
+uci set network.lan.ipaddr="$MGMT_IP"
+uci set network.lan.netmask="$NETMASK"
+
+# ISP VLANs: VLAN 10 and VLAN 20. wan2 is intentionally allowed to be down.
+uci set network.wan='interface'
+uci set network.wan.device='br-lan.10'
+uci set network.wan.proto='dhcp'
+uci set network.wan2='interface'
+uci set network.wan2.device='br-lan.20'
+uci set network.wan2.proto='dhcp'
+
+# Customer VLAN 30 and Vendo VLAN 40.
+uci set network.lan30='interface'
+uci set network.lan30.device='br-lan.30'
+uci set network.lan30.proto='static'
+uci set network.lan30.ipaddr="$CUSTOMER_IP"
+uci set network.lan30.netmask="$NETMASK"
+
+uci set network.vendo='interface'
+uci set network.vendo.device='br-lan.40'
+uci set network.vendo.proto='static'
+uci set network.vendo.ipaddr="$VENDO_IP"
+uci set network.vendo.netmask="$NETMASK"
+
+echo "Configuring DHCP and DNS on port $DNS_PORT..."
+
+# Use the default dnsmasq section, but bind it to the three local networks.
+uci set dhcp.@dnsmasq[0].port="$DNS_PORT"
+uci set dhcp.@dnsmasq[0].noresolv='1'
+uci set dhcp.@dnsmasq[0].localservice='1'
+uci -q delete dhcp.@dnsmasq[0].interface || true
+uci add_list dhcp.@dnsmasq[0].interface='lan'
+uci add_list dhcp.@dnsmasq[0].interface='lan30'
+uci add_list dhcp.@dnsmasq[0].interface='vendo'
+uci -q delete dhcp.@dnsmasq[0].server || true
+uci add_list dhcp.@dnsmasq[0].server='1.1.1.1'
+uci add_list dhcp.@dnsmasq[0].server='8.8.8.8'
+uci -q delete dhcp.@dnsmasq[0].address || true
+
+for host in \
+    connectivitycheck.gstatic.com connectivitycheck.android.com \
+    clients1.google.com clients3.google.com clients4.google.com \
+    play.googleapis.com developers.google.cn g.cn \
+    captive.apple.com www.apple.com www.appleiphonecell.com \
+    www.airport.us www.itools.info www.ibook.info www.thinkdifferent.us \
+    msftconnecttest.com www.msftconnecttest.com ipv6.msftconnecttest.com \
+    www.msftncsi.com ipv6.msftncsi.com detectportal.firefox.com \
+    connect.rom.miui.com connectivitycheck.platform.hicloud.com \
+    connectivitycheck.oppomobile.com wifi.vivo.com.cn \
+    conn1.samsung.com conn2.samsung.com
+do
+    uci add_list "dhcp.@dnsmasq[0].address=/$host/$CUSTOMER_IP"
+done
+
+# Management DHCP.
+uci set dhcp.lan='dhcp'
+uci set dhcp.lan.interface='lan'
+uci set dhcp.lan.start='100'
+uci set dhcp.lan.limit='150'
+uci set dhcp.lan.leasetime='12h'
+uci add_list dhcp.lan.dhcp_option="6,$MGMT_IP"
+
+# Customer DHCP.
+uci set dhcp.lan30='dhcp'
+uci set dhcp.lan30.interface='lan30'
+uci set dhcp.lan30.start='100'
+uci set dhcp.lan30.limit='150'
+uci set dhcp.lan30.leasetime='12h'
+uci add_list dhcp.lan30.dhcp_option="6,$CUSTOMER_IP"
+uci set dhcp.lan30.ra='disabled'
+uci set dhcp.lan30.dhcpv6='disabled'
+uci set dhcp.lan30.ndp='disabled'
+
+# Vendo DHCP.
+uci set dhcp.vendo='dhcp'
+uci set dhcp.vendo.interface='vendo'
+uci set dhcp.vendo.start='100'
+uci set dhcp.vendo.limit='150'
+uci set dhcp.vendo.leasetime='12h'
+uci add_list dhcp.vendo.dhcp_option="6,$VENDO_IP"
+uci set dhcp.vendo.ra='disabled'
+uci set dhcp.vendo.dhcpv6='disabled'
+uci set dhcp.vendo.ndp='disabled'
+
+echo "Configuring firewall zones, forwarding, and local service access..."
+
+# Locate the standard firewall zones created by a clean OpenWrt install.
+LAN_ZONE="$(uci -q show firewall | sed -n "/\.name='lan'$/s/\.name=.*//p" | head -n 1 || true)"
+WAN_ZONE="$(uci -q show firewall | sed -n "/\.name='wan'$/s/\.name=.*//p" | head -n 1 || true)"
+[ -n "$LAN_ZONE" ] || fail "Could not locate the standard LAN firewall zone. Backup is at $BACKUP."
+[ -n "$WAN_ZONE" ] || fail "Could not locate the standard WAN firewall zone. Backup is at $BACKUP."
+
+uci set "$LAN_ZONE.input=ACCEPT"
+uci set "$LAN_ZONE.output=ACCEPT"
+uci set "$LAN_ZONE.forward=ACCEPT"
+uci -q delete "$LAN_ZONE.network" || true
+uci add_list "$LAN_ZONE.network=lan"
+
+uci set "$WAN_ZONE.input=REJECT"
+uci set "$WAN_ZONE.output=ACCEPT"
+uci set "$WAN_ZONE.forward=REJECT"
+uci set "$WAN_ZONE.masq=1"
+uci set "$WAN_ZONE.mtu_fix=1"
+uci -q delete "$WAN_ZONE.network" || true
+uci add_list "$WAN_ZONE.network=wan"
+uci add_list "$WAN_ZONE.network=wan2"
+
+# Separate customer and Vendo zones; neither can initiate traffic to the other.
+uci -q delete firewall.customer || true
+uci set firewall.customer='zone'
+uci set firewall.customer.name='customer'
+uci add_list firewall.customer.network='lan30'
+uci set firewall.customer.input='REJECT'
+uci set firewall.customer.output='ACCEPT'
+uci set firewall.customer.forward='REJECT'
+
+uci -q delete firewall.vendo || true
+uci set firewall.vendo='zone'
+uci set firewall.vendo.name='vendo'
+uci add_list firewall.vendo.network='vendo'
+uci set firewall.vendo.input='REJECT'
+uci set firewall.vendo.output='ACCEPT'
+uci set firewall.vendo.forward='REJECT'
+
+# Ensure the three intended outbound paths exist.
+uci -q delete firewall.librefi_lan_wan || true
+uci set firewall.librefi_lan_wan='forwarding'
+uci set firewall.librefi_lan_wan.src='lan'
+uci set firewall.librefi_lan_wan.dest='wan'
+
+uci -q delete firewall.librefi_customer_wan || true
+uci set firewall.librefi_customer_wan='forwarding'
+uci set firewall.librefi_customer_wan.src='customer'
+uci set firewall.librefi_customer_wan.dest='wan'
+
+uci -q delete firewall.librefi_vendo_wan || true
+uci set firewall.librefi_vendo_wan='forwarding'
+uci set firewall.librefi_vendo_wan.src='vendo'
+uci set firewall.librefi_vendo_wan.dest='wan'
+
+# DHCP, DNS and HTTP to the router from customer/Vendo networks.
+for rule in dhcp_customer dhcp_vendo dns_customer dns_vendo http_customer http_vendo; do
+    uci -q delete "firewall.librefi_$rule" || true
+done
+
+uci set firewall.librefi_dhcp_customer='rule'
+uci set firewall.librefi_dhcp_customer.name='Allow-DHCP-Customer'
+uci set firewall.librefi_dhcp_customer.src='customer'
+uci set firewall.librefi_dhcp_customer.proto='udp'
+uci set firewall.librefi_dhcp_customer.dest_port='67'
+uci set firewall.librefi_dhcp_customer.target='ACCEPT'
+
+uci set firewall.librefi_dhcp_vendo='rule'
+uci set firewall.librefi_dhcp_vendo.name='Allow-DHCP-Vendo'
+uci set firewall.librefi_dhcp_vendo.src='vendo'
+uci set firewall.librefi_dhcp_vendo.proto='udp'
+uci set firewall.librefi_dhcp_vendo.dest_port='67'
+uci set firewall.librefi_dhcp_vendo.target='ACCEPT'
+
+for zone in customer vendo; do
+    uci set "firewall.librefi_dns_$zone=rule"
+    uci set "firewall.librefi_dns_$zone.name=Allow-DNS-$zone"
+    uci set "firewall.librefi_dns_$zone.src=$zone"
+    uci set "firewall.librefi_dns_$zone.proto=tcp udp"
+    uci set "firewall.librefi_dns_$zone.dest_port=$DNS_PORT"
+    uci set "firewall.librefi_dns_$zone.target=ACCEPT"
+
+    uci set "firewall.librefi_http_$zone=rule"
+    uci set "firewall.librefi_http_$zone.name=Allow-HTTP-$zone"
+    uci set "firewall.librefi_http_$zone.src=$zone"
+    uci set "firewall.librefi_http_$zone.proto=tcp"
+    uci set "firewall.librefi_http_$zone.dest_port=80"
+    uci set "firewall.librefi_http_$zone.target=ACCEPT"
+done
+
+echo "Moving LuCI to management-only HTTP port $LUCI_PORT..."
+uci -q delete uhttpd.main.listen_http || true
+uci add_list uhttpd.main.listen_http="$MGMT_IP:$LUCI_PORT"
+uci set uhttpd.main.redirect_https='0'
+
+# Save all configuration before applying services.
+uci commit network
+uci commit dhcp
+uci commit firewall
+uci commit uhttpd
+
+if command -v fw4 >/dev/null 2>&1; then
+    fw4 check || fail "Firewall validation failed. Original configs are backed up at $BACKUP."
+fi
+
+echo "Applying configuration. Network restart may briefly disconnect SSH..."
+/etc/init.d/network restart
+/etc/init.d/dnsmasq restart
+/etc/init.d/firewall restart
+/etc/init.d/uhttpd restart
+
+echo
+echo "MONITORING_LIBREFI_V7 CONFIGURATION COMPLETE"
+echo "Backup directory: $BACKUP"
+echo "Management/LuCI: http://$MGMT_IP:$LUCI_PORT/cgi-bin/luci"
+echo "Customer gateway/portal: http://$CUSTOMER_IP"
+echo "Vendo gateway: $VENDO_IP"
+echo "WAN 1: VLAN 10 (DHCP); WAN 2: VLAN 20 (DHCP, optional)"
+echo "Customer: VLAN 30; Vendo: VLAN 40"
+echo "DNS listener: port $DNS_PORT; upstream: 1.1.1.1 and 8.8.8.8"
+echo
+echo "The managed switch must already carry VLAN 1 untagged and VLANs 10/20/30/40 tagged to $UPLINK_DEV."
+echo "Keep laptop management on a switch port assigned untagged VLAN 1 / PVID 1."
+echo "Verify LuCI and network interfaces before installing the LibreFi binary."
+echo "This script does not install LibreFi, create Vendo reservations, or configure mwan3."

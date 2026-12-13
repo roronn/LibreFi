@@ -15,18 +15,10 @@ pub struct NetworkConfig {
     pub portal_dns_port: u16,
     #[serde(default = "default_upstream_dns")]
     pub upstream_dns: Vec<String>,
-    // Empty means detect the WAN interface automatically at startup.
-    pub wan_iface: String,
-    #[serde(default = "default_max_dhcp_clients")]
-    pub max_dhcp_clients: u32,
 }
 
 fn default_lan_netmask() -> String {
     "255.255.255.0".to_string()
-}
-
-fn default_max_dhcp_clients() -> u32 {
-    150
 }
 
 fn default_upstream_dns() -> Vec<String> {
@@ -41,8 +33,6 @@ impl Default for NetworkConfig {
             lan_netmask: default_lan_netmask(),
             portal_dns_port: 5353,
             upstream_dns: default_upstream_dns(),
-            wan_iface: String::new(),
-            max_dhcp_clients: default_max_dhcp_clients(),
         }
     }
 }
@@ -58,13 +48,6 @@ fn valid_interface_name(value: &str) -> bool {
 pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
     if !valid_interface_name(&config.lan_iface) {
         return Err("LAN interface must be 1-15 characters using letters, numbers, dot, underscore, or hyphen".to_string());
-    }
-
-    if !config.wan_iface.is_empty() && !valid_interface_name(&config.wan_iface) {
-        return Err(
-            "WAN interface must be blank for automatic detection or a valid interface name"
-                .to_string(),
-        );
     }
 
     let ip: Ipv4Addr = config
@@ -96,10 +79,6 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         );
     }
 
-    if !(1..=150).contains(&config.max_dhcp_clients) {
-        return Err("Maximum DHCP clients must be between 1 and 150".to_string());
-    }
-
     if config.portal_dns_port == 0 {
         return Err("Portal DNS port must be between 1 and 65535".to_string());
     }
@@ -121,62 +100,6 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
     }
 
     Ok(())
-}
-
-/// Calculate a DHCP pool that stays inside the configured subnet and
-/// excludes the LibreFi gateway address. The pool is capped at 150 leases.
-pub fn calculate_dhcp_pool(portal_ip: &str, lan_netmask: &str) -> Result<(u32, u32), String> {
-    calculate_dhcp_pool_with_limit(portal_ip, lan_netmask, 150)
-}
-
-pub fn calculate_dhcp_pool_with_limit(
-    portal_ip: &str,
-    lan_netmask: &str,
-    max_clients: u32,
-) -> Result<(u32, u32), String> {
-    let ip: Ipv4Addr = portal_ip
-        .parse()
-        .map_err(|_| "Invalid LAN gateway IPv4 address".to_string())?;
-    let mask: Ipv4Addr = lan_netmask
-        .parse()
-        .map_err(|_| "Invalid LAN subnet mask".to_string())?;
-    let mask_bits = u32::from(mask);
-    let inverted_mask = !mask_bits;
-    if mask_bits == 0 || (inverted_mask & inverted_mask.wrapping_add(1)) != 0 {
-        return Err("LAN subnet mask must be contiguous".to_string());
-    }
-
-    let ip_bits = u32::from(ip);
-    let network = ip_bits & mask_bits;
-    let broadcast = network | inverted_mask;
-    let host_count = broadcast.saturating_sub(network).saturating_sub(1);
-    let gateway_offset = ip_bits.saturating_sub(network);
-    if host_count < 1 {
-        return Err("LAN subnet does not have enough addresses for DHCP clients".to_string());
-    }
-
-    let preferred_start = if host_count >= 100 { 100 } else { 1 };
-    let (start, available) = if gateway_offset >= preferred_start {
-        let before_gateway = gateway_offset - preferred_start;
-        let after_gateway = host_count.saturating_sub(gateway_offset);
-        if after_gateway > before_gateway {
-            (gateway_offset + 1, after_gateway)
-        } else {
-            (preferred_start, before_gateway)
-        }
-    } else {
-        (preferred_start, host_count - preferred_start + 1)
-    };
-
-    let limit = available.min(max_clients.clamp(1, 150));
-    if limit == 0 {
-        return Err(
-            "LAN subnet has no DHCP client addresses available outside the gateway address"
-                .to_string(),
-        );
-    }
-
-    Ok((start, limit))
 }
 
 pub fn load_network_config() -> NetworkConfig {
@@ -312,7 +235,6 @@ mod tests {
             config.upstream_dns,
             vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
         );
-        assert_eq!(config.max_dhcp_clients, 150);
         assert!(validate_network_config(&config).is_ok());
     }
 
@@ -325,38 +247,6 @@ mod tests {
 
         config.portal_ip = "10.20.0.0".to_string();
         assert!(validate_network_config(&config).is_err());
-    }
-
-    #[test]
-    fn dhcp_pool_stays_within_subnet_and_excludes_gateway() {
-        assert_eq!(
-            calculate_dhcp_pool("10.0.0.1", "255.255.255.0").unwrap(),
-            (100, 150)
-        );
-        assert_eq!(
-            calculate_dhcp_pool_with_limit("10.0.0.1", "255.255.255.0", 40).unwrap(),
-            (100, 40)
-        );
-        assert_eq!(
-            calculate_dhcp_pool("10.0.0.1", "255.255.255.128").unwrap(),
-            (100, 27)
-        );
-        assert_eq!(
-            calculate_dhcp_pool("10.0.0.1", "255.255.255.192").unwrap(),
-            (2, 61)
-        );
-        assert_eq!(
-            calculate_dhcp_pool("10.0.0.2", "255.255.255.252").unwrap(),
-            (1, 1)
-        );
-        assert_eq!(
-            calculate_dhcp_pool("10.0.0.200", "255.255.255.0").unwrap(),
-            (100, 100)
-        );
-        assert_eq!(
-            calculate_dhcp_pool("10.0.0.100", "255.255.255.0").unwrap(),
-            (101, 150)
-        );
     }
 
     #[test]

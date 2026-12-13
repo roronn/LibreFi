@@ -109,7 +109,19 @@ uci set network.vendo.netmask="$NETMASK"
 uci commit network
 echo "Applying network interfaces so WAN1 can reach package repositories..."
 /etc/init.d/network restart
-sleep 3
+
+# Wait for WAN1 to obtain an IPv4 lease and install a default route before
+# attempting package downloads. Do not mistake a slow DHCP response for success.
+WAN_READY=0
+for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+    if ip -4 addr show dev br-lan.10 2>/dev/null | grep -q 'inet ' &&
+       ip -4 route show default 2>/dev/null | grep -q '^default '; then
+        WAN_READY=1
+        break
+    fi
+    sleep 1
+done
+[ "$WAN_READY" = "1" ] || fail "WAN1 did not obtain an IPv4 address/default route on VLAN 10. Check ISP service and the switch's VLAN 10 tagging; backup: $BACKUP."
 
 if [ ! -e /www/cgi-bin/luci ]; then
     echo "LuCI is missing; installing it now..."

@@ -128,7 +128,6 @@ fn setup_captive_portal_inner(
         (r#"nft add chain inet librefi captive_mangle_post { type filter hook postrouting priority -150 \; }"#.to_string(), false),
         (format!(r#"nft add rule inet librefi captive_mangle_post oifname "{}" ip ttl set 1"#, lan_iface), false),
 
-        (r#"nft add chain inet librefi captive_nat_post { type nat hook postrouting priority 100 \; }"#.to_string(), false),
     ];
 
     // Vendo DNS is redirected only when the manually configured OpenWrt

@@ -38,6 +38,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
         "/system-health": ["System Health", "Monitor device resources, LibreFi services, and WAN connectivity."],
         "/users": ["Users", "Manage and monitor user accounts and information."],
         "/vendos": ["Vendos", "Register, monitor, enable, and manage individual coin vendos."],
+        "/switch-monitoring": ["Switch Monitoring", "Read-only discovery of local links and supported managed-switch details."],
         "/access-points": ["Access Points", "Register and manage external AP inventory connected to the LibreFi LAN."],
         "/vouch_rates": ["Vouchers & Rates", "Create and manage access vouchers, rates, and pricing options."],
         "/settings": ["Settings", "Manage system configurations, WiFi access points, and quality of service."],

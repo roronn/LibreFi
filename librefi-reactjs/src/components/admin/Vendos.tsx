@@ -368,8 +368,8 @@ export default function AdminVendos() {
         <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pt-0 pb-24">
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
                 <div>
-                    <h2 className="text-lg font-semibold">Managed Switch — Read-only Monitoring</h2>
-                    <p className="text-sm text-foreground/60">Query the switch using SNMP v2c. The IP and community are used only for this request and are not saved by LibreFi.</p>
+                    <h2 className="text-lg font-semibold">Switch Monitoring — Read-only</h2>
+                    <p className="text-sm text-foreground/60">Protocol-independent monitoring interface. SNMP v2c is currently the available remote-switch provider; other providers can be added without changing the port table. Credentials are request-scoped and are not saved by LibreFi.</p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
                     <div className="space-y-1.5">
@@ -409,7 +409,7 @@ export default function AdminVendos() {
                         {switchStatus.notes.map((note, index) => <p key={index} className="text-xs text-foreground/50">{note}</p>)}
                     </div>
                 )}
-                {!switchStatus && !switchError && <p className="text-xs text-foreground/50">No switch data loaded. SNMP must be enabled on the switch, and the OpenWrt SNMP client must be installed.</p>}
+                {!switchStatus && !switchError && <p className="text-xs text-foreground/50">No switch data loaded. This provider requires SNMP v2c on the switch and the OpenWrt snmp-utils client. Switches without SNMP support will need another compatible read-only management interface.</p>}
             </section>
 
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">

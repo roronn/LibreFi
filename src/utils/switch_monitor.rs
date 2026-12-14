@@ -72,7 +72,7 @@ fn mac_from_suffix(value: &str) -> Option<String> {
     Some(octets.iter().map(|v| format!("{v:02x}")).collect::<Vec<_>>().join(":"))
 }
 
-pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
+fn monitor_snmp_v2c(host: &str, community: &str) -> Result<Value, String> {
     host.parse::<IpAddr>().map_err(|_| "Enter a valid switch management IP address.".to_string())?;
     if community.is_empty() || community.len() > 128 || !community.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
         return Err("SNMP community must be 1–128 printable characters without spaces.".to_string());
@@ -189,4 +189,48 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
             "Tagged/untagged VLAN membership is shown only when the switch exposes Q-BRIDGE-MIB static VLAN tables."
         ]
     }))
+}
+
+
+/// Provider contract for read-only switch discovery.
+///
+/// Implementations return the same normalized JSON snapshot so the Admin API
+/// and UI do not need to know which protocol or manufacturer supplied it.
+pub trait SwitchProvider {
+    fn provider_id(&self) -> &'static str;
+    fn discover(&self) -> Result<Value, String>;
+}
+
+/// SNMP v2c adapter. Credentials are request-scoped and are never persisted.
+pub struct SnmpV2cProvider<'a> {
+    pub host: &'a str,
+    pub community: &'a str,
+}
+
+impl SwitchProvider for SnmpV2cProvider<'_> {
+    fn provider_id(&self) -> &'static str {
+        "snmp-v2c"
+    }
+
+    fn discover(&self) -> Result<Value, String> {
+        let mut snapshot = monitor_snmp_v2c(self.host, self.community)?;
+        if let Some(object) = snapshot.as_object_mut() {
+            object.insert("provider".to_string(), json!(self.provider_id()));
+            object.insert("read_only".to_string(), json!(true));
+            object.insert("capabilities".to_string(), json!({
+                "port_inventory": "supported",
+                "link_state": "supported",
+                "speed": "supported_when_reported",
+                "mac_to_port": "supported_when_forwarding_table_is_exposed",
+                "vlan_membership": "supported_when_q_bridge_mib_is_exposed",
+                "lldp_neighbors": "not_queried"
+            }));
+        }
+        Ok(snapshot)
+    }
+}
+
+/// Backward-compatible entry point used by the current Admin API.
+pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
+    SnmpV2cProvider { host, community }.discover()
 }

@@ -5,7 +5,6 @@ use std::{
     process::Command,
 };
 
-const OID_IF_INDEX: &str = "1.3.6.1.2.1.2.2.1.1";
 const OID_IF_DESCR: &str = "1.3.6.1.2.1.2.2.1.2";
 const OID_IF_TYPE: &str = "1.3.6.1.2.1.2.2.1.3";
 const OID_IF_SPEED: &str = "1.3.6.1.2.1.2.2.1.5";

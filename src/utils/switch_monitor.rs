@@ -35,7 +35,12 @@ fn suffix(oid: &str, base: &str) -> Option<String> {
 }
 
 fn integer(value: &str) -> Option<u64> {
-    value.split_once(':')?.1.trim().parse().ok()
+    let raw = value.split_once(':').map(|(_, v)| v.trim()).unwrap_or(value.trim());
+    if let Ok(number) = raw.parse::<u64>() {
+        return Some(number);
+    }
+    let enum_value = raw.rsplit_once('(')?.1.strip_suffix(')')?;
+    enum_value.parse().ok()
 }
 
 fn text_value(value: &str) -> String {

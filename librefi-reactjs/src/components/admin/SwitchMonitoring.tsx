@@ -76,8 +76,8 @@ export default function SwitchMonitoring() {
         <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
             <div className="flex items-start justify-between gap-3">
                 <div>
-                    <h2 className="text-lg font-semibold">Local Switch Link Discovery — Read-only</h2>
-                    <p className="text-sm text-foreground/60">Uses optional LLDP neighbor data and the LibreFi host's physical network interfaces. It does not scan clients or downstream devices.</p>
+                    <h2 className="text-lg font-semibold">Local Switch Link Discovery</h2>
+                    <p className="text-sm text-foreground/60">Read-only discovery uses optional LLDP neighbor data and the LibreFi host's physical network interfaces. It does not scan clients or downstream devices.</p>
                 </div>
                 <Button type="button" variant="outline" onClick={() => void refresh()} disabled={loading}>
                     {loading ? <Loader2 className="mr-2 animate-spin" size={15} /> : <RefreshCw className="mr-2" size={15} />}

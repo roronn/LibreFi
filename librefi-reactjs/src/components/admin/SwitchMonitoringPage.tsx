@@ -47,8 +47,8 @@ export default function AdminSwitchMonitoring() {
             <SwitchMonitoring />
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
                 <div>
-                    <h2 className="text-lg font-semibold">Remote Switch Monitoring — Read-only</h2>
-                    <p className="text-sm text-foreground/60">Protocol-independent monitoring interface. SNMP v2c is currently the available remote-switch provider; credentials are request-scoped and are not saved by LibreFi.</p>
+                    <h2 className="text-lg font-semibold">Remote Switch Monitoring</h2>
+                    <p className="text-sm text-foreground/60">Protocol-independent, read-only monitoring interface. SNMP v2c is currently the available remote-switch provider; credentials are request-scoped and are not saved by LibreFi.</p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
                     <div className="space-y-1.5">

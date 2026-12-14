@@ -11,6 +11,12 @@ use serde::{Deserialize, Serialize};
 use super::auth::parse_admin_payload;
 
 #[derive(Deserialize)]
+struct SwitchMonitorPayload {
+    switch_ip: String,
+    community: String,
+}
+
+#[derive(Deserialize)]
 struct CreateVendoPayload {
     name: String,
 }
@@ -109,6 +115,17 @@ fn json_response(
 }
 
 pub fn handle_vendos(server: &mut Server) {
+    // Read-only SNMP query. Credentials are supplied per request and are never persisted.
+    server.post("/api/admin/switch/monitor", |req, res| {
+        let Some(payload) = parse_payload::<SwitchMonitorPayload>(req, res) else {
+            return;
+        };
+        match crate::utils::switch_monitor::monitor(&payload.switch_ip, &payload.community) {
+            Ok(status) => json_response(res, 200, status),
+            Err(error) => json_response(res, 400, serde_json::json!({"ok": false, "error": error})),
+        }
+    });
+
     server.get("/api/admin/vendos/network-status", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;

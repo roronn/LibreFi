@@ -39,7 +39,7 @@ The existing SNMP v2c implementation is the first provider. It should remain opt
 
 ### LLDP provider
 
-Use LLDP neighbor data only when an LLDP agent/source is available on the managed switch or the directly connected LibreFi host. LLDP identifies adjacent network equipment; it does not provide a complete list of end devices or guarantee port status/VLAN details.
+The optional local provider invokes `lldpcli show neighbors -f json` when `lldpd` is installed and configured on the LibreFi host. It reports the host interface carrying each advertisement and the remote chassis/port identifiers advertised by the adjacent device. It does not query or change the switch. LLDP identifies adjacent network equipment; it does not provide a complete list of switch ports, end devices, forwarding entries, or guarantee port status/VLAN details. Missing `lldpcli` is reported as unavailable, not as an empty confirmed topology.
 
 ### Local network observation provider
 
@@ -47,7 +47,7 @@ Where supported by the host OS and network topology, correlate local bridge/forw
 
 ### Manual identification
 
-Provide an administrator-controlled label or identification workflow only where a supported link-state source can observe a port transition. Manual labels must remain distinct from discovered port identity.
+The Admin panel allows persistent labels on physical LibreFi host interfaces (for example, `Uplink to managed switch — remote port 8`). These labels are metadata only and never change network configuration. A label does not convert a host NIC into a discovered switch port. Where the switch does not expose a management API or LLDP advertisement, its other physical ports cannot be identified by LibreFi.
 
 ### Future vendor/API adapters
 
@@ -65,15 +65,15 @@ Report each capability independently:
 - LLDP neighbors
 - Port counters
 
-Each capability should have one of: supported, unsupported, unavailable (tool/service missing), not configured, or query failed. A successful port inventory must not imply that VLAN or MAC-table access is supported.
+Each capability should have one of: supported, unsupported, unavailable (tool/service missing), not configured, or query failed. The local provider separately reports local-interface inventory/link/speed, LLDP neighbor availability, and the explicit lack of remote switch-wide port inventory when only LLDP is available. A successful port inventory must not imply that VLAN or MAC-table access is supported.
 
 ## Implementation phases
 
 1. Separate the normalized monitoring contract and provider result reporting from the current SNMP-specific request/UI.
 2. Adapt the existing SNMP implementation to that contract without changing its read-only behavior.
-3. Add LLDP as an optional provider after confirming which lightweight OpenWrt package/daemon supplies the data and whether it can report the needed local port identity.
-4. Add local bridge/neighbor correlation only where it can be accurately sourced and clearly labeled.
-5. Add manual identification and optional documented vendor adapters as needed.
+3. Add optional local LLDP discovery through `lldpcli`, plus physical LibreFi host-interface/link/speed reporting from sysfs.
+4. Add persistent administrator labels for local physical interfaces; keep these labels distinct from remote switch port identity.
+5. Retain the SNMP provider for remote port/VLAN/FDB data when a switch supports it; add other vendor-neutral or documented read-only adapters only when available.
 
 ## Acceptance criteria
 

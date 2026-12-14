@@ -9,6 +9,7 @@ import {
     SunMoonIcon,
     Shuffle,
     Activity,
+    Network,
     Wifi,
 } from "lucide-react";
 import { cn } from "#lib/utils";
@@ -28,7 +29,7 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
         { path: "/system-health", icon: Activity, label: "System Health" },
         { path: "/users", icon: MonitorSmartphone, label: "Users" },
         { path: "/vendos", icon: Cpu, label: "Vendos" },
-        { path: "/switch-monitoring", icon: Activity, label: "Switch Monitoring" },
+        { path: "/switch-monitoring", icon: Network, label: "Switch Monitoring" },
         { path: "/access-points", icon: Wifi, label: "Access Points" },
         { path: "/vouch_rates", icon: PhilippinePeso, label: "Vouch & Rates" },
         { path: "/settings", icon: Cog, label: "Settings" }

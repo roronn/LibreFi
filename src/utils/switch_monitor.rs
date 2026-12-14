@@ -12,6 +12,7 @@ const OID_IF_OPER: &str = "1.3.6.1.2.1.2.2.1.8";
 const OID_IF_HIGH_SPEED: &str = "1.3.6.1.2.1.31.1.1.1.15";
 const OID_BRIDGE_PORT_IFINDEX: &str = "1.3.6.1.2.1.17.1.4.1.2";
 const OID_FDB_PORT: &str = "1.3.6.1.2.1.17.4.3.1.2";
+const OID_FDB_STATUS: &str = "1.3.6.1.2.1.17.4.3.1.3";
 const OID_DOT1Q_PVID: &str = "1.3.6.1.2.1.17.7.1.4.5.1.1";
 
 fn walk(host: &str, community: &str, oid: &str) -> Result<Vec<(String, String)>, String> {
@@ -65,6 +66,7 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
     let oper = walk(host, community, OID_IF_OPER)?;
     let bridge_map = walk(host, community, OID_BRIDGE_PORT_IFINDEX).unwrap_or_default();
     let fdb = walk(host, community, OID_FDB_PORT).unwrap_or_default();
+    let fdb_status = walk(host, community, OID_FDB_STATUS).unwrap_or_default();
     let pvids = walk(host, community, OID_DOT1Q_PVID).unwrap_or_default();
 
     let mut interfaces: BTreeMap<u32, HashMap<&str, String>> = BTreeMap::new();
@@ -100,9 +102,13 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
             bridge_to_if.insert(port, ifindex as u32);
         }
     }
+    let learned_status: HashMap<String, u64> = fdb_status.into_iter().filter_map(|(oid, value)| {
+        suffix(&oid, OID_FDB_STATUS).and_then(|key| integer(&value).map(|status| (key, status)))
+    }).collect();
     let mut macs: HashMap<u32, Vec<String>> = HashMap::new();
     for (oid, value) in fdb {
         let Some(mac_suffix) = suffix(&oid, OID_FDB_PORT) else { continue };
+        if learned_status.get(mac_suffix) != Some(&3) { continue; }
         let (Some(mac), Some(bridge_port)) = (mac_from_suffix(mac_suffix), integer(&value)) else { continue };
         if let Some(ifindex) = bridge_to_if.get(&(bridge_port as u32)) {
             macs.entry(*ifindex).or_default().push(mac);

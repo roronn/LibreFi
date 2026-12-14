@@ -1,0 +1,146 @@
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::IpAddr,
+    process::Command,
+};
+
+const OID_IF_INDEX: &str = "1.3.6.1.2.1.2.2.1.1";
+const OID_IF_DESCR: &str = "1.3.6.1.2.1.2.2.1.2";
+const OID_IF_TYPE: &str = "1.3.6.1.2.1.2.2.1.3";
+const OID_IF_SPEED: &str = "1.3.6.1.2.1.2.2.1.5";
+const OID_IF_OPER: &str = "1.3.6.1.2.1.2.2.1.8";
+const OID_IF_HIGH_SPEED: &str = "1.3.6.1.2.1.31.1.1.1.15";
+const OID_BRIDGE_PORT_IFINDEX: &str = "1.3.6.1.2.1.17.1.4.1.2";
+const OID_FDB_PORT: &str = "1.3.6.1.2.1.17.4.3.1.2";
+const OID_DOT1Q_PVID: &str = "1.3.6.1.2.1.17.7.1.4.5.1.1";
+
+fn walk(host: &str, community: &str, oid: &str) -> Result<Vec<(String, String)>, String> {
+    let output = Command::new("snmpwalk")
+        .args(["-v2c", "-c", community, "-On", "-t", "2", "-r", "0", host, oid])
+        .output()
+        .map_err(|_| "SNMP client unavailable. Install the OpenWrt snmp-utils package and try again.".to_string())?;
+    if !output.status.success() {
+        return Err("SNMP query failed. Check the switch IP, read-only community, SNMP setting, and network access.".to_string());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(stdout.lines().filter_map(|line| {
+        let (oid, value) = line.split_once(" = ")?;
+        Some((oid.trim().to_string(), value.trim().to_string()))
+    }).collect())
+}
+
+fn suffix(oid: &str, base: &str) -> Option<String> {
+    oid.strip_prefix(&format!("{base}.")).map(str::to_string)
+}
+
+fn integer(value: &str) -> Option<u64> {
+    value.split_once(':')?.1.trim().parse().ok()
+}
+
+fn text_value(value: &str) -> String {
+    value.split_once(':').map(|(_, v)| v.trim().trim_matches('"').to_string()).unwrap_or_else(|| value.to_string())
+}
+
+fn mac_from_suffix(value: &str) -> Option<String> {
+    let octets: Vec<u8> = value.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
+    if octets.len() != 6 { return None; }
+    Some(octets.iter().map(|v| format!("{v:02x}")).collect::<Vec<_>>().join(":"))
+}
+
+pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
+    host.parse::<IpAddr>().map_err(|_| "Enter a valid switch management IP address.".to_string())?;
+    if community.is_empty() || community.len() > 128 || !community.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        return Err("SNMP community must be 1–128 printable characters without spaces.".to_string());
+    }
+
+    let descr = walk(host, community, OID_IF_DESCR)?;
+    let types = walk(host, community, OID_IF_TYPE)?;
+    let speeds = walk(host, community, OID_IF_SPEED).unwrap_or_default();
+    let high_speeds = walk(host, community, OID_IF_HIGH_SPEED).unwrap_or_default();
+    let oper = walk(host, community, OID_IF_OPER)?;
+    let bridge_map = walk(host, community, OID_BRIDGE_PORT_IFINDEX).unwrap_or_default();
+    let fdb = walk(host, community, OID_FDB_PORT).unwrap_or_default();
+    let pvids = walk(host, community, OID_DOT1Q_PVID).unwrap_or_default();
+
+    let mut interfaces: BTreeMap<u32, HashMap<&str, String>> = BTreeMap::new();
+    for (oid, value) in descr {
+        if let Some(index) = suffix(&oid, OID_IF_DESCR).and_then(|v| v.parse::<u32>().ok()) {
+            interfaces.entry(index).or_default().insert("name", text_value(&value));
+        }
+    }
+    for (oid, value) in types {
+        if let Some(index) = suffix(&oid, OID_IF_TYPE).and_then(|v| v.parse::<u32>().ok()) {
+            interfaces.entry(index).or_default().insert("type", value.split_once(':').map(|(_,v)|v.trim().to_string()).unwrap_or(value));
+        }
+    }
+    for (oid, value) in speeds {
+        if let Some(index) = suffix(&oid, OID_IF_SPEED).and_then(|v| v.parse::<u32>().ok()) {
+            interfaces.entry(index).or_default().insert("speed", integer(&value).unwrap_or(0).to_string());
+        }
+    }
+    for (oid, value) in high_speeds {
+        if let Some(index) = suffix(&oid, OID_IF_HIGH_SPEED).and_then(|v| v.parse::<u32>().ok()) {
+            interfaces.entry(index).or_default().insert("high_speed", integer(&value).unwrap_or(0).to_string());
+        }
+    }
+    for (oid, value) in oper {
+        if let Some(index) = suffix(&oid, OID_IF_OPER).and_then(|v| v.parse::<u32>().ok()) {
+            interfaces.entry(index).or_default().insert("oper", value.split_once(':').map(|(_,v)|v.trim().to_string()).unwrap_or(value));
+        }
+    }
+
+    let mut bridge_to_if = HashMap::new();
+    for (oid, value) in bridge_map {
+        if let (Some(port), Some(ifindex)) = (suffix(&oid, OID_BRIDGE_PORT_IFINDEX).and_then(|v| v.parse::<u32>().ok()), integer(&value)) {
+            bridge_to_if.insert(port, ifindex as u32);
+        }
+    }
+    let mut macs: HashMap<u32, Vec<String>> = HashMap::new();
+    for (oid, value) in fdb {
+        let Some(mac_suffix) = suffix(&oid, OID_FDB_PORT) else { continue };
+        let (Some(mac), Some(bridge_port)) = (mac_from_suffix(mac_suffix), integer(&value)) else { continue };
+        if let Some(ifindex) = bridge_to_if.get(&(bridge_port as u32)) {
+            macs.entry(*ifindex).or_default().push(mac);
+        }
+    }
+    let mut pvid_by_if = HashMap::new();
+    for (oid, value) in pvids {
+        if let (Some(port), Some(pvid)) = (suffix(&oid, OID_DOT1Q_PVID).and_then(|v| v.parse::<u32>().ok()), integer(&value)) {
+            if let Some(ifindex) = bridge_to_if.get(&port) { pvid_by_if.insert(*ifindex, pvid); }
+        }
+    }
+
+    let ports: Vec<Value> = interfaces.into_iter().filter_map(|(index, fields)| {
+        if fields.get("type").and_then(|v| v.parse::<u32>().ok()) != Some(6) { return None; }
+        let name = fields.get("name").cloned().unwrap_or_else(|| format!("ifIndex {index}"));
+        let high = fields.get("high_speed").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let raw = fields.get("speed").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+        let speed_mbps = if high > 0 { high } else { raw / 1_000_000 };
+        let learned = macs.get(&index).cloned().unwrap_or_default();
+        let learned_mac = if learned.len() == 1 { json!(learned[0]) } else { Value::Null };
+        json!({
+            "if_index": index,
+            "port": name,
+            "link": match fields.get("oper").map(String::as_str) { Some("1") => "up", Some("2") => "down", _ => "unknown" },
+            "speed_mbps": if speed_mbps > 0 { json!(speed_mbps) } else { Value::Null },
+            "pvid": pvid_by_if.get(&index).copied(),
+            "learned_mac": learned_mac,
+            "learned_mac_count": learned.len(),
+            "vlan_membership": "Not exposed by this SNMP query"
+        })
+    }).collect();
+
+    if ports.is_empty() {
+        return Err("The switch returned no physical Ethernet interfaces through IF-MIB.".to_string());
+    }
+    Ok(json!({
+        "ok": true,
+        "switch_ip": host,
+        "ports": ports,
+        "notes": [
+            "MAC addresses are learned forwarding-table entries; a port connected to an access point or downstream switch may learn multiple addresses.",
+            "Tagged/untagged VLAN membership is not reported unless the switch exposes compatible Q-BRIDGE-MIB tables."
+        ]
+    }))
+}

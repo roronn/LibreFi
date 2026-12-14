@@ -129,8 +129,8 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
     let mut macs: HashMap<u32, Vec<String>> = HashMap::new();
     for (oid, value) in fdb {
         let Some(mac_suffix) = suffix(&oid, OID_FDB_PORT) else { continue };
-        if learned_status.get(mac_suffix) != Some(&3) { continue; }
-        let (Some(mac), Some(bridge_port)) = (mac_from_suffix(mac_suffix), integer(&value)) else { continue };
+        if learned_status.get(&mac_suffix) != Some(&3) { continue; }
+        let (Some(mac), Some(bridge_port)) = (mac_from_suffix(&mac_suffix), integer(&value)) else { continue };
         if let Some(ifindex) = bridge_to_if.get(&(bridge_port as u32)) {
             macs.entry(*ifindex).or_default().push(mac);
         }
@@ -165,7 +165,7 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
         let speed_mbps = if high > 0 { high } else { raw / 1_000_000 };
         let learned = macs.get(&index).cloned().unwrap_or_default();
         let learned_mac = if learned.len() == 1 { json!(learned[0]) } else { Value::Null };
-        json!({
+        Some(json!({
             "if_index": index,
             "port": name,
             "link": match fields.get("oper").map(String::as_str) { Some("1") => "up", Some("2") => "down", _ => "unknown" },
@@ -174,7 +174,7 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
             "learned_mac": learned_mac,
             "learned_mac_count": learned.len(),
             "vlan_membership": vlan_membership_by_if.get(&index).map(|items| items.join(", ")).unwrap_or_else(|| "Unavailable".to_string())
-        })
+        }))
     }).collect();
 
     if ports.is_empty() {

@@ -76,7 +76,7 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
     }
     for (oid, value) in types {
         if let Some(index) = suffix(&oid, OID_IF_TYPE).and_then(|v| v.parse::<u32>().ok()) {
-            interfaces.entry(index).or_default().insert("type", value.split_once(':').map(|(_,v)|v.trim().to_string()).unwrap_or(value));
+            interfaces.entry(index).or_default().insert("type", integer(&value).unwrap_or(0).to_string());
         }
     }
     for (oid, value) in speeds {
@@ -91,7 +91,7 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
     }
     for (oid, value) in oper {
         if let Some(index) = suffix(&oid, OID_IF_OPER).and_then(|v| v.parse::<u32>().ok()) {
-            interfaces.entry(index).or_default().insert("oper", value.split_once(':').map(|(_,v)|v.trim().to_string()).unwrap_or(value));
+            interfaces.entry(index).or_default().insert("oper", integer(&value).unwrap_or(0).to_string());
         }
     }
 

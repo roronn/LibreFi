@@ -5,6 +5,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toast } from "../ui/toast";
 import { Copy, Loader2, Pencil, Plus, RefreshCw, RotateCw, ShieldOff, Trash2 } from "lucide-react";
+import SwitchMonitoring from "./SwitchMonitoring";
 
 type Vendo = {
     vendo_id: string;
@@ -366,6 +367,7 @@ export default function AdminVendos() {
 
     return (
         <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pt-0 pb-24">
+            <SwitchMonitoring />
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Switch Monitoring — Read-only</h2>

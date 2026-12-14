@@ -6,6 +6,7 @@ import AdminSettings from "#components/admin/Settings";
 import AdminSystemHealth from "#components/admin/SystemHealth";
 import AdminUsers from "#components/admin/Users";
 import AdminVendos from "#components/admin/Vendos";
+import AdminSwitchMonitoring from "#components/admin/SwitchMonitoringPage";
 import AdminVouchRates from "#components/admin/VouchRates";
 import { Route, Switch } from "wouter";
 
@@ -106,6 +107,7 @@ export function Admin() {
                     <Route path="/system-health"><AdminSystemHealth /></Route>
                     <Route path="/users"><AdminUsers /></Route>
                     <Route path="/vendos"><AdminVendos /></Route>
+                    <Route path="/switch-monitoring"><AdminSwitchMonitoring /></Route>
                     <Route path="/access-points"><AdminAccessPoints /></Route>
                     <Route path="/vouch_rates"><AdminVouchRates /></Route>
                     <Route path="/settings"><AdminSettings /></Route>

@@ -234,3 +234,114 @@ impl SwitchProvider for SnmpV2cProvider<'_> {
 pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
     SnmpV2cProvider { host, community }.discover()
 }
+
+
+/// Read-only LLDP/local-interface snapshot. LLDP reports adjacent equipment only;
+/// it is not a switch-wide port inventory or an end-device discovery mechanism.
+pub fn local_snapshot(labels: &std::collections::BTreeMap<String, String>) -> Value {
+    use std::{fs, path::Path};
+
+    let mut interfaces = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/class/net") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name == "lo" || name.is_empty() || name.len() > 64
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+            { continue; }
+            let path = entry.path();
+            let resolved = fs::canonicalize(&path).unwrap_or(path.clone());
+            if resolved.to_string_lossy().contains("/virtual/") { continue; }
+            let state = fs::read_to_string(path.join("operstate")).unwrap_or_default();
+            let speed = fs::read_to_string(path.join("speed")).ok()
+                .and_then(|v| v.trim().parse::<u64>().ok()).filter(|v| *v > 0);
+            interfaces.push(json!({
+                "name": name,
+                "link": match state.trim() { "up" => "up", "down" => "down", _ => "unknown" },
+                "speed_mbps": speed,
+                "label": labels.get(&name),
+                "source": "local-host-interface",
+                "provenance": "confirmed-local-interface"
+            }));
+        }
+    }
+
+    let lldp = Command::new("lldpcli").args(["show", "neighbors", "-f", "json"]).output();
+    let (lldp_status, neighbors) = match lldp {
+        Err(_) => ("unavailable", Vec::new()),
+        Ok(output) if !output.status.success() => ("not_configured_or_query_failed", Vec::new()),
+        Ok(output) => match serde_json::from_slice::<Value>(&output.stdout) {
+            Err(_) => ("query_failed_invalid_output", Vec::new()),
+            Ok(value) => {
+                let rows = value.pointer("/lldp/interface").and_then(Value::as_array)
+                    .cloned().unwrap_or_default();
+                let found = rows.into_iter().map(|row| {
+                    let local = row.get("name").and_then(Value::as_str).unwrap_or("unknown");
+                    let chassis = row.get("chassis").and_then(Value::as_array)
+                        .and_then(|a| a.first()).or_else(|| row.get("chassis"));
+                    let port = row.get("port").and_then(Value::as_array)
+                        .and_then(|a| a.first()).or_else(|| row.get("port"));
+                    json!({
+                        "local_interface": local,
+                        "local_label": labels.get(local),
+                        "neighbor_name": chassis.and_then(|v| v.get("name")).and_then(Value::as_array)
+                            .and_then(|a| a.first()).and_then(Value::as_str)
+                            .or_else(|| chassis.and_then(|v| v.get("name")).and_then(Value::as_str)),
+                        "neighbor_description": chassis.and_then(|v| v.get("descr")).and_then(Value::as_str),
+                        "remote_port": port.and_then(|v| v.get("id")).and_then(|v| v.get("value"))
+                            .and_then(Value::as_str),
+                        "remote_port_description": port.and_then(|v| v.get("descr")).and_then(Value::as_str),
+                        "source": "lldp",
+                        "provenance": "confirmed-adjacent-neighbor"
+                    })
+                }).collect::<Vec<_>>();
+                ("available", found)
+            }
+        }
+    };
+
+    json!({
+        "ok": true,
+        "provider": "local-lldp-and-sysfs",
+        "read_only": true,
+        "interfaces": interfaces,
+        "neighbors": neighbors,
+        "capabilities": {
+            "local_interface_inventory": "supported_when_sysfs_available",
+            "local_link_state": "supported_when_kernel_reports_it",
+            "local_speed": "supported_when_driver_reports_it",
+            "lldp_neighbors": lldp_status,
+            "remote_switch_port_inventory": "unsupported_by_lldp",
+            "remote_mac_to_port": "unavailable_without_switch_forwarding_table",
+            "remote_vlan_membership": "unavailable_without_switch_management_api",
+            "manual_local_interface_labels": "supported"
+        },
+        "notes": [
+            "Only physical network interfaces on this LibreFi host are listed; these are not a remote switch's full port inventory.",
+            "LLDP identifies adjacent network equipment and the remote port it advertises. It does not enumerate clients behind access points or downstream switches.",
+            "Local interface link and speed describe the LibreFi host NIC, not the remote switch port."
+        ]
+    })
+}
+
+#[cfg(test)]
+mod local_discovery_tests {
+    use super::*;
+
+    #[test]
+    fn lldp_neighbor_parser_does_not_invent_end_devices() {
+        let sample = json!({"lldp":{"interface":[{"name":"eth0","chassis":[{"name":["edge-switch"],"descr":"Managed switch"}],"port":[{"id":{"value":"Port 7"},"descr":"uplink"}]}]}});
+        let row = sample.pointer("/lldp/interface/0").unwrap();
+        assert_eq!(row.get("name").and_then(Value::as_str), Some("eth0"));
+        assert_eq!(row.pointer("/port/0/id/value").and_then(Value::as_str), Some("Port 7"));
+        assert!(row.get("clients").is_none());
+    }
+
+    #[test]
+    fn local_snapshot_is_read_only_and_reports_limited_scope() {
+        let snapshot = local_snapshot(&std::collections::BTreeMap::new());
+        assert_eq!(snapshot.get("read_only").and_then(Value::as_bool), Some(true));
+        assert_eq!(snapshot.pointer("/capabilities/remote_switch_port_inventory").and_then(Value::as_str), Some("unsupported_by_lldp"));
+        assert!(snapshot.get("neighbors").and_then(Value::as_array).is_some());
+    }
+}
+

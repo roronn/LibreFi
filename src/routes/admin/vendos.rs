@@ -115,6 +115,53 @@ fn json_response(
 }
 
 pub fn handle_vendos(server: &mut Server) {
+
+    // Read-only local LLDP and host-interface discovery. No remote clients are scanned.
+    server.get("/api/admin/switch/local", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+        match crate::utils::db::get_switch_port_labels() {
+            Ok(labels) => json_response(res, 200, crate::utils::switch_monitor::local_snapshot(&labels)),
+            Err(error) => json_response(res, 500, serde_json::json!({"ok": false, "error": error})),
+        }
+    });
+
+    #[derive(Deserialize)]
+    struct SwitchInterfaceLabelPayload {
+        interface: String,
+        label: Option<String>,
+    }
+
+    // Save only a label for a physical interface that exists on this host.
+    server.post("/api/admin/switch/label", |req, res| {
+        let Some(payload) = parse_payload::<SwitchInterfaceLabelPayload>(req, res) else { return; };
+        if payload.interface.is_empty() || payload.interface.len() > 64
+            || !payload.interface.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+        {
+            json_response(res, 400, serde_json::json!({"ok": false, "error": "Invalid interface name."}));
+            return;
+        }
+        if payload.label.as_ref().is_some_and(|v| v.len() > 80 || v.chars().any(char::is_control)) {
+            json_response(res, 400, serde_json::json!({"ok": false, "error": "Label must be 80 characters or fewer and contain no control characters."}));
+            return;
+        }
+        let path = std::path::Path::new("/sys/class/net").join(&payload.interface);
+        let physical = std::fs::canonicalize(&path).ok()
+            .is_some_and(|p| !p.to_string_lossy().contains("/virtual/"));
+        if !physical {
+            json_response(res, 400, serde_json::json!({"ok": false, "error": "Interface is not a detected physical network interface on this host."}));
+            return;
+        }
+        match crate::utils::db::set_switch_port_label(&payload.interface, payload.label.as_deref()) {
+            Ok(()) => json_response(res, 200, serde_json::json!({"ok": true})),
+            Err(error) => json_response(res, 500, serde_json::json!({"ok": false, "error": error})),
+        }
+    });
+
     // Read-only SNMP query. Credentials are supplied per request and are never persisted.
     server.post("/api/admin/switch/monitor", |req, res| {
         let Some(payload) = parse_payload::<SwitchMonitorPayload>(req, res) else {

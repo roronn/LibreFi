@@ -4585,3 +4585,31 @@ mod database_permission_tests {
         std::fs::remove_file(path).expect("remove test database file");
     }
 }
+
+
+/// User-defined labels for physical interfaces on the LibreFi host. Labels are
+/// descriptive metadata only; they do not alter network configuration.
+pub fn get_switch_port_labels() -> Result<std::collections::BTreeMap<String, String>, String> {
+    let txn = get_db().begin_read().map_err(|e| e.to_string())?;
+    let table = txn.open_table(CONFIG_TABLE).map_err(|e| e.to_string())?;
+    match table.get("switch_local_interface_labels").map_err(|e| e.to_string())? {
+        Some(value) => serde_json::from_str(value.value()).map_err(|e| e.to_string()),
+        None => Ok(std::collections::BTreeMap::new()),
+    }
+}
+
+pub fn set_switch_port_label(interface: &str, label: Option<&str>) -> Result<(), String> {
+    let mut labels = get_switch_port_labels()?;
+    match label {
+        Some(value) if !value.trim().is_empty() => { labels.insert(interface.to_string(), value.trim().to_string()); }
+        _ => { labels.remove(interface); }
+    }
+    let encoded = serde_json::to_string(&labels).map_err(|e| e.to_string())?;
+    let txn = get_db().begin_write().map_err(|e| e.to_string())?;
+    {
+        let mut table = txn.open_table(CONFIG_TABLE).map_err(|e| e.to_string())?;
+        table.insert("switch_local_interface_labels", encoded.as_str()).map_err(|e| e.to_string())?;
+    }
+    txn.commit().map_err(|e| e.to_string())
+}
+

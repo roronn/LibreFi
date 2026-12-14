@@ -14,6 +14,8 @@ const OID_BRIDGE_PORT_IFINDEX: &str = "1.3.6.1.2.1.17.1.4.1.2";
 const OID_FDB_PORT: &str = "1.3.6.1.2.1.17.4.3.1.2";
 const OID_FDB_STATUS: &str = "1.3.6.1.2.1.17.4.3.1.3";
 const OID_DOT1Q_PVID: &str = "1.3.6.1.2.1.17.7.1.4.5.1.1";
+const OID_DOT1Q_EGRESS: &str = "1.3.6.1.2.1.17.7.1.4.3.1.2";
+const OID_DOT1Q_UNTAGGED: &str = "1.3.6.1.2.1.17.7.1.4.3.1.4";
 
 fn walk(host: &str, community: &str, oid: &str) -> Result<Vec<(String, String)>, String> {
     let output = Command::new("snmpwalk")
@@ -47,6 +49,23 @@ fn text_value(value: &str) -> String {
     value.split_once(':').map(|(_, v)| v.trim().trim_matches('"').to_string()).unwrap_or_else(|| value.to_string())
 }
 
+fn port_bitmap(value: &str) -> Vec<u32> {
+    let Some((_, raw)) = value.split_once(':') else { return Vec::new() };
+    raw.split_whitespace()
+        .filter_map(|byte| u8::from_str_radix(byte, 16).ok())
+        .enumerate()
+        .flat_map(|(byte_index, byte)| {
+            (0..8).filter_map(move |bit| {
+                if byte & (1 << (7 - bit)) != 0 {
+                    Some((byte_index * 8 + bit + 1) as u32)
+                } else {
+                    None
+                }
+            })
+        })
+        .collect()
+}
+
 fn mac_from_suffix(value: &str) -> Option<String> {
     let octets: Vec<u8> = value.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
     if octets.len() != 6 { return None; }
@@ -68,6 +87,8 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
     let fdb = walk(host, community, OID_FDB_PORT).unwrap_or_default();
     let fdb_status = walk(host, community, OID_FDB_STATUS).unwrap_or_default();
     let pvids = walk(host, community, OID_DOT1Q_PVID).unwrap_or_default();
+    let vlan_egress = walk(host, community, OID_DOT1Q_EGRESS).unwrap_or_default();
+    let vlan_untagged = walk(host, community, OID_DOT1Q_UNTAGGED).unwrap_or_default();
 
     let mut interfaces: BTreeMap<u32, HashMap<&str, String>> = BTreeMap::new();
     for (oid, value) in descr {
@@ -121,6 +142,21 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
         }
     }
 
+    let untagged_by_vlan: HashMap<u32, Vec<u32>> = vlan_untagged.into_iter().filter_map(|(oid, value)| {
+        suffix(&oid, OID_DOT1Q_UNTAGGED).and_then(|vlan| vlan.parse::<u32>().ok().map(|id| (id, port_bitmap(&value))))
+    }).collect();
+    let mut vlan_membership_by_if: HashMap<u32, Vec<String>> = HashMap::new();
+    for (oid, value) in vlan_egress {
+        let Some(vlan_id) = suffix(&oid, OID_DOT1Q_EGRESS).and_then(|v| v.parse::<u32>().ok()) else { continue };
+        let untagged_ports = untagged_by_vlan.get(&vlan_id).cloned().unwrap_or_default();
+        for bridge_port in port_bitmap(&value) {
+            if let Some(ifindex) = bridge_to_if.get(&bridge_port) {
+                let mode = if untagged_ports.contains(&bridge_port) { "untagged" } else { "tagged" };
+                vlan_membership_by_if.entry(*ifindex).or_default().push(format!("VLAN {vlan_id} {mode}"));
+            }
+        }
+    }
+
     let ports: Vec<Value> = interfaces.into_iter().filter_map(|(index, fields)| {
         if fields.get("type").and_then(|v| v.parse::<u32>().ok()) != Some(6) { return None; }
         let name = fields.get("name").cloned().unwrap_or_else(|| format!("ifIndex {index}"));
@@ -137,7 +173,7 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
             "pvid": pvid_by_if.get(&index).copied(),
             "learned_mac": learned_mac,
             "learned_mac_count": learned.len(),
-            "vlan_membership": "Not exposed by this SNMP query"
+            "vlan_membership": vlan_membership_by_if.get(&index).map(|items| items.join(", ")).unwrap_or_else(|| "Unavailable".to_string())
         })
     }).collect();
 
@@ -150,7 +186,7 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
         "ports": ports,
         "notes": [
             "MAC addresses are learned forwarding-table entries; a port connected to an access point or downstream switch may learn multiple addresses.",
-            "Tagged/untagged VLAN membership is not reported unless the switch exposes compatible Q-BRIDGE-MIB tables."
+            "Tagged/untagged VLAN membership is shown only when the switch exposes Q-BRIDGE-MIB static VLAN tables."
         ]
     }))
 }

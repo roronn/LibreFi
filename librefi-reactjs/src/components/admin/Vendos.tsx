@@ -334,11 +334,24 @@ export default function AdminVendos() {
     return (
         <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pt-0 pb-24">
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
-                <div>
-                    <h2 className="text-lg font-semibold">Vendo Network — OpenWrt Status</h2>
-                    <p className="text-sm text-foreground/60">
-                        Live values read from OpenWrt. To change them, use LuCI and refresh this page.
-                    </p>
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <h2 className="text-lg font-semibold">Vendo Network — OpenWrt Status</h2>
+                        <p className="text-sm text-foreground/60">
+                            Live values read from OpenWrt. To change them, use LuCI, then refresh here.
+                        </p>
+                    </div>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void loadVendos()}
+                        disabled={loading}
+                        className="shrink-0"
+                    >
+                        {loading ? <Loader2 className="mr-2 animate-spin" size={15} /> : <RefreshCw className="mr-2" size={15} />}
+                        Refresh
+                    </Button>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                     <div className="rounded-md bg-muted p-3">

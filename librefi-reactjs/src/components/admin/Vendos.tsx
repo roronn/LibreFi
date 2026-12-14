@@ -27,6 +27,7 @@ type CredentialNotice = {
 };
 
 export default function AdminVendos() {
+    const [activeTab, setActiveTab] = useState<"vendos" | "switch">("vendos");
     const [vendos, setVendos] = useState<Vendo[]>([]);
     const [name, setName] = useState("");
     const [loading, setLoading] = useState(true);
@@ -367,7 +368,19 @@ export default function AdminVendos() {
 
     return (
         <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 pt-0 pb-24">
-            <SwitchMonitoring />
+            <div role="tablist" aria-label="Vendo administration sections" className="flex gap-2 border-b border-border">
+                <button type="button" role="tab" aria-selected={activeTab === "vendos"} onClick={() => setActiveTab("vendos")}
+                    className={activeTab === "vendos" ? "border-b-2 border-primary px-4 py-2 text-sm font-semibold text-primary" : "px-4 py-2 text-sm text-foreground/60 hover:text-foreground"}>
+                    Vendos
+                </button>
+                <button type="button" role="tab" aria-selected={activeTab === "switch"} onClick={() => setActiveTab("switch")}
+                    className={activeTab === "switch" ? "border-b-2 border-primary px-4 py-2 text-sm font-semibold text-primary" : "px-4 py-2 text-sm text-foreground/60 hover:text-foreground"}>
+                    Switch
+                </button>
+            </div>
+            {activeTab === "switch" ? (
+                <>
+                    <SwitchMonitoring />
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Switch Monitoring — Read-only</h2>
@@ -413,7 +426,9 @@ export default function AdminVendos() {
                 )}
                 {!switchStatus && !switchError && <p className="text-xs text-foreground/50">No switch data loaded. This provider requires SNMP v2c on the switch and the OpenWrt snmp-utils client. Switches without SNMP support will need another compatible read-only management interface.</p>}
             </section>
-
+                </>
+            ) : (
+                <>
             <section className="rounded-xl border border-border p-5 flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-4">
                     <div>
@@ -630,6 +645,8 @@ export default function AdminVendos() {
                     </div>
                 )}
             </section>
+                </>
+            )}
         </div>
     );
 }

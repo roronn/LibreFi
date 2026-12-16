@@ -152,6 +152,7 @@ pub fn installation_network_status() -> serde_json::Value {
         "dhcp_limit": dhcp_limit,
         "dhcp_dns": dhcp_dns,
         "management_ip": management_address.as_ref().map(|v| v.0.clone()),
+        "management_netmask": management_address.as_ref().map(|v| v.1.clone()),
         "luci_url": luci_url,
         "message": if customer_address.is_some() && customer_device.is_some() {
             "Live values read from OpenWrt. Change them in LuCI, apply the changes, then refresh this page."

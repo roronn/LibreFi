@@ -12,12 +12,24 @@ pub struct NetworkConfig {
     pub portal_ip: String,
     #[serde(default = "default_lan_netmask")]
     pub lan_netmask: String,
+    #[serde(default = "default_management_ip")]
+    pub management_ip: String,
+    #[serde(default = "default_management_netmask")]
+    pub management_netmask: String,
     pub portal_dns_port: u16,
     #[serde(default = "default_upstream_dns")]
     pub upstream_dns: Vec<String>,
 }
 
 fn default_lan_netmask() -> String {
+    "255.255.255.0".to_string()
+}
+
+fn default_management_ip() -> String {
+    "192.168.1.1".to_string()
+}
+
+fn default_management_netmask() -> String {
     "255.255.255.0".to_string()
 }
 
@@ -31,6 +43,8 @@ impl Default for NetworkConfig {
             lan_iface: "br-lan".to_string(),
             portal_ip: "10.0.0.1".to_string(),
             lan_netmask: default_lan_netmask(),
+            management_ip: default_management_ip(),
+            management_netmask: default_management_netmask(),
             portal_dns_port: 5353,
             upstream_dns: default_upstream_dns(),
         }

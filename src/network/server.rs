@@ -238,7 +238,7 @@ fn active_customer_session_access_for_ip(client_ip: &str) -> Option<bool> {
         Err(_) => return Some(false),
     };
 
-    let mut matched_session = None;
+    let mut customer_sessions = Vec::new();
     for entry in entries {
         let (_, value) = match entry {
             Ok(entry) => entry,
@@ -248,21 +248,49 @@ fn active_customer_session_access_for_ip(client_ip: &str) -> Option<bool> {
             Ok(session) => session,
             Err(_) => return Some(false),
         };
-
-        if session.ip == client_ip {
-            if matched_session.is_some() {
-                // Fail closed if a stale or duplicate session shares this IP.
-                return Some(false);
-            }
-            matched_session = Some(session);
-        }
+        customer_sessions.push(session);
     }
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    matched_session.map(|session| customer_session_is_authorized(&session, client_ip, now))
+    customer_session_access_from_sessions(customer_sessions, client_ip, now)
+}
+
+
+fn customer_session_access_from_sessions(
+    sessions: impl IntoIterator<Item = crate::utils::db::Session>,
+    client_ip: &str,
+    now: u64,
+) -> Option<bool> {
+    let mut has_matching_ip = false;
+    let mut has_active_match = false;
+
+    for session in sessions {
+        if session.ip != client_ip {
+            continue;
+        }
+        has_matching_ip = true;
+
+        if customer_session_is_authorized(&session, client_ip, now) {
+            if has_active_match {
+                // Two active sessions sharing one client IP are ambiguous.
+                return Some(false);
+            }
+            has_active_match = true;
+        }
+    }
+
+    if has_active_match {
+        Some(true)
+    } else if has_matching_ip {
+        // A paused, disconnected, or expired session must not fall through
+        // to legacy authorization for the same client IP.
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn customer_session_is_authorized(
@@ -503,7 +531,7 @@ fn simple_response(status: StatusCode, body: Vec<u8>) -> AxumResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::customer_session_is_authorized;
+    use super::{customer_session_access_from_sessions, customer_session_is_authorized};
     use crate::utils::db::Session;
 
     fn active_session() -> (Session, u64) {
@@ -535,6 +563,44 @@ mod tests {
         session.paused = false;
         session.wifi_connected = false;
         assert!(!customer_session_is_authorized(&session, "10.0.0.180", now));
+    }
+
+    #[test]
+    fn inactive_stale_session_does_not_block_one_active_session_on_reused_ip() {
+        let (active, now) = active_session();
+        let mut stale = active.clone();
+        stale.paused = true;
+
+        assert_eq!(
+            customer_session_access_from_sessions(
+                vec![stale, active],
+                "10.0.0.180",
+                now
+            ),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn duplicate_active_sessions_on_one_ip_fail_closed() {
+        let (active, now) = active_session();
+        assert_eq!(
+            customer_session_access_from_sessions(
+                vec![active.clone(), active],
+                "10.0.0.180",
+                now
+            ),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn no_session_for_ip_allows_legacy_fallback() {
+        let (session, now) = active_session();
+        assert_eq!(
+            customer_session_access_from_sessions(vec![session], "10.0.0.181", now),
+            None
+        );
     }
 
     #[test]

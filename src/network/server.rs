@@ -258,7 +258,6 @@ fn active_customer_session_access_for_ip(client_ip: &str) -> Option<bool> {
     customer_session_access_from_sessions(customer_sessions, client_ip, now)
 }
 
-
 fn customer_session_access_from_sessions(
     sessions: impl IntoIterator<Item = crate::utils::db::Session>,
     client_ip: &str,

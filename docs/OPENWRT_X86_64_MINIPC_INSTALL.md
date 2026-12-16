@@ -132,7 +132,9 @@ The portal DNS listener port and upstream resolvers shown in Admin → Settings 
 
 ### Firewall, NAT and isolation
 
-The script creates WAN masquerading, customer/Vendo outbound forwarding, separation between the customer and Vendo zones, and DHCP/DNS/HTTP access rules. Review the resulting firewall before deployment. Admin access remains restricted to the management LAN; Vendo devices should use the Vendo WebSocket endpoint, not the Admin panel.
+The script creates WAN masquerading, customer/Vendo outbound forwarding, separation between the customer and Vendo zones, and DHCP/DNS/HTTP access rules. Review the resulting firewall before deployment. Vendo devices should use the Vendo WebSocket endpoint, not the Admin panel.
+
+LibreFi's Admin source-IP policy permits the configured management subnet and customer portal subnet. The defaults in this installation are management `192.168.1.0/24` and customer `10.0.0.0/24`; the Vendo subnet `10.40.0.0/24` is not authorized. This is an application-level check, separate from OpenWrt firewall policy. A management laptop must be connected to VLAN 1 and have network-layer reachability to the mini-PC's management IP. Do not create customer-to-management or Vendo-to-management forwarding to enable Admin access.
 
 OpenWrt's firewall handles WAN forwarding and masquerading. LibreFi installs only its own runtime captive-portal redirect and access-control nftables rules; it does not create firewall zones, forwarding rules, or WAN NAT.
 
@@ -197,7 +199,7 @@ LibreFi creates its database automatically at:
 1. Connect a test phone or laptop to an AP on VLAN 30.
 2. Open `http://10.0.0.1/admin`.
 3. On first login, create the Admin password. It must be 12–128 characters.
-4. Open Admin → Settings → Installation Network. The page reads the customer interface, gateway, netmask, DHCP pool, DNS listener port, upstream resolvers, and LuCI address directly from OpenWrt. These values are read-only.
+4. Open Admin → Settings → Installation Network. The page reads the customer interface, gateway, netmask, DHCP pool, DNS listener port, upstream resolvers, management IP/netmask, and LuCI address directly from OpenWrt. These values are read-only. The management subnet is detected from the active OpenWrt `lan` interface; the customer subnet is detected from `lan30`.
 5. To change them, use LuCI → Network → Interfaces to edit `lan30`, and Network → DHCP and DNS to edit the customer DHCP pool, advertised DNS address, dnsmasq listener port, upstream resolvers, and captive-portal hostname address overrides. If changing the customer subnet or DNS port, also update the matching customer-zone DNS allow rule under Network → Firewall. Apply the changes in LuCI.
 6. Return to Installation Network and select **Refresh**. LibreFi reads the updated OpenWrt values and synchronizes its own captive-portal runtime nftables rules. The refresh does not edit OpenWrt configuration.
 7. In Admin → Settings → Multi-ISP Reference Settings, record `wan` and `wan2` if both are used. Configure the actual routing separately in OpenWrt.
@@ -225,7 +227,7 @@ ubus call network.interface.vendo status
 mwan3 status
 ```
 
-From a test device on VLAN 30, verify:
+From a laptop connected to the management VLAN (VLAN 1), verify `http://192.168.1.1/admin` opens the Admin panel. Then, from a test device on VLAN 30, verify:
 
 - `http://10.0.0.1` opens the NetSnop PisoWifi customer page.
 - `http://10.0.0.1/admin` opens the Admin panel.

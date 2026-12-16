@@ -196,19 +196,20 @@ ls -lh target/<TARGET>/release/librefi
 > [!CAUTION]
 > **Before running the binary — read this first.**
 >
-> LibreFi is designed to run as a **secondary router/access point** behind your main router.
-> The router running LibreFi has two sides:
+> This customized deployment uses separate OpenWrt networks:
 >
-> | Side | Interface | Who is here |
-> |------|-----------|-------------|
-> | **WAN** | `wan` (upstream) | Your main router — where SSH and the admin panel are reachable |
-> | **LAN** | `br-lan` | Hotspot clients — captive portal users only |
+> | Network | Example subnet | Purpose |
+> |---|---|---|
+> | Management (VLAN 1) | `192.168.1.0/24` | Admin laptop and LuCI |
+> | Customer (VLAN 30) | `10.0.0.0/24` | Captive portal and Wi-Fi clients |
+> | Vendo (VLAN 40) | `10.40.0.0/24` | Vendo controllers |
 >
-> - **SSH** into the LibreFi router is only reachable from the **WAN side** (from your main router's network).
-> - The **admin panel** (`/admin`) can be accessed from both LAN and WAN in this customized build. Admin API requests still require the configured `LIBREFI_KEY`. Set `LIBREFI_ADMIN_LAN=false` to restore the original LAN-side restriction.
-> - **Client isolation** on your main router **must be disabled**. If client isolation is on, devices on the main router's WiFi cannot reach the LibreFi router's WAN IP, which means you will lose SSH access and won't be able to reach the admin panel.
+> - LibreFi Admin allows requests from the configured management subnet and customer portal subnet. The Vendo subnet is not authorized for Admin access.
+> - OpenWrt firewall policy must independently allow the management laptop to reach the mini-PC's LibreFi HTTP service. The application subnet check does not create firewall rules or VLAN access.
+> - LuCI is available on the management IP at TCP port 8081 when installed and configured.
+> - Keep customer and Vendo networks isolated from the management network. Do not add customer-to-management or Vendo-to-management forwarding just to enable Admin access.
 >
-> To disable client isolation: go to your main router's wireless settings and turn off **"AP Isolation"**, **"Client Isolation"**, or **"Wireless Isolation"** (the name varies by router brand).
+> Follow the [OpenWrt x86-64 Mini PC Installation Guide](docs/OPENWRT_X86_64_MINIPC_INSTALL.md) for the tested VLAN and firewall layout.
 
 ## Step 3 — Deploy to the Router
 
@@ -282,16 +283,24 @@ This changes only LuCI's HTTP listener; it does not open LuCI to the WAN firewal
 
 ## Step 4 — Admin Access
 
-The admin panel is at `http://10.0.0.1/admin` (or your router's LAN IP).
+The Admin panel is served at `http://<LibreFi-IP>/admin`. In the documented mini-PC layout:
 
-- The admin password is your `LIBREFI_KEY` value (minimum 16 characters).
-- All admin API calls are encrypted with AES-256-GCM using that key. The browser and Rust backend both encode the key as UTF-8, copy up to 32 bytes, and zero-pad shorter keys to 32 bytes.
-- LAN admin access is enabled by default in this customized build. Set `LIBREFI_ADMIN_LAN=false` in the process environment to restore the original LAN restriction.
-- The login page now distinguishes an incorrect key (`401`) from a LAN policy block (`403`) and other server errors, instead of displaying “Invalid admin key” for every failure.
-- Base64 encrypted query payloads are URL-encoded by the frontend before being sent to the backend.
-- The frontend uses `@noble/ciphers` for AES-GCM, so login encryption also works when the admin page is opened over plain HTTP at a private LAN IP. The browser still needs `crypto.getRandomValues` for secure nonces; modern browsers provide this API even outside HTTPS.
-- Use `admin-encryptor.html` (in the project root) to manually encrypt payloads for debugging.
+- Management laptop: `http://192.168.1.1/admin`
+- Customer network: `http://10.0.0.1/admin`
 
+Admin source-IP authorization allows only:
+- The configured management subnet (default `192.168.1.0/24`).
+- The configured customer portal subnet (default `10.0.0.0/24`).
+- Localhost.
+
+The Vendo subnet (default `10.40.0.0/24`) is not authorized. This application check does not create OpenWrt firewall rules or bridge VLANs; the management laptop must already be able to reach the mini-PC's HTTP service through the management VLAN. Do not add customer-to-management or Vendo-to-management forwarding to make Admin work.
+
+The management IP and netmask are detected from the active OpenWrt `lan` interface. The customer IP and netmask are detected from `lan30`. Older saved database configurations receive default management values (`192.168.1.1/24`) when the new fields are absent.
+
+- Create the Admin password on first login; it is stored in LibreFi's database.
+- Admin login sessions are separate from source-subnet authorization.
+- The login page distinguishes incorrect credentials (`401`) from a network policy block (`403`).
+- Keep `/etc/librefi/data.redb` when updating the binary; it contains Admin credentials and application data.
 ---
 
 ## Running Integration Tests

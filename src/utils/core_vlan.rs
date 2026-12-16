@@ -177,6 +177,10 @@ pub fn installation_network_config() -> Result<crate::utils::network_config::Net
             .map(|items| items.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
             .filter(|items: &Vec<String>| !items.is_empty())
             .unwrap_or_else(|| vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]),
+        management_ip: status.get("management_ip").and_then(serde_json::Value::as_str)
+            .unwrap_or("192.168.1.1").to_string(),
+        management_netmask: status.get("management_netmask").and_then(serde_json::Value::as_str)
+            .unwrap_or("255.255.255.0").to_string(),
     };
     crate::utils::network_config::validate_network_config(&config)?;
     Ok(config)

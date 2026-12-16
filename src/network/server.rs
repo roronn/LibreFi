@@ -258,16 +258,22 @@ fn active_customer_session_access_for_ip(client_ip: &str) -> Option<bool> {
         }
     }
 
-    matched_session.map(|session| {
-        !session.paused
-            && session.wifi_connected
-            && session.remaining_at(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs(),
-            ) > 0
-    })
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    matched_session.map(|session| customer_session_is_authorized(&session, client_ip, now))
+}
+
+fn customer_session_is_authorized(
+    session: &crate::utils::db::Session,
+    client_ip: &str,
+    now: u64,
+) -> bool {
+    session.ip == client_ip
+        && !session.paused
+        && session.wifi_connected
+        && session.remaining_at(now) > 0
 }
 
 fn handle_request(
@@ -497,25 +503,45 @@ fn simple_response(status: StatusCode, body: Vec<u8>) -> AxumResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::active_customer_session_access_for_ip;
+    use super::customer_session_is_authorized;
     use crate::utils::db::Session;
 
-    fn session_for_ip(ip: &str) -> Session {
+    fn active_session() -> (Session, u64) {
         let now = crate::utils::db::current_timestamp();
-        let mut session = Session::new(String::new(), ip.to_string(), now);
+        let mut session = Session::new(String::new(), "10.0.0.180".to_string(), now);
         session.remaining_seconds = 300;
         session.last_accounted_at = now;
-        session.wifi_connected = true;
-        session
+        (session, now)
     }
 
     #[test]
-    fn customer_session_access_requires_matching_active_ip() {
-        let session = session_for_ip("10.0.0.180");
-        assert!(!session.paused);
-        assert!(session.wifi_connected);
-        assert!(session.remaining_at(crate::utils::db::current_timestamp()) > 0);
-        assert_eq!(session.ip, "10.0.0.180");
+    fn current_connected_customer_session_is_authorized() {
+        let (session, now) = active_session();
+        assert!(customer_session_is_authorized(&session, "10.0.0.180", now));
+    }
+
+    #[test]
+    fn customer_session_access_rejects_wrong_ip() {
+        let (session, now) = active_session();
+        assert!(!customer_session_is_authorized(&session, "10.0.0.181", now));
+    }
+
+    #[test]
+    fn customer_session_access_rejects_paused_or_disconnected_sessions() {
+        let (mut session, now) = active_session();
+        session.paused = true;
+        assert!(!customer_session_is_authorized(&session, "10.0.0.180", now));
+
+        session.paused = false;
+        session.wifi_connected = false;
+        assert!(!customer_session_is_authorized(&session, "10.0.0.180", now));
+    }
+
+    #[test]
+    fn customer_session_access_rejects_exhausted_credit() {
+        let (mut session, now) = active_session();
+        session.remaining_seconds = 1;
+        assert!(!customer_session_is_authorized(&session, "10.0.0.180", now + 2));
     }
 }
 

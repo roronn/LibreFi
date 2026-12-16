@@ -1,6 +1,6 @@
 # LibreFi — OpenWrt x86-64 Mini PC Installation
 
-This guide is for the `multivendo_monitoring` branch and OpenWrt 25.12.x on an x86-64 EFI mini PC.
+This guide applies to both `multivendo_monitoring` and `multivendo_monitoring_v7`, targeting OpenWrt 25.12.x on an x86-64 EFI mini PC.
 
 The supported binary target is **`x86_64-unknown-linux-musl`**. Do not install a Windows binary or a normal Ubuntu `x86_64-unknown-linux-gnu` binary on OpenWrt.
 

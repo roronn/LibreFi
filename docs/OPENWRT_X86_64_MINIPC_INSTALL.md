@@ -23,18 +23,59 @@ The frontend is already embedded in the binary through the committed `dist/` ass
 
 ## 2. Configure the managed switch
 
-Configure the TP-Link managed switch manually. Do not use LibreFi to create VLANs.
+Configure the managed switch manually. LibreFi does not create or manage switch VLANs.
 
-| VLAN | Purpose | Mini-PC trunk | Access ports |
+### Confirmed hardware and port layout
+
+The tested switch is a **TP-Link Easy Smart TL-SG108E, hardware V6.0**, running firmware **1.0.0 Build 20250710 Rel.71093**.
+
+The following is the port map used for the documented installation. Change the port numbers only when your physical cabling differs.
+
+| Switch port | Connected device | VLAN membership | Port mode / PVID |
 |---|---|---|---|
-| 10 | ISP 1 WAN | Tagged | ISP 1 modem/router port untagged, PVID 10 |
-| 20 | ISP 2 WAN | Tagged | ISP 2 modem/router port untagged, PVID 20 |
-| 30 | Customer Wi-Fi/AP network | Tagged | Customer AP ports untagged, PVID 30 |
-| 40 | Vendo network | Tagged | Vendo ports untagged, PVID 40 |
+| 1 | OpenWrt mini-PC (single-NIC trunk) | VLAN 1 untagged; VLANs 10, 20, 30, 40 tagged | Trunk; PVID 1 |
+| 2 | ISP 1 modem/router | VLAN 10 untagged | Access; PVID 10 |
+| 3 | ISP 2 modem/router | VLAN 20 untagged | Access; PVID 20 |
+| 4 | Vendo 1 | VLAN 40 untagged | Access; PVID 40 |
+| 5 | AP 1 | VLAN 30 untagged | Access; PVID 30 |
+| 6 | AP 2 | VLAN 30 untagged | Access; PVID 30 |
+| 7 | AP 3 | VLAN 30 untagged | Access; PVID 30 |
+| 8 | Admin / management laptop | VLAN 1 untagged | Access; PVID 1 |
 
-Use the actual switch port numbers for your cabling. The mini-PC uplink must carry all four VLANs tagged. Do not place customer APs or vendos on the ISP access VLANs.
+### VLAN membership
 
-Set each access port's PVID to its matching VLAN. Keep VLAN membership and port isolation consistent with the separation you want between customer devices and vendos.
+Configure the 802.1Q VLAN membership as follows:
+
+| VLAN ID | Purpose | Untagged ports | Tagged ports |
+|---:|---|---|---|
+| 1 | Management | 1, 8 | None |
+| 10 | ISP 1 WAN | 2 | 1 |
+| 20 | ISP 2 WAN | 3 | 1 |
+| 30 | Customer Wi-Fi / AP network | 5, 6, 7 | 1 |
+| 40 | Vendo network | 4 | 1 |
+
+Set the port PVIDs to:
+
+| Port | PVID |
+|---:|---:|
+| 1 | 1 |
+| 2 | 10 |
+| 3 | 20 |
+| 4 | 40 |
+| 5, 6, 7 | 30 |
+| 8 | 1 |
+
+**Important:** Port 1 is the mini-PC trunk. VLAN 1 is untagged on that port (native management VLAN), while VLANs 10, 20, 30, and 40 are tagged. Do not configure VLAN 1 as tagged on port 1 for this OpenWrt configuration. The laptop's port 8 is an untagged VLAN 1 access port. ISP, AP, and Vendo access ports are untagged members of only their assigned VLAN.
+
+The switch's management address in the tested setup is **10.0.0.231**, obtained on VLAN 30. The OpenWrt mini-PC's management interface is **192.168.1.1/24** on VLAN 1; the customer gateway is **10.0.0.1/24** on VLAN 30. These are different devices and addresses. The switch management IP may differ if your DHCP lease or switch configuration changes.
+
+### General switch requirements
+
+- The mini-PC uplink must carry VLAN 1 untagged and VLANs 10/20/30/40 tagged, matching the OpenWrt bridge VLAN configuration below.
+- Each access port must be untagged in its assigned VLAN, with its PVID set to that same VLAN.
+- Do not place customer APs or vendos on either ISP access VLAN.
+- Keep customer VLAN 30 and Vendo VLAN 40 separate. Do not add VLAN membership or routing that bridges either network into the management VLAN.
+- Apply and save the switch configuration after checking the port membership and PVIDs. A mismatch between the switch's tagging and OpenWrt's bridge VLAN configuration can make the mini-PC or connected devices unreachable.
 
 ## 3. Provision OpenWrt with the first-boot script
 

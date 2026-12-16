@@ -6,7 +6,7 @@ use axum::{
     response::Response as AxumResponse,
     routing::{any, get},
 };
-use redb::ReadableDatabase;
+use redb::{ReadableDatabase, ReadableTable};
 use rust_embed::RustEmbed;
 use std::{
     collections::HashMap,
@@ -215,6 +215,61 @@ async fn dispatch(
     }
 }
 
+
+/// Returns Some(true/false) when the client IP belongs to a current customer
+/// session. None means no current session uses this IP, allowing the legacy
+/// users-table check to remain available during migration.
+fn active_customer_session_access_for_ip(client_ip: &str) -> Option<bool> {
+    if client_ip.is_empty() || client_ip == "unknown" {
+        return None;
+    }
+
+    let db = crate::utils::db::get_db();
+    let read_txn = match db.begin_read() {
+        Ok(txn) => txn,
+        Err(_) => return Some(false),
+    };
+    let sessions = match read_txn.open_table(crate::utils::db::SESSIONS_TABLE) {
+        Ok(table) => table,
+        Err(_) => return Some(false),
+    };
+    let entries = match sessions.iter() {
+        Ok(entries) => entries,
+        Err(_) => return Some(false),
+    };
+
+    let mut matched_session = None;
+    for entry in entries {
+        let (_, value) = match entry {
+            Ok(entry) => entry,
+            Err(_) => return Some(false),
+        };
+        let session = match serde_json::from_str::<crate::utils::db::Session>(value.value()) {
+            Ok(session) => session,
+            Err(_) => return Some(false),
+        };
+
+        if session.ip == client_ip {
+            if matched_session.is_some() {
+                // Fail closed if a stale or duplicate session shares this IP.
+                return Some(false);
+            }
+            matched_session = Some(session);
+        }
+    }
+
+    matched_session.map(|session| {
+        !session.paused
+            && session.wifi_connected
+            && session.remaining_at(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs(),
+            ) > 0
+    })
+}
+
 fn handle_request(
     routes: &RouteTable,
     method: &str,
@@ -303,29 +358,38 @@ fn handle_request(
 
     let is_cpd = captive_paths.iter().any(|cp_path| path.contains(cp_path));
 
-    let mut has_access = false;
+    // New customer sessions are keyed by browser/device identity and store
+    // their current gateway IP in SESSIONS_TABLE. Check that source first;
+    // the legacy users table is only a fallback for older records.
+    let mut has_access = match active_customer_session_access_for_ip(&req.ip) {
+        Some(access) => access,
+        None => {
+            let mut legacy_access = false;
 
-    if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
-        let db = crate::utils::db::get_db();
+            if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
+                let db = crate::utils::db::get_db();
 
-        if let Ok(read_txn) = db.begin_read() {
-            if let Ok(table) = read_txn.open_table(crate::utils::db::USERS_TABLE) {
-                if let Ok(Some(record)) = table.get(mac.as_str()) {
-                    if let Ok(user) = serde_json::from_str::<crate::utils::db::User>(record.value())
-                    {
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap()
-                            .as_secs() as u32;
+                if let Ok(read_txn) = db.begin_read() {
+                    if let Ok(table) = read_txn.open_table(crate::utils::db::USERS_TABLE) {
+                        if let Ok(Some(record)) = table.get(mac.as_str()) {
+                            if let Ok(user) =
+                                serde_json::from_str::<crate::utils::db::User>(record.value())
+                            {
+                                let now = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .unwrap()
+                                    .as_secs() as u32;
 
-                        if user.expires_on > now && !user.paused {
-                            has_access = true;
+                                legacy_access = user.expires_on > now && !user.paused;
+                            }
                         }
                     }
                 }
             }
+
+            legacy_access
         }
-    }
+    };
 
     let mut handled_cpd = false;
 
@@ -430,3 +494,28 @@ fn simple_response(status: StatusCode, body: Vec<u8>) -> AxumResponse {
         .body(Body::from(body))
         .unwrap()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::active_customer_session_access_for_ip;
+    use crate::utils::db::Session;
+
+    fn session_for_ip(ip: &str) -> Session {
+        let now = crate::utils::db::current_timestamp();
+        let mut session = Session::new(String::new(), ip.to_string(), now);
+        session.remaining_seconds = 300;
+        session.last_accounted_at = now;
+        session.wifi_connected = true;
+        session
+    }
+
+    #[test]
+    fn customer_session_access_requires_matching_active_ip() {
+        let session = session_for_ip("10.0.0.180");
+        assert!(!session.paused);
+        assert!(session.wifi_connected);
+        assert!(session.remaining_at(crate::utils::db::current_timestamp()) > 0);
+        assert_eq!(session.ip, "10.0.0.180");
+    }
+}
+

@@ -21,6 +21,21 @@ fn now() -> u64 {
         .as_secs()
 }
 
+fn is_in_subnet(
+    client_ip: std::net::Ipv4Addr,
+    subnet_ip: &str,
+    netmask: &str,
+) -> bool {
+    let Ok(subnet_ip) = subnet_ip.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let Ok(netmask) = netmask.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let mask = u32::from(netmask);
+    (u32::from(client_ip) & mask) == (u32::from(subnet_ip) & mask)
+}
+
 fn is_allowed_admin_ip(ip: &str) -> bool {
     if ip == "127.0.0.1" || ip == "::1" {
         return true;
@@ -29,21 +44,14 @@ fn is_allowed_admin_ip(ip: &str) -> bool {
     let Ok(client_ip) = ip.parse::<std::net::Ipv4Addr>() else {
         return false;
     };
-    let Ok(portal_ip) = active_network_config()
-        .portal_ip
-        .parse::<std::net::Ipv4Addr>()
-    else {
-        return false;
-    };
+    let config = active_network_config();
 
-    let Ok(netmask) = active_network_config()
-        .lan_netmask
-        .parse::<std::net::Ipv4Addr>()
-    else {
-        return false;
-    };
-    let mask = u32::from(netmask);
-    (u32::from(client_ip) & mask) == (u32::from(portal_ip) & mask)
+    is_in_subnet(client_ip, &config.portal_ip, &config.lan_netmask)
+        || is_in_subnet(
+            client_ip,
+            &config.management_ip,
+            &config.management_netmask,
+        )
 }
 
 fn is_same_origin(req: &Request) -> bool {
@@ -496,6 +504,33 @@ mod tests {
         assert_ne!(encoded, "a-long-test-password-123");
         assert!(verify_password("a-long-test-password-123", &encoded));
         assert!(!verify_password("a-different-password", &encoded));
+    }
+
+    #[test]
+    fn admin_ip_allows_management_and_librefi_lan_subnets_only() {
+        let management_mask = "255.255.255.0";
+        let customer_mask = "255.255.255.0";
+
+        assert!(is_in_subnet(
+            "192.168.1.2".parse().unwrap(),
+            "192.168.1.1",
+            management_mask
+        ));
+        assert!(is_in_subnet(
+            "10.0.0.25".parse().unwrap(),
+            "10.0.0.1",
+            customer_mask
+        ));
+        assert!(!is_in_subnet(
+            "10.40.0.25".parse().unwrap(),
+            "192.168.1.1",
+            management_mask
+        ));
+        assert!(!is_in_subnet(
+            "10.40.0.25".parse().unwrap(),
+            "10.0.0.1",
+            customer_mask
+        ));
     }
 
     #[test]

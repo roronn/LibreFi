@@ -438,6 +438,16 @@ fn handle_request(
             res.status = 200;
             res.body = b"success\n".to_vec();
             res.content_type = "text/plain".to_string();
+        } else if path.contains("connecttest.txt") {
+            // Windows NCSI expects this exact body to confirm Internet access.
+            res.status = 200;
+            res.body = b"Microsoft Connect Test".to_vec();
+            res.content_type = "text/plain".to_string();
+        } else if path.contains("ncsi.txt") {
+            // Preserve the legacy Windows NCSI probe response as well.
+            res.status = 200;
+            res.body = b"Microsoft NCSI".to_vec();
+            res.content_type = "text/plain".to_string();
         } else {
             res.status = 204;
             res.body.clear();

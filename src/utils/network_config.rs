@@ -93,6 +93,28 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         );
     }
 
+    let management_ip: Ipv4Addr = config.management_ip.parse()
+        .map_err(|_| "Management IP must be a valid IPv4 address".to_string())?;
+    let management_mask: Ipv4Addr = config.management_netmask.parse()
+        .map_err(|_| "Management subnet mask must be a valid IPv4 netmask".to_string())?;
+    let management_mask_bits = u32::from(management_mask);
+    let management_inverted_mask = !management_mask_bits;
+    if management_mask_bits == 0
+        || (management_inverted_mask & management_inverted_mask.wrapping_add(1)) != 0
+    {
+        return Err("Management subnet mask must be contiguous".to_string());
+    }
+    let management_ip_bits = u32::from(management_ip);
+    let management_network = management_ip_bits & management_mask_bits;
+    let management_broadcast = management_network | management_inverted_mask;
+    if management_ip.is_unspecified()
+        || management_ip.is_loopback()
+        || management_ip.is_multicast()
+        || management_ip_bits == management_network
+        || management_ip_bits == management_broadcast
+    {
+        return Err("Management IP must be a usable host address within the configured management subnet".to_string());
+    }
     if config.portal_dns_port == 0 {
         return Err("Portal DNS port must be between 1 and 65535".to_string());
     }
@@ -273,6 +295,18 @@ mod tests {
         assert!(validate_network_config(&config).is_err());
     }
 
+    #[test]
+    fn network_configuration_validates_management_subnet() {
+        let mut config = NetworkConfig::default();
+        assert!(validate_network_config(&config).is_ok());
+
+        config.management_netmask = "255.0.255.0".to_string();
+        assert!(validate_network_config(&config).is_err());
+
+        config.management_netmask = "255.255.255.0".to_string();
+        config.management_ip = "192.168.1.0".to_string();
+        assert!(validate_network_config(&config).is_err());
+    }
     #[test]
     fn network_configuration_rejects_zero_dns_port() {
         let mut config = NetworkConfig::default();

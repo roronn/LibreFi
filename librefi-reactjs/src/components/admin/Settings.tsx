@@ -128,7 +128,8 @@ export default function AdminSettings() {
 
     function addMwanIsp() {
         if (mwanConfig.isps.length >= 16) return;
-        const number = mwanConfig.isps.length + 1;
+        let number = 1;
+        while (mwanConfig.isps.some(isp => isp.id === `isp${number}`)) number += 1;
         const id = `isp${number}`;
         const candidates = ["wan", ...Array.from({ length: 15 }, (_, index) => `wan${index + 2}`)];
         const iface = candidates.find(candidate => !mwanConfig.isps.some(isp => isp.interface === candidate)) || "";

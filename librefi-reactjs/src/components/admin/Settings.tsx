@@ -179,7 +179,7 @@ export default function AdminSettings() {
             const response = await fetch("/api/admin/multi-wan/apply", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: "{}"
+                body: JSON.stringify(mwanConfig)
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || "Unable to apply Multi-ISP routing.");

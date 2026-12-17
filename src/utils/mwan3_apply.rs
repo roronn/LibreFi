@@ -1,0 +1,126 @@
+use crate::utils::mwan3_config::render_mwan3_config;
+use crate::utils::multi_wan::{validate_multi_wan_config, MultiWanConfig};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+const MWAN3_CONFIG: &str = "/etc/config/mwan3";
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Mwan3ApplyResult {
+    pub applied: bool,
+    pub backup_path: String,
+    pub message: String,
+}
+
+fn command_succeeded(program: &str, args: &[&str]) -> Result<String, String> {
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|error| format!("Could not run {program}: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("{program} exited with status {}", output.status)
+        } else {
+            stderr
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn verify_openwrt_interfaces(config: &MultiWanConfig) -> Result<(), String> {
+    for isp in config.isps.iter().filter(|isp| isp.enabled) {
+        let key = format!("network.{}", isp.interface);
+        let output = Command::new("/sbin/uci")
+            .args(["-q", "get", &key])
+            .output()
+            .map_err(|error| format!("Could not inspect OpenWrt interface '{}': {error}", isp.interface))?;
+        if !output.status.success() {
+            return Err(format!(
+                "OpenWrt logical interface '{}' does not exist. Configure it under Network → Interfaces before applying Multi-ISP.",
+                isp.interface
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn rollback(previous_config: Option<&[u8]>) -> Result<(), String> {
+    match previous_config {
+        Some(bytes) => fs::write(MWAN3_CONFIG, bytes)
+            .map_err(|error| format!("Could not restore the previous mwan3 configuration: {error}"))?,
+        None => {
+            if Path::new(MWAN3_CONFIG).exists() {
+                fs::remove_file(MWAN3_CONFIG)
+                    .map_err(|error| format!("Could not remove the generated mwan3 configuration: {error}"))?;
+            }
+        }
+    }
+    command_succeeded("/etc/init.d/mwan3", &["restart"])
+        .map(|_| ())
+        .map_err(|error| format!("Previous configuration was restored, but mwan3 restart failed: {error}"))
+}
+
+/// Apply the saved ISP profile on OpenWrt. The existing mwan3 config is backed
+/// up first and restored if the new config cannot be loaded.
+#[cfg(not(windows))]
+pub fn apply_multi_wan_config(config: &MultiWanConfig) -> Result<Mwan3ApplyResult, String> {
+    validate_multi_wan_config(config)?;
+    let rendered = render_mwan3_config(config)?;
+    if !Path::new("/usr/sbin/mwan3").is_file() || !Path::new("/etc/init.d/mwan3").is_file() {
+        return Err("The OpenWrt mwan3 package is not installed. Install the official OpenWrt 25.12 mwan3 package first, then retry.".to_string());
+    }
+    verify_openwrt_interfaces(config)?;
+
+    let previous_config = if Path::new(MWAN3_CONFIG).exists() {
+        Some(fs::read(MWAN3_CONFIG).map_err(|error| format!("Could not back up the current mwan3 configuration: {error}"))?)
+    } else {
+        None
+    };
+    let backup_path = format!("{MWAN3_CONFIG}.before-librefi-{}", crate::utils::db::current_timestamp());
+    if previous_config.is_some() {
+        fs::copy(MWAN3_CONFIG, &backup_path)
+            .map_err(|error| format!("Could not create mwan3 backup: {error}"))?;
+    }
+
+    let temporary_path = format!("{MWAN3_CONFIG}.librefi-new");
+    fs::write(&temporary_path, rendered)
+        .map_err(|error| format!("Could not write generated mwan3 configuration: {error}"))?;
+    if let Err(error) = fs::rename(&temporary_path, MWAN3_CONFIG) {
+        let _ = fs::remove_file(&temporary_path);
+        return Err(format!("Could not install generated mwan3 configuration: {error}"));
+    }
+
+    let apply = command_succeeded("/etc/init.d/mwan3", &["enable"])
+        .and_then(|_| command_succeeded("/etc/init.d/mwan3", &["restart"]));
+    if let Err(error) = apply {
+        let rollback_result = rollback(previous_config.as_deref());
+        return Err(match rollback_result {
+            Ok(()) => format!("mwan3 apply failed and the previous configuration was restored: {error}"),
+            Err(rollback_error) => format!("mwan3 apply failed: {error}. Rollback also reported: {rollback_error}"),
+        });
+    }
+
+    let status = command_succeeded("/usr/sbin/mwan3", &["status"]);
+    let nft_table = command_succeeded("/usr/sbin/nft", &["list", "table", "inet", "mwan3"]);
+    if status.is_err() || nft_table.is_err() {
+        let detail = status.err().or_else(|| nft_table.err()).unwrap_or_default();
+        let rollback_result = rollback(previous_config.as_deref());
+        return Err(match rollback_result {
+            Ok(()) => format!("mwan3 did not report an active routing table; previous configuration restored. {detail}"),
+            Err(rollback_error) => format!("mwan3 verification failed: {detail}. Rollback also reported: {rollback_error}"),
+        });
+    }
+
+    Ok(Mwan3ApplyResult {
+        applied: true,
+        backup_path: if previous_config.is_some() { backup_path } else { "No previous mwan3 configuration existed.".to_string() },
+        message: "Multi-ISP configuration applied and mwan3 routing table verified.".to_string(),
+    })
+}
+
+#[cfg(windows)]
+pub fn apply_multi_wan_config(_config: &MultiWanConfig) -> Result<Mwan3ApplyResult, String> {
+    Err("Applying mwan3 routing is available only when LibreFi is running on OpenWrt.".to_string())
+}

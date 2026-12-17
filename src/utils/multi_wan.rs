@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 const MULTI_WAN_CONFIG_KEY: &str = "multi_wan";
-const MAX_ISPS: usize = 2;
+const MAX_ISPS: usize = 16;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IspConfig {
@@ -52,7 +52,7 @@ fn valid_token(value: &str, max_len: usize) -> bool {
 
 pub fn validate_multi_wan_config(config: &MultiWanConfig) -> Result<(), String> {
     if config.isps.len() > MAX_ISPS {
-        return Err("LibreFi currently supports up to two ISP connections.".to_string());
+        return Err("LibreFi supports up to sixteen configured ISP connections.".to_string());
     }
     if !(30..=3600).contains(&config.failback_delay_seconds) {
         return Err("Failback delay must be between 30 and 3600 seconds.".to_string());

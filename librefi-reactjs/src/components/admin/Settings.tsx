@@ -432,10 +432,24 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div><h2 className="text-lg font-semibold">Multi-ISP</h2><p className="text-sm text-foreground/60">Configure up to five existing OpenWrt WAN interfaces. LibreFi generates and applies mwan3 load-balancing and failover policies. WAN interfaces, VLANs, DHCP and firewall zones must already exist in OpenWrt.</p></div>
                 <div className="rounded-lg border border-border p-4 space-y-3">
+                    <div className="rounded-md bg-muted/50 p-3 space-y-2 text-sm">
+                        <h4 className="font-medium">Add a new WAN interface in LuCI</h4>
+                        <ol className="list-decimal pl-5 space-y-1 text-foreground/70">
+                            <li>Open LuCI and go to <strong>Network → Interfaces</strong>.</li>
+                            <li>Select <strong>Add new interface…</strong>.</li>
+                            <li>Enter a logical interface name, for example <strong>wan3</strong>. This is the name you will later enter in LibreFi.</li>
+                            <li>Choose the protocol required by your ISP (commonly <strong>DHCP client</strong>).</li>
+                            <li>In the <strong>Device</strong> field, select the already-created device/VLAN connected to that ISP (for example, the appropriate <code>br-lan.X</code> VLAN device). The device is not the same as the logical interface name.</li>
+                            <li>Assign the interface to the existing <strong>wan</strong> firewall zone, if that zone is used for your other WAN connections.</li>
+                            <li>Click <strong>Create interface</strong>, then <strong>Save</strong> and <strong>Save & Apply</strong>.</li>
+                            <li>Return here and click <strong>Refresh</strong>. Once the new logical interface appears, use its exact name (for example <strong>wan3</strong>) in the ISP configuration below.</li>
+                        </ol>
+                        <p className="text-xs text-foreground/60">The VLAN/device must already be configured on the OpenWrt bridge and carried/tagged correctly on your managed switch. Adding a logical interface here does not create the VLAN or configure switch ports. Do not reuse a device assigned to another ISP. For static-IP or PPPoE service, choose the protocol and enter the settings supplied by your ISP instead of DHCP client.</p>
+                    </div>
                     <div className="flex items-start justify-between gap-3">
                         <div>
-                            <h3 className="font-medium">OpenWrt WAN Interfaces</h3>
-                            <p className="text-xs text-foreground/60">Detected logical interfaces from OpenWrt. Refresh reads the current configuration and runtime state only; it does not change OpenWrt networking.</p>
+                            <h3 className="font-medium">Detected OpenWrt Interfaces</h3>
+                            <p className="text-xs text-foreground/60">Refresh reads the current configuration and runtime state only; it does not change OpenWrt networking.</p>
                         </div>
                         <Button size="sm" variant="outline" disabled={wanInterfacesLoading} onClick={() => refreshWanInterfaces(true)}>
                             {wanInterfacesLoading ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Refresh

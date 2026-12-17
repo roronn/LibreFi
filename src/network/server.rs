@@ -551,7 +551,6 @@ mod tests {
         handle_request,
     };
     use crate::utils::db::{self, Session};
-    use redb::ReadableDatabase;
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -682,7 +681,7 @@ mod tests {
         let duplicate_ip = "198.51.100.14";
         let unauthenticated_ip = "198.51.100.15";
 
-        let mut ids = vec![
+        let ids = vec![
             persist_session(active_ip, false, true, 300),
             persist_session(paused_ip, true, true, 300),
             persist_session(disconnected_ip, false, false, 300),
@@ -711,7 +710,6 @@ mod tests {
         }
 
         remove_sessions(&ids);
-        ids.clear();
     }
 }
 

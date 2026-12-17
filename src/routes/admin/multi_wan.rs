@@ -14,7 +14,7 @@ pub fn handle_multi_wan(server: &mut Server) {
 
         let status = crate::utils::mwan3_runtime::runtime_status();
         res.status = 200;
-        res.body = serde_json::to_vec(&status).unwrap_or_else(|_| b"{}".to_vec());
+        res.body = serde_json::to_vec(&status).unwrap_or_default();
         res.content_type = "application/json".to_string();
     });
     server.get("/api/admin/multi-wan", |req, res| {
@@ -34,7 +34,7 @@ pub fn handle_multi_wan(server: &mut Server) {
                 "id": id,
                 "percent": percent
             })).collect::<Vec<_>>()
-        })).unwrap_or_else(|_| b"{}".to_vec());
+        })).unwrap_or_default();
         res.content_type = "application/json".to_string();
     });
 
@@ -59,7 +59,7 @@ pub fn handle_multi_wan(server: &mut Server) {
         if let Err(error) = save_multi_wan_config(&config) {
             res.status = 400;
             res.body = serde_json::to_vec(&json!({"error": error}))
-                .unwrap_or_else(|_| b"{\"error\":\"Invalid multi-ISP configuration\"}".to_vec());
+                .unwrap_or_default();
             res.content_type = "application/json".to_string();
             return;
         }
@@ -81,12 +81,12 @@ pub fn handle_multi_wan(server: &mut Server) {
             Ok(result) => {
                 res.status = 200;
                 res.body = serde_json::to_vec(&result)
-                    .unwrap_or_else(|_| b"{\\"applied\\":true}".to_vec());
+                    .unwrap_or_default();
             }
             Err(error) => {
                 res.status = 400;
                 res.body = serde_json::to_vec(&json!({ "error": error }))
-                    .unwrap_or_else(|_| b"{\\"error\\":\\"Multi-ISP apply failed\\"}".to_vec());
+                    .unwrap_or_default();
             }
         }
         res.content_type = "application/json".to_string();
@@ -104,12 +104,12 @@ pub fn handle_multi_wan(server: &mut Server) {
             Ok(message) => {
                 res.status = 200;
                 res.body = serde_json::to_vec(&json!({ "installed": true, "message": message }))
-                    .unwrap_or_else(|_| b"{\\"installed\\":true}".to_vec());
+                    .unwrap_or_default();
             }
             Err(error) => {
                 res.status = 400;
                 res.body = serde_json::to_vec(&json!({ "error": error }))
-                    .unwrap_or_else(|_| b"{\\"error\\":\\"mwan3 installation failed\\"}".to_vec());
+                    .unwrap_or_default();
             }
         }
         res.content_type = "application/json".to_string();

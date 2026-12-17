@@ -28,6 +28,7 @@ export default function AdminSettings() {
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
     const [mwanConfigBusy, setMwanConfigBusy] = useState(false);
     const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
+    const [mwanInstallBusy, setMwanInstallBusy] = useState(false);
 
 
     const [loadingQos, setLoadingQos] = useState(false);
@@ -146,6 +147,29 @@ export default function AdminSettings() {
         } finally { setMwanConfigBusy(false); }
     }
 
+
+
+    async function installMwanPackage() {
+        setMwanInstallBusy(true);
+        try {
+            const response = await fetch("/api/admin/multi-wan/install", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: "{}"
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to install mwan3.");
+            toast.success("mwan3 installed", { position: "top-center", description: data.message || "OpenWrt mwan3 package installed." });
+            await refreshMwanStatus();
+        } catch (error) {
+            toast.error("mwan3 installation failed", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Unable to install mwan3."
+            });
+        } finally {
+            setMwanInstallBusy(false);
+        }
+    }
 
     async function applyMwanConfig() {
         setMwanApplyBusy(true);
@@ -393,7 +417,7 @@ export default function AdminSettings() {
                 <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">Wait this long after recovery checks succeed before returning a recovered ISP to service.</p></div>
                 {mwanConfig.enabled && primaryWeightTotal === 0 && <p className="text-sm text-destructive">At least one enabled primary ISP must have a weight greater than zero.</p>}
                 {mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1 && <p className="text-sm text-destructive">Only one backup-only ISP is supported.</p>}
-                <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={mwanConfigBusy} onClick={loadMwanConfig}>Reload Saved Settings</Button><Button disabled={mwanConfigBusy || mwanApplyBusy || (mwanConfig.enabled && primaryWeightTotal === 0) || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={saveMwanConfig}>{mwanConfigBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save ISP Settings</Button><Button disabled={mwanConfigBusy || mwanApplyBusy || !mwanConfig.enabled || primaryWeightTotal === 0 || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={applyMwanConfig}>{mwanApplyBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Apply Multi-ISP</Button></div>
+                <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={mwanConfigBusy} onClick={loadMwanConfig}>Reload Saved Settings</Button><Button disabled={mwanConfigBusy || mwanApplyBusy || mwanInstallBusy || (mwanConfig.enabled && primaryWeightTotal === 0) || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={saveMwanConfig}>{mwanConfigBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save ISP Settings</Button><Button disabled={mwanConfigBusy || mwanApplyBusy || mwanInstallBusy || !mwanConfig.enabled || primaryWeightTotal === 0 || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={applyMwanConfig}>{mwanApplyBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Apply Multi-ISP</Button></div>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
@@ -402,7 +426,7 @@ export default function AdminSettings() {
                         <p className="text-sm text-foreground/60">Read-only detection of the manually installed and configured OpenWrt mwan3 service.</p>
                     </div>
                     <div className="flex items-center gap-2">
-                        <Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
+                        {!mwanStatus?.installed && <Button size="sm" disabled={mwanInstallBusy} onClick={installMwanPackage}>{mwanInstallBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Install mwan3</Button>}<Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
                     </div>
                 </div>
                 {mwanStatus ? (

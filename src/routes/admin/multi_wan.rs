@@ -1,7 +1,9 @@
-use crate::network::server::Server;
-use crate::utils::multi_wan::{load_multi_wan_config, normalized_shares, save_multi_wan_config, MultiWanConfig};
-use serde_json::json;
 use super::auth::parse_admin_payload;
+use crate::network::server::Server;
+use crate::utils::multi_wan::{
+    load_multi_wan_config, normalized_shares, save_multi_wan_config, MultiWanConfig,
+};
+use serde_json::json;
 
 pub fn handle_multi_wan(server: &mut Server) {
     server.get("/api/admin/multi-wan/status", |req, res| {
@@ -34,7 +36,8 @@ pub fn handle_multi_wan(server: &mut Server) {
                 "id": id,
                 "percent": percent
             })).collect::<Vec<_>>()
-        })).unwrap_or_default();
+        }))
+        .unwrap_or_default();
         res.content_type = "application/json".to_string();
     });
 
@@ -58,8 +61,7 @@ pub fn handle_multi_wan(server: &mut Server) {
 
         if let Err(error) = save_multi_wan_config(&config) {
             res.status = 400;
-            res.body = serde_json::to_vec(&json!({"error": error}))
-                .unwrap_or_default();
+            res.body = serde_json::to_vec(&json!({"error": error})).unwrap_or_default();
             res.content_type = "application/json".to_string();
             return;
         }
@@ -98,13 +100,11 @@ pub fn handle_multi_wan(server: &mut Server) {
         match crate::utils::mwan3_apply::apply_multi_wan_config(&config) {
             Ok(result) => {
                 res.status = 200;
-                res.body = serde_json::to_vec(&result)
-                    .unwrap_or_default();
+                res.body = serde_json::to_vec(&result).unwrap_or_default();
             }
             Err(error) => {
                 res.status = 400;
-                res.body = serde_json::to_vec(&json!({ "error": error }))
-                    .unwrap_or_default();
+                res.body = serde_json::to_vec(&json!({ "error": error })).unwrap_or_default();
             }
         }
         res.content_type = "application/json".to_string();
@@ -132,5 +132,4 @@ pub fn handle_multi_wan(server: &mut Server) {
         }
         res.content_type = "application/json".to_string();
     });
-
 }

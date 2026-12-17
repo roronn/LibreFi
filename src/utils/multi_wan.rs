@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 const MULTI_WAN_CONFIG_KEY: &str = "multi_wan";
-const MAX_ISPS: usize = 16;
+const MAX_ISPS: usize = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct IspConfig {
@@ -52,7 +52,7 @@ fn valid_token(value: &str, max_len: usize) -> bool {
 
 pub fn validate_multi_wan_config(config: &MultiWanConfig) -> Result<(), String> {
     if config.isps.len() > MAX_ISPS {
-        return Err("LibreFi supports up to sixteen configured ISP connections.".to_string());
+        return Err("LibreFi supports up to five configured ISP connections.".to_string());
     }
     if !(30..=3600).contains(&config.failback_delay_seconds) {
         return Err("Failback delay must be between 30 and 3600 seconds.".to_string());
@@ -229,5 +229,28 @@ mod tests {
     fn empty_config_is_valid_when_multi_wan_is_disabled() {
         assert!(validate_multi_wan_config(&MultiWanConfig::default()).is_ok());
         assert!(normalized_shares(&MultiWanConfig::default()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn accepts_five_isp_entries_and_rejects_six() {
+        let five = MultiWanConfig {
+            enabled: true,
+            isps: vec![
+                isp("isp1", "wan", 1),
+                isp("isp2", "wan2", 1),
+                isp("isp3", "wan3", 1),
+                isp("isp4", "wan4", 1),
+                isp("isp5", "wan5", 1),
+            ],
+            ..MultiWanConfig::default()
+        };
+        assert!(validate_multi_wan_config(&five).is_ok());
+
+        let mut six = five;
+        six.isps.push(isp("isp6", "wan6", 1));
+        assert_eq!(
+            validate_multi_wan_config(&six),
+            Err("LibreFi supports up to five configured ISP connections.".to_string())
+        );
     }
 }

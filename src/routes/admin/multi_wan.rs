@@ -92,4 +92,27 @@ pub fn handle_multi_wan(server: &mut Server) {
         res.content_type = "application/json".to_string();
     });
 
+    server.post("/api/admin/multi-wan/install", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        match crate::utils::mwan3_apply::install_mwan3_package() {
+            Ok(message) => {
+                res.status = 200;
+                res.body = serde_json::to_vec(&json!({ "installed": true, "message": message }))
+                    .unwrap_or_else(|_| b"{\\"installed\\":true}".to_vec());
+            }
+            Err(error) => {
+                res.status = 400;
+                res.body = serde_json::to_vec(&json!({ "error": error }))
+                    .unwrap_or_else(|_| b"{\\"error\\":\\"mwan3 installation failed\\"}".to_vec());
+            }
+        }
+        res.content_type = "application/json".to_string();
+    });
+
 }

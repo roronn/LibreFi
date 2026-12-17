@@ -1,6 +1,7 @@
 name: Rust build and tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - multivendo_monitoring

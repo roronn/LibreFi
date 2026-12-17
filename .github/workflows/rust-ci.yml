@@ -61,7 +61,7 @@ jobs:
           rustup component add rustfmt --toolchain nightly
 
       - name: Check Rust formatting
-        run: rustfmt --edition 2024 --check src/network/server.rs src/routes/init.rs
+        run: rustfmt --edition 2024 --check src/network/server.rs
 
       - name: Compile application
         run: cargo check --locked

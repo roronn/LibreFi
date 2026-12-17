@@ -25,6 +25,10 @@ export default function AdminSettings() {
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
     const [coreVlanStatus, setCoreVlanStatus] = useState<any>(null);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; routing_rules_present: boolean; interfaces_status: string; message: string } | null>(null);
+    const [openWrtInterfaces, setOpenWrtInterfaces] = useState<{ name: string; proto?: string; device?: string; l3_device?: string; up: boolean; available: boolean; status: string }[]>([]);
+    const [wanInterfacesLoading, setWanInterfacesLoading] = useState(false);
+    const [wanInterfacesError, setWanInterfacesError] = useState("");
+    const [wanInterfacesUpdatedAt, setWanInterfacesUpdatedAt] = useState<string | null>(null);
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
     const [mwanConfigBusy, setMwanConfigBusy] = useState(false);
     const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
@@ -84,6 +88,7 @@ export default function AdminSettings() {
         refreshCoreVlanStatus();
         refreshUsbBackup();
         refreshMwanStatus();
+        refreshWanInterfaces();
         loadMwanConfig();
         const statusInterval = window.setInterval(refreshUsbBackup, 5000);
         const mwanInterval = window.setInterval(refreshMwanStatus, 15000);
@@ -113,6 +118,33 @@ export default function AdminSettings() {
         }
     }
 
+
+    async function refreshWanInterfaces(showToast = false) {
+        setWanInterfacesLoading(true);
+        setWanInterfacesError("");
+        try {
+            const query = adminQuery({ action: "get" });
+            const response = await fetch(`/api/admin/multi-wan/interfaces?payload=${encodeURIComponent(query)}`);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to read OpenWrt logical interfaces.");
+            setOpenWrtInterfaces(Array.isArray(data.interfaces) ? data.interfaces : []);
+            setWanInterfacesUpdatedAt(new Date().toLocaleString());
+            if (showToast) {
+                toast.success("OpenWrt interfaces refreshed", {
+                    position: "top-center",
+                    description: `${Array.isArray(data.interfaces) ? data.interfaces.length : 0} configured logical interfaces detected.`
+                });
+            }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "Unable to read OpenWrt logical interfaces.";
+            setWanInterfacesError(message);
+            if (showToast) {
+                toast.error("Interface refresh failed", { position: "top-center", description: message });
+            }
+        } finally {
+            setWanInterfacesLoading(false);
+        }
+    }
 
     async function loadMwanConfig() {
         try {
@@ -399,6 +431,53 @@ export default function AdminSettings() {
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div><h2 className="text-lg font-semibold">Multi-ISP</h2><p className="text-sm text-foreground/60">Configure up to five existing OpenWrt WAN interfaces. LibreFi generates and applies mwan3 load-balancing and failover policies. WAN interfaces, VLANs, DHCP and firewall zones must already exist in OpenWrt.</p></div>
+                <div className="rounded-lg border border-border p-4 space-y-3">
+                    <div className="rounded-md bg-muted/50 p-3 space-y-2 text-sm">
+                        <h4 className="font-medium">Add a new WAN interface in LuCI</h4>
+                        <ol className="list-decimal pl-5 space-y-1 text-foreground/70">
+                            <li>Open LuCI and go to <strong>Network → Interfaces</strong>.</li>
+                            <li>Select <strong>Add new interface…</strong>.</li>
+                            <li>Enter a logical interface name, for example <strong>wan3</strong>. This is the name you will later enter in LibreFi.</li>
+                            <li>Choose the protocol required by your ISP (commonly <strong>DHCP client</strong>).</li>
+                            <li>In the <strong>Device</strong> field, select the already-created device/VLAN connected to that ISP (for example, the appropriate <code>br-lan.X</code> VLAN device). The device is not the same as the logical interface name.</li>
+                            <li>Assign the interface to the existing <strong>wan</strong> firewall zone, if that zone is used for your other WAN connections.</li>
+                            <li>Click <strong>Create interface</strong>, then <strong>Save</strong> and <strong>Save & Apply</strong>.</li>
+                            <li>Return here and click <strong>Refresh</strong>. Once the new logical interface appears, use its exact name (for example <strong>wan3</strong>) in the ISP configuration below.</li>
+                        </ol>
+                        <p className="text-xs text-foreground/60">The VLAN/device must already be configured on the OpenWrt bridge and carried/tagged correctly on your managed switch. Adding a logical interface here does not create the VLAN or configure switch ports. Do not reuse a device assigned to another ISP. For static-IP or PPPoE service, choose the protocol and enter the settings supplied by your ISP instead of DHCP client.</p>
+                    </div>
+                    <div className="flex items-start justify-between gap-3">
+                        <div>
+                            <h3 className="font-medium">Detected OpenWrt Interfaces</h3>
+                            <p className="text-xs text-foreground/60">Refresh reads the current configuration and runtime state only; it does not change OpenWrt networking.</p>
+                        </div>
+                        <Button size="sm" variant="outline" disabled={wanInterfacesLoading} onClick={() => refreshWanInterfaces(true)}>
+                            {wanInterfacesLoading ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Refresh
+                        </Button>
+                    </div>
+                    {wanInterfacesError && <p className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{wanInterfacesError}</p>}
+                    {!wanInterfacesError && openWrtInterfaces.length === 0 && (
+                        <p className="text-sm text-foreground/60">{wanInterfacesLoading ? "Reading OpenWrt interfaces..." : "No logical interfaces detected yet. Refresh when LibreFi is running on the OpenWrt device."}</p>
+                    )}
+                    {openWrtInterfaces.length > 0 && (
+                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {openWrtInterfaces.map(iface => (
+                                <div key={iface.name} className="flex items-center justify-between gap-2 rounded-md bg-muted/60 px-3 py-2">
+                                    <div className="min-w-0">
+                                        <p className="font-medium text-sm">{iface.name}</p>
+                                        <p className="text-xs text-foreground/50 truncate">{[iface.proto, iface.l3_device || iface.device].filter(Boolean).join(" · ") || "Logical interface"}</p>
+                                    </div>
+                                    <span className={`shrink-0 rounded-md px-2 py-1 text-xs ${iface.status === "Up" ? "bg-green-500/10 text-green-600" : iface.status === "Down" ? "bg-amber-500/10 text-amber-600" : "bg-muted text-foreground/60"}`}>{iface.status}</span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                    {wanInterfacesUpdatedAt && <p className="text-xs text-foreground/50">Last refreshed: {wanInterfacesUpdatedAt}</p>}
+                    <datalist id="openwrt-wan-interface-options">
+                        {openWrtInterfaces.map(iface => <option key={iface.name} value={iface.name} />)}
+                    </datalist>
+                    <p className="text-xs text-foreground/50">Detected interfaces are offered as suggestions in each ISP's logical-interface field. Choose WAN interfaces only; LAN and loopback interfaces may also appear in this list.</p>
+                </div>
                 <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP routing</Label><p className="text-xs text-foreground/50">When enabled and applied, LibreFi manages mwan3 routing. Existing OpenWrt interface, VLAN and firewall configuration is preserved.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
                 <div className="space-y-3">
                     {mwanConfig.isps.map((isp, index) => (
@@ -406,7 +485,7 @@ export default function AdminSettings() {
                             <div className="flex items-center justify-between gap-3"><h3 className="font-medium">ISP {index + 1}</h3><div className="flex items-center gap-2"><Label className="text-xs">Enabled</Label><Switch checked={isp.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, enabled } : item) }))} /><Button size="sm" variant="outline" onClick={() => setMwanConfig(current => ({ ...current, isps: current.isps.filter(item => item.id !== isp.id) }))}>Remove</Button></div></div>
                             <div className="grid gap-3 md:grid-cols-3">
                                 <div className="space-y-1.5"><Label>ISP name</Label><Input maxLength={48} value={isp.name} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, name: e.target.value } : item) }))} /></div>
-                                <div className="space-y-1.5"><Label>OpenWrt logical interface</Label><Input maxLength={15} placeholder="wan / wan2" value={isp.interface} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, interface: e.target.value } : item) }))} /></div>
+                                <div className="space-y-1.5"><Label>OpenWrt logical interface</Label><Input list="openwrt-wan-interface-options" maxLength={15} placeholder="Select or type e.g. wan" value={isp.interface} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, interface: e.target.value } : item) }))} /></div>
                                 <div className="space-y-1.5"><Label>Weight (0–100)</Label><Input type="number" min={0} max={100} step={1} value={isp.weight} disabled={isp.backup_only} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, weight: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : item) }))} /></div>
                             </div>
                             <div className="flex items-center justify-between gap-3"><div><Label>Backup-only ISP</Label><p className="text-xs text-foreground/50">Use this ISP only when all primary ISPs are unhealthy.</p></div><Switch checked={isp.backup_only} onCheckedChange={backup_only => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, backup_only, weight: backup_only ? 0 : item.weight } : item) }))} /></div>

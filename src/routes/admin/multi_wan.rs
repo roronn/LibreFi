@@ -76,7 +76,25 @@ pub fn handle_multi_wan(server: &mut Server) {
             return;
         }
 
-        let config = load_multi_wan_config();
+        let config: MultiWanConfig = match serde_json::from_slice(&req.body) {
+            Ok(value) => value,
+            Err(_) => {
+                res.status = 400;
+                res.body = serde_json::to_vec(&json!({
+                    "error": "Invalid multi-ISP configuration payload"
+                }))
+                .unwrap_or_default();
+                res.content_type = "application/json".to_string();
+                return;
+            }
+        };
+        if let Err(error) = save_multi_wan_config(&config) {
+            res.status = 400;
+            res.body = serde_json::to_vec(&json!({ "error": error })).unwrap_or_default();
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
         match crate::utils::mwan3_apply::apply_multi_wan_config(&config) {
             Ok(result) => {
                 res.status = 200;

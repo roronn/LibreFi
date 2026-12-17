@@ -1,5 +1,5 @@
-use crate::utils::mwan3_config::render_mwan3_config;
 use crate::utils::multi_wan::{validate_multi_wan_config, MultiWanConfig};
+use crate::utils::mwan3_config::render_mwan3_config;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -35,7 +35,12 @@ fn verify_openwrt_interfaces(config: &MultiWanConfig) -> Result<(), String> {
         let output = Command::new("/sbin/uci")
             .args(["-q", "get", &key])
             .output()
-            .map_err(|error| format!("Could not inspect OpenWrt interface '{}': {error}", isp.interface))?;
+            .map_err(|error| {
+                format!(
+                    "Could not inspect OpenWrt interface '{}': {error}",
+                    isp.interface
+                )
+            })?;
         if !output.status.success() {
             return Err(format!(
                 "OpenWrt logical interface '{}' does not exist. Configure it under Network → Interfaces before applying Multi-ISP.",
@@ -48,20 +53,23 @@ fn verify_openwrt_interfaces(config: &MultiWanConfig) -> Result<(), String> {
 
 fn rollback(previous_config: Option<&[u8]>) -> Result<(), String> {
     match previous_config {
-        Some(bytes) => fs::write(MWAN3_CONFIG, bytes)
-            .map_err(|error| format!("Could not restore the previous mwan3 configuration: {error}"))?,
+        Some(bytes) => fs::write(MWAN3_CONFIG, bytes).map_err(|error| {
+            format!("Could not restore the previous mwan3 configuration: {error}")
+        })?,
         None => {
             if Path::new(MWAN3_CONFIG).exists() {
-                fs::remove_file(MWAN3_CONFIG)
-                    .map_err(|error| format!("Could not remove the generated mwan3 configuration: {error}"))?;
+                fs::remove_file(MWAN3_CONFIG).map_err(|error| {
+                    format!("Could not remove the generated mwan3 configuration: {error}")
+                })?;
             }
         }
     }
     command_succeeded("/etc/init.d/mwan3", &["restart"])
         .map(|_| ())
-        .map_err(|error| format!("Previous configuration was restored, but mwan3 restart failed: {error}"))
+        .map_err(|error| {
+            format!("Previous configuration was restored, but mwan3 restart failed: {error}")
+        })
 }
-
 
 #[cfg(not(windows))]
 pub fn install_mwan3_package() -> Result<String, String> {
@@ -69,14 +77,21 @@ pub fn install_mwan3_package() -> Result<String, String> {
         return Ok("mwan3 is already installed.".to_string());
     }
     if !Path::new("/sbin/apk").is_file() && !Path::new("/usr/bin/apk").is_file() {
-        return Err("OpenWrt 25.12 apk package manager was not found. This installer supports OpenWrt 25.12 or newer.".to_string());
+        return Err(
+            "OpenWrt 25.12 apk package manager was not found. This installer supports OpenWrt 25.12 or newer."
+                .to_string(),
+        );
     }
     command_succeeded("apk", &["update"])
         .map_err(|error| format!("Could not refresh OpenWrt package indexes: {error}"))?;
-    command_succeeded("apk", &["add", "mwan3"])
-        .map_err(|error| format!("Could not install the official OpenWrt mwan3 package: {error}"))?;
+    command_succeeded("apk", &["add", "mwan3"]).map_err(|error| {
+        format!("Could not install the official OpenWrt mwan3 package: {error}")
+    })?;
     if !Path::new("/usr/sbin/mwan3").is_file() || !Path::new("/etc/init.d/mwan3").is_file() {
-        return Err("The package manager completed, but the mwan3 executable or service file is missing.".to_string());
+        return Err(
+            "The package manager completed, but the mwan3 executable or service file is missing."
+                .to_string(),
+        );
     }
     Ok("Official OpenWrt mwan3 package installed successfully.".to_string())
 }
@@ -101,21 +116,31 @@ pub fn apply_multi_wan_config(config: &MultiWanConfig) -> Result<Mwan3ApplyResul
         return Ok(Mwan3ApplyResult {
             applied: true,
             backup_path: "Existing mwan3 configuration retained but inactive.".to_string(),
-            message: "Multi-ISP routing disabled. mwan3 has been stopped and disabled at startup.".to_string(),
+            message: "Multi-ISP routing disabled. mwan3 has been stopped and disabled at startup."
+                .to_string(),
         });
     }
+
     let rendered = render_mwan3_config(config)?;
     if !Path::new("/usr/sbin/mwan3").is_file() || !Path::new("/etc/init.d/mwan3").is_file() {
-        return Err("The OpenWrt mwan3 package is not installed. Install the official OpenWrt 25.12 mwan3 package first, then retry.".to_string());
+        return Err(
+            "The OpenWrt mwan3 package is not installed. Install the official OpenWrt 25.12 mwan3 package first, then retry."
+                .to_string(),
+        );
     }
     verify_openwrt_interfaces(config)?;
 
     let previous_config = if Path::new(MWAN3_CONFIG).exists() {
-        Some(fs::read(MWAN3_CONFIG).map_err(|error| format!("Could not back up the current mwan3 configuration: {error}"))?)
+        Some(fs::read(MWAN3_CONFIG).map_err(|error| {
+            format!("Could not back up the current mwan3 configuration: {error}")
+        })?)
     } else {
         None
     };
-    let backup_path = format!("{MWAN3_CONFIG}.before-librefi-{}", crate::utils::db::current_timestamp());
+    let backup_path = format!(
+        "{MWAN3_CONFIG}.before-librefi-{}",
+        crate::utils::db::current_timestamp()
+    );
     if previous_config.is_some() {
         fs::copy(MWAN3_CONFIG, &backup_path)
             .map_err(|error| format!("Could not create mwan3 backup: {error}"))?;
@@ -126,7 +151,9 @@ pub fn apply_multi_wan_config(config: &MultiWanConfig) -> Result<Mwan3ApplyResul
         .map_err(|error| format!("Could not write generated mwan3 configuration: {error}"))?;
     if let Err(error) = fs::rename(&temporary_path, MWAN3_CONFIG) {
         let _ = fs::remove_file(&temporary_path);
-        return Err(format!("Could not install generated mwan3 configuration: {error}"));
+        return Err(format!(
+            "Could not install generated mwan3 configuration: {error}"
+        ));
     }
 
     let apply = command_succeeded("/etc/init.d/mwan3", &["enable"])
@@ -134,8 +161,12 @@ pub fn apply_multi_wan_config(config: &MultiWanConfig) -> Result<Mwan3ApplyResul
     if let Err(error) = apply {
         let rollback_result = rollback(previous_config.as_deref());
         return Err(match rollback_result {
-            Ok(()) => format!("mwan3 apply failed and the previous configuration was restored: {error}"),
-            Err(rollback_error) => format!("mwan3 apply failed: {error}. Rollback also reported: {rollback_error}"),
+            Ok(()) => {
+                format!("mwan3 apply failed and the previous configuration was restored: {error}")
+            }
+            Err(rollback_error) => {
+                format!("mwan3 apply failed: {error}. Rollback also reported: {rollback_error}")
+            }
         });
     }
 
@@ -145,14 +176,22 @@ pub fn apply_multi_wan_config(config: &MultiWanConfig) -> Result<Mwan3ApplyResul
         let detail = status.err().or_else(|| nft_table.err()).unwrap_or_default();
         let rollback_result = rollback(previous_config.as_deref());
         return Err(match rollback_result {
-            Ok(()) => format!("mwan3 did not report an active routing table; previous configuration restored. {detail}"),
-            Err(rollback_error) => format!("mwan3 verification failed: {detail}. Rollback also reported: {rollback_error}"),
+            Ok(()) => format!(
+                "mwan3 did not report an active routing table; previous configuration restored. {detail}"
+            ),
+            Err(rollback_error) => format!(
+                "mwan3 verification failed: {detail}. Rollback also reported: {rollback_error}"
+            ),
         });
     }
 
     Ok(Mwan3ApplyResult {
         applied: true,
-        backup_path: if previous_config.is_some() { backup_path } else { "No previous mwan3 configuration existed.".to_string() },
+        backup_path: if previous_config.is_some() {
+            backup_path
+        } else {
+            "No previous mwan3 configuration existed.".to_string()
+        },
         message: "Multi-ISP configuration applied and mwan3 routing table verified.".to_string(),
     })
 }

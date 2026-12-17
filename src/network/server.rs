@@ -215,7 +215,6 @@ async fn dispatch(
     }
 }
 
-
 /// Returns Some(true/false) when the client IP belongs to a current customer
 /// session. None means no current session uses this IP, allowing the legacy
 /// users-table check to remain available during migration.
@@ -414,7 +413,8 @@ fn handle_request(
                                     let now = std::time::SystemTime::now()
                                         .duration_since(std::time::UNIX_EPOCH)
                                         .unwrap()
-                                        .as_secs() as u32;
+                                        .as_secs()
+                                        as u32;
 
                                     legacy_access = user.expires_on > now && !user.paused;
                                 }
@@ -577,8 +577,12 @@ mod tests {
 
         let txn = db::get_db().begin_write().expect("begin test DB write");
         {
-            let mut table = txn.open_table(db::SESSIONS_TABLE).expect("open sessions table");
-            table.insert(id.as_str(), json.as_str()).expect("insert test session");
+            let mut table = txn
+                .open_table(db::SESSIONS_TABLE)
+                .expect("open sessions table");
+            table
+                .insert(id.as_str(), json.as_str())
+                .expect("insert test session");
         }
         txn.commit().expect("commit test session");
         id
@@ -587,7 +591,9 @@ mod tests {
     fn remove_sessions(ids: &[String]) {
         let txn = db::get_db().begin_write().expect("begin test DB cleanup");
         {
-            let mut table = txn.open_table(db::SESSIONS_TABLE).expect("open sessions table");
+            let mut table = txn
+                .open_table(db::SESSIONS_TABLE)
+                .expect("open sessions table");
             for id in ids {
                 table.remove(id.as_str()).expect("remove test session");
             }
@@ -644,11 +650,7 @@ mod tests {
     fn duplicate_active_sessions_on_one_ip_fail_closed() {
         let (active, now) = active_session();
         assert_eq!(
-            customer_session_access_from_sessions(
-                vec![active.clone(), active],
-                "10.0.0.180",
-                now
-            ),
+            customer_session_access_from_sessions(vec![active.clone(), active], "10.0.0.180", now),
             Some(false)
         );
     }
@@ -666,7 +668,11 @@ mod tests {
     fn customer_session_access_rejects_exhausted_credit() {
         let (mut session, now) = active_session();
         session.remaining_seconds = 1;
-        assert!(!customer_session_is_authorized(&session, "10.0.0.180", now + 2));
+        assert!(!customer_session_is_authorized(
+            &session,
+            "10.0.0.180",
+            now + 2
+        ));
     }
 
     #[test]
@@ -710,8 +716,19 @@ mod tests {
         assert_eq!(legacy_windows.status, 200);
         assert_eq!(legacy_windows.body, b"success\\n");
 
-        for ip in [paused_ip, disconnected_ip, expired_ip, duplicate_ip, unauthenticated_ip] {
-            for path in ["/connecttest.txt", "/ncsi.txt", "/generate_204", "/hotspot-detect.html"] {
+        for ip in [
+            paused_ip,
+            disconnected_ip,
+            expired_ip,
+            duplicate_ip,
+            unauthenticated_ip,
+        ] {
+            for path in [
+                "/connecttest.txt",
+                "/ncsi.txt",
+                "/generate_204",
+                "/hotspot-detect.html",
+            ] {
                 let response = probe(path, ip);
                 assert_eq!(response.status, 302, "expected redirect for {ip} on {path}");
                 assert_eq!(response.body, b"Found");
@@ -722,4 +739,3 @@ mod tests {
         remove_sessions(&ids);
     }
 }
-

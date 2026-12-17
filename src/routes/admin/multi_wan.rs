@@ -68,4 +68,28 @@ pub fn handle_multi_wan(server: &mut Server) {
         res.body = b"{\"ok\":true,\"apply\":\"saved_not_applied\"}".to_vec();
         res.content_type = "application/json".to_string();
     });
+    server.post("/api/admin/multi-wan/apply", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        let config = load_multi_wan_config();
+        match crate::utils::mwan3_apply::apply_multi_wan_config(&config) {
+            Ok(result) => {
+                res.status = 200;
+                res.body = serde_json::to_vec(&result)
+                    .unwrap_or_else(|_| b"{\\"applied\\":true}".to_vec());
+            }
+            Err(error) => {
+                res.status = 400;
+                res.body = serde_json::to_vec(&json!({ "error": error }))
+                    .unwrap_or_else(|_| b"{\\"error\\":\\"Multi-ISP apply failed\\"}".to_vec());
+            }
+        }
+        res.content_type = "application/json".to_string();
+    });
+
 }

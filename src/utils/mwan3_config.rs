@@ -10,7 +10,10 @@ use std::fmt::Write;
 pub fn render_mwan3_config(config: &MultiWanConfig) -> Result<String, String> {
     validate_multi_wan_config(config)?;
     if !config.enabled {
-        return Err("Multi-ISP routing is disabled; refusing to generate an active mwan3 configuration.".to_string());
+        return Err(
+            "Multi-ISP routing is disabled; refusing to generate an active mwan3 configuration."
+                .to_string(),
+        );
     }
 
     let enabled: Vec<_> = config.isps.iter().filter(|isp| isp.enabled).collect();
@@ -19,11 +22,12 @@ pub fn render_mwan3_config(config: &MultiWanConfig) -> Result<String, String> {
     }
 
     let recovery_interval = 10u32;
-    let recovery_checks = config.failback_delay_seconds.div_ceil(recovery_interval).max(1);
+    let recovery_checks = config
+        .failback_delay_seconds
+        .div_ceil(recovery_interval)
+        .max(1);
 
-    let mut output = String::from(
-        "config globals 'globals'\n\toption mmx_mask '0x3F00'\n\n"
-    );
+    let mut output = String::from("config globals 'globals'\n\toption mmx_mask '0x3F00'\n\n");
     let mut members = Vec::new();
 
     for (index, isp) in enabled.iter().enumerate() {
@@ -173,7 +177,6 @@ mod tests {
             ..MultiWanConfig::default()
         };
         assert!(render_mwan3_config(&config).is_ok());
-
     }
 
     #[test]

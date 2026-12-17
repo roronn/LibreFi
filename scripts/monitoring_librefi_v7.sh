@@ -63,11 +63,11 @@ validate_wan_vlan() {
     case " $OPTIONAL_WANS " in
         *" $vlan_id "*) fail "Duplicate optional WAN VLAN ID: $vlan_id." ;;
     esac
-    OPTIONAL_WANS="$OPTIONAL_WANS $vlan_id"
+    OPTIONAL_WANS="$OPTIONAL_WANS $wan_name:$vlan_id"
 }
-validate_wan_vlan WAN3_VLAN "$WAN3_VLAN"
-validate_wan_vlan WAN4_VLAN "$WAN4_VLAN"
-validate_wan_vlan WAN5_VLAN "$WAN5_VLAN"
+validate_wan_vlan wan3 "$WAN3_VLAN"
+validate_wan_vlan wan4 "$WAN4_VLAN"
+validate_wan_vlan wan5 "$WAN5_VLAN"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="/root/monitoring_librefi_v7-backup-$STAMP"
@@ -93,7 +93,8 @@ uci add_list network.br_lan.ports="$UPLINK_DEV"
 for section in vlan1 vlan10 vlan20 vlan30 vlan40; do
     uci -q delete "network.$section" || true
 done
-for vid in $OPTIONAL_WANS; do
+for entry in $OPTIONAL_WANS; do
+    vid="${entry#*:}"
     uci -q delete "network.vlan$vid" || true
 done
 
@@ -102,8 +103,14 @@ uci set network.vlan1.device='br-lan'
 uci set network.vlan1.vlan='1'
 uci add_list network.vlan1.ports="$UPLINK_DEV:u*"
 
-for vid in 10 20 30 40 $OPTIONAL_WANS; do
-    [ -n "$vid" ] || continue
+for vid in 10 20 30 40; do
+    uci set "network.vlan$vid=bridge-vlan"
+    uci set "network.vlan$vid.device=br-lan"
+    uci set "network.vlan$vid.vlan=$vid"
+    uci add_list "network.vlan$vid.ports=$UPLINK_DEV:t"
+done
+for entry in $OPTIONAL_WANS; do
+    vid="${entry#*:}"
     uci set "network.vlan$vid=bridge-vlan"
     uci set "network.vlan$vid.device=br-lan"
     uci set "network.vlan$vid.vlan=$vid"
@@ -130,12 +137,12 @@ uci set network.wan2.proto='dhcp'
 for idx in 3 4 5; do
     uci -q delete "network.wan$idx" || true
 done
-idx=3
-for vid in $OPTIONAL_WANS; do
-    uci set "network.wan$idx=interface"
-    uci set "network.wan$idx.device=br-lan.$vid"
-    uci set "network.wan$idx.proto=dhcp"
-    idx=$((idx + 1))
+for entry in $OPTIONAL_WANS; do
+    wan_name="${entry%%:*}"
+    vid="${entry#*:}"
+    uci set "network.$wan_name=interface"
+    uci set "network.$wan_name.device=br-lan.$vid"
+    uci set "network.$wan_name.proto=dhcp"
 done
 
 # Customer VLAN 30 and Vendo VLAN 40.
@@ -275,10 +282,9 @@ uci set "$WAN_ZONE.mtu_fix=1"
 uci -q delete "$WAN_ZONE.network" || true
 uci add_list "$WAN_ZONE.network=wan"
 uci add_list "$WAN_ZONE.network=wan2"
-idx=3
-for vid in $OPTIONAL_WANS; do
-    uci add_list "$WAN_ZONE.network=wan$idx"
-    idx=$((idx + 1))
+for entry in $OPTIONAL_WANS; do
+    wan_name="${entry%%:*}"
+    uci add_list "$WAN_ZONE.network=$wan_name"
 done
 
 # Separate customer and Vendo zones; neither can initiate traffic to the other.
@@ -376,10 +382,10 @@ echo "Management/LuCI: http://$MGMT_IP:$LUCI_PORT/cgi-bin/luci"
 echo "Customer gateway/portal: http://$CUSTOMER_IP"
 echo "Vendo gateway: $VENDO_IP"
 echo "WAN 1: VLAN 10 (DHCP); WAN 2: VLAN 20 (DHCP, optional)"
-idx=3
-for vid in $OPTIONAL_WANS; do
-    echo "WAN $idx: VLAN $vid (DHCP, optional)"
-    idx=$((idx + 1))
+for entry in $OPTIONAL_WANS; do
+    wan_name="${entry%%:*}"
+    vid="${entry#*:}"
+    echo "$wan_name: VLAN $vid (DHCP, optional)"
 done
 echo "Customer: VLAN 30; Vendo: VLAN 40"
 echo "DNS listener: port $DNS_PORT; upstream: 1.1.1.1 and 8.8.8.8"

@@ -10,7 +10,10 @@ use std::fmt::Write;
 pub fn render_mwan3_config(config: &MultiWanConfig) -> Result<String, String> {
     validate_multi_wan_config(config)?;
     if !config.enabled {
-        return Err("Multi-ISP routing is disabled; refusing to generate an active mwan3 configuration.".to_string());
+        return Err(
+            "Multi-ISP routing is disabled; refusing to generate an active mwan3 configuration."
+                .to_string(),
+        );
     }
 
     let enabled: Vec<_> = config.isps.iter().filter(|isp| isp.enabled).collect();
@@ -19,11 +22,12 @@ pub fn render_mwan3_config(config: &MultiWanConfig) -> Result<String, String> {
     }
 
     let recovery_interval = 10u32;
-    let recovery_checks = config.failback_delay_seconds.div_ceil(recovery_interval).max(1);
+    let recovery_checks = config
+        .failback_delay_seconds
+        .div_ceil(recovery_interval)
+        .max(1);
 
-    let mut output = String::from(
-        "config globals 'globals'\n\toption mmx_mask '0x3F00'\n\n"
-    );
+    let mut output = String::from("config globals 'globals'\n\toption mmx_mask '0x3F00'\n\n");
     let mut members = Vec::new();
 
     for (index, isp) in enabled.iter().enumerate() {
@@ -62,6 +66,20 @@ pub fn render_mwan3_config(config: &MultiWanConfig) -> Result<String, String> {
         writeln!(output, "\tlist use_member '{}'", member).unwrap();
     }
     output.push_str("\toption last_resort 'unreachable'\n\n");
+    // Keep LibreFi's captive portal, management LAN, AP and vendo subnets
+    // on their directly connected routes instead of sending them through mwan3.
+    for (name, subnet) in [
+        ("local_10", "10.0.0.0/8"),
+        ("local_172", "172.16.0.0/12"),
+        ("local_192", "192.168.0.0/16"),
+        ("loopback", "127.0.0.0/8"),
+        ("link_local", "169.254.0.0/16"),
+    ] {
+        writeln!(output, "config rule '{}'", name).unwrap();
+        writeln!(output, "\toption dest_ip '{}'", subnet).unwrap();
+        output.push_str("\toption use_policy 'default'\n\toption family 'ipv4'\n\n");
+    }
+
     output.push_str("config rule 'default_rule_v4'\n");
     output.push_str("\toption enabled '1'\n");
     output.push_str("\toption dest_ip '0.0.0.0/0'\n");
@@ -159,7 +177,6 @@ mod tests {
             ..MultiWanConfig::default()
         };
         assert!(render_mwan3_config(&config).is_ok());
-
     }
 
     #[test]

@@ -61,7 +61,20 @@ jobs:
           rustup component add rustfmt --toolchain nightly
 
       - name: Check Rust formatting
-        run: rustfmt --check src/routes/init.rs
+        run: rustfmt --check src/routes/init.rs src/routes/admin/multi_wan.rs src/utils/mwan3_runtime.rs src/utils/mwan3_config.rs src/utils/mwan3_apply.rs
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+          cache-dependency-path: librefi-reactjs/package-lock.json
+
+      - name: Build Admin frontend
+        working-directory: librefi-reactjs
+        run: |
+          npm ci
+          npm run build
 
       - name: Compile application
         run: cargo check --locked

@@ -27,6 +27,8 @@ export default function AdminSettings() {
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; routing_rules_present: boolean; interfaces_status: string; message: string } | null>(null);
     const [mwanConfig, setMwanConfig] = useState<{ enabled: boolean; isps: { id: string; name: string; interface: string; enabled: boolean; weight: number; backup_only: boolean }[]; failback_delay_seconds: number }>({ enabled: false, isps: [], failback_delay_seconds: 300 });
     const [mwanConfigBusy, setMwanConfigBusy] = useState(false);
+    const [mwanApplyBusy, setMwanApplyBusy] = useState(false);
+    const [mwanInstallBusy, setMwanInstallBusy] = useState(false);
 
 
     const [loadingQos, setLoadingQos] = useState(false);
@@ -125,10 +127,12 @@ export default function AdminSettings() {
     }
 
     function addMwanIsp() {
-        if (mwanConfig.isps.length >= 2) return;
-        const id = ["isp1", "isp2"].find(candidate => !mwanConfig.isps.some(isp => isp.id === candidate)) || "isp1";
-        const number = id === "isp1" ? 1 : 2;
-        const iface = mwanConfig.isps.some(isp => isp.interface === "wan") ? "wan2" : "wan";
+        if (mwanConfig.isps.length >= 16) return;
+        let number = 1;
+        while (mwanConfig.isps.some(isp => isp.id === `isp${number}`)) number += 1;
+        const id = `isp${number}`;
+        const candidates = ["wan", ...Array.from({ length: 15 }, (_, index) => `wan${index + 2}`)];
+        const iface = candidates.find(candidate => !mwanConfig.isps.some(isp => isp.interface === candidate)) || "";
         setMwanConfig(current => ({ ...current, isps: [...current.isps, { id, name: `ISP ${number}`, interface: iface, enabled: true, weight: 1, backup_only: false }] }));
     }
 
@@ -138,11 +142,60 @@ export default function AdminSettings() {
             const response = await fetch("/api/admin/multi-wan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mwanConfig) });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.error || "Unable to save ISP settings.");
-            toast.success("ISP reference settings saved", { position: "top-center", description: "LibreFi will use the selected WAN interfaces for captive-portal NAT. OpenWrt mwan3 routing must be configured manually." });
+            toast.success("ISP settings saved", { position: "top-center", description: "Settings are saved in LibreFi. Select Apply Multi-ISP to activate OpenWrt routing." });
             await loadMwanConfig();
         } catch (error) {
             toast.error("Could not save ISP settings", { position: "top-center", description: error instanceof Error ? error.message : "Unable to save ISP settings." });
         } finally { setMwanConfigBusy(false); }
+    }
+
+
+
+    async function installMwanPackage() {
+        setMwanInstallBusy(true);
+        try {
+            const response = await fetch("/api/admin/multi-wan/install", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: "{}"
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to install mwan3.");
+            toast.success("mwan3 installed", { position: "top-center", description: data.message || "OpenWrt mwan3 package installed." });
+            await refreshMwanStatus();
+        } catch (error) {
+            toast.error("mwan3 installation failed", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Unable to install mwan3."
+            });
+        } finally {
+            setMwanInstallBusy(false);
+        }
+    }
+
+    async function applyMwanConfig() {
+        setMwanApplyBusy(true);
+        try {
+            const response = await fetch("/api/admin/multi-wan/apply", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(mwanConfig)
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to apply Multi-ISP routing.");
+            toast.success("Multi-ISP routing applied", {
+                position: "top-center",
+                description: data.message || "OpenWrt mwan3 configuration applied and verified."
+            });
+            await refreshMwanStatus();
+        } catch (error) {
+            toast.error("Multi-ISP apply failed", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Unable to apply Multi-ISP routing."
+            });
+        } finally {
+            setMwanApplyBusy(false);
+        }
     }
 
     const primaryWeightTotal = mwanConfig.isps.filter(isp => isp.enabled && !isp.backup_only && isp.weight > 0).reduce((total, isp) => total + isp.weight, 0);
@@ -345,8 +398,8 @@ export default function AdminSettings() {
                 <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. Restart LibreFi after restore so runtime session state reloads. The current USB's backup files are not overwritten by restore.</p>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
-                <div><h2 className="text-lg font-semibold">Multi-ISP Reference Settings</h2><p className="text-sm text-foreground/60">Record up to two OpenWrt logical WAN interfaces and reference weights/failback settings. Configure VLANs, DHCP WAN interfaces, firewall/NAT, mwan3 policies, weights, and failover manually in OpenWrt. LibreFi only reads mwan3 status and does not change routing.</p></div>
-                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP reference profile</Label><p className="text-xs text-foreground/50">Reference only. This does not change OpenWrt routing, firewall, or NAT.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
+                <div><h2 className="text-lg font-semibold">Multi-ISP</h2><p className="text-sm text-foreground/60">Configure up to two existing OpenWrt WAN interfaces. LibreFi generates and applies mwan3 load-balancing and failover policies. WAN interfaces, VLANs, DHCP and firewall zones must already exist in OpenWrt.</p></div>
+                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP reference profile</Label><p className="text-xs text-foreground/50">When enabled and applied, LibreFi manages mwan3 routing. Existing OpenWrt interface, VLAN and firewall configuration is preserved.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
                 <div className="space-y-3">
                     {mwanConfig.isps.map((isp, index) => (
                         <div key={isp.id} className="rounded-lg border border-border p-4 space-y-3">
@@ -356,17 +409,17 @@ export default function AdminSettings() {
                                 <div className="space-y-1.5"><Label>OpenWrt logical interface</Label><Input maxLength={15} placeholder="wan / wan2" value={isp.interface} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, interface: e.target.value } : item) }))} /></div>
                                 <div className="space-y-1.5"><Label>Weight (0–100)</Label><Input type="number" min={0} max={100} step={1} value={isp.weight} disabled={isp.backup_only} onChange={e => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, weight: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } : item) }))} /></div>
                             </div>
-                            <div className="flex items-center justify-between gap-3"><div><Label>Backup-only ISP</Label><p className="text-xs text-foreground/50">Reference only: configure this ISP as backup-only in OpenWrt mwan3.</p></div><Switch checked={isp.backup_only} onCheckedChange={backup_only => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, backup_only, weight: backup_only ? 0 : item.weight } : item) }))} /></div>
-                            {!isp.backup_only && isp.enabled && isp.weight > 0 && <p className="text-xs text-foreground/60">Reference share: {primaryShares.find(item => item.id === isp.id)?.percent.toFixed(1) ?? "0.0"}% for manual mwan3 configuration.</p>}
+                            <div className="flex items-center justify-between gap-3"><div><Label>Backup-only ISP</Label><p className="text-xs text-foreground/50">Use this ISP only when all primary ISPs are unhealthy.</p></div><Switch checked={isp.backup_only} onCheckedChange={backup_only => setMwanConfig(current => ({ ...current, isps: current.isps.map(item => item.id === isp.id ? { ...item, backup_only, weight: backup_only ? 0 : item.weight } : item) }))} /></div>
+                            {!isp.backup_only && isp.enabled && isp.weight > 0 && <p className="text-xs text-foreground/60">Connection distribution: {primaryShares.find(item => item.id === isp.id)?.percent.toFixed(1) ?? "0.0"}% of new connections when all weighted ISPs are healthy.</p>}
                         </div>
                     ))}
-                    {mwanConfig.isps.length < 2 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
+                    {mwanConfig.isps.length < 16 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
                     {mwanConfig.isps.length === 0 && <p className="text-sm text-foreground/60">No ISP entries configured.</p>}
                 </div>
-                <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">Reference only; set the matching failback delay in your manual OpenWrt mwan3 configuration.</p></div>
+                <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">Wait this long after recovery checks succeed before returning a recovered ISP to service.</p></div>
                 {mwanConfig.enabled && primaryWeightTotal === 0 && <p className="text-sm text-destructive">At least one enabled primary ISP must have a weight greater than zero.</p>}
                 {mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1 && <p className="text-sm text-destructive">Only one backup-only ISP is supported.</p>}
-                <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={mwanConfigBusy} onClick={loadMwanConfig}>Reload Saved Settings</Button><Button disabled={mwanConfigBusy || (mwanConfig.enabled && primaryWeightTotal === 0) || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={saveMwanConfig}>{mwanConfigBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save ISP Settings</Button></div>
+                <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={mwanConfigBusy} onClick={loadMwanConfig}>Reload Saved Settings</Button><Button disabled={mwanConfigBusy || mwanApplyBusy || mwanInstallBusy || (mwanConfig.enabled && primaryWeightTotal === 0) || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={saveMwanConfig}>{mwanConfigBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save ISP Settings</Button><Button disabled={mwanConfigBusy || mwanApplyBusy || mwanInstallBusy || (mwanConfig.enabled && primaryWeightTotal === 0) || mwanConfig.isps.filter(isp => isp.enabled && isp.backup_only).length > 1} onClick={applyMwanConfig}>{mwanApplyBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Apply Multi-ISP</Button></div>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-3">
                 <div className="flex items-center justify-between gap-3">
@@ -375,7 +428,7 @@ export default function AdminSettings() {
                         <p className="text-sm text-foreground/60">Read-only detection of the manually installed and configured OpenWrt mwan3 service.</p>
                     </div>
                     <div className="flex items-center gap-2">
-                        <Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
+                        {!mwanStatus?.installed && <Button size="sm" disabled={mwanInstallBusy} onClick={installMwanPackage}>{mwanInstallBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Install mwan3</Button>}<Button size="sm" variant="outline" onClick={refreshMwanStatus}>Refresh</Button>
                     </div>
                 </div>
                 {mwanStatus ? (

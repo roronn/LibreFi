@@ -29,6 +29,7 @@ WAN3_VLAN="${WAN3_VLAN:-}"
 WAN4_VLAN="${WAN4_VLAN:-}"
 WAN5_VLAN="${WAN5_VLAN:-}"
 OPTIONAL_WANS=""
+OPTIONAL_WAN_VLANS=""
 
 fail() {
     echo "ERROR: $*" >&2
@@ -60,9 +61,10 @@ validate_wan_vlan() {
     case "$vlan_id" in
         1|10|20|30|40) fail "$wan_name VLAN $vlan_id is reserved by the existing LibreFi layout." ;;
     esac
-    case " $OPTIONAL_WANS " in
+    case " $OPTIONAL_WAN_VLANS " in
         *" $vlan_id "*) fail "Duplicate optional WAN VLAN ID: $vlan_id." ;;
     esac
+    OPTIONAL_WAN_VLANS="$OPTIONAL_WAN_VLANS $vlan_id"
     OPTIONAL_WANS="$OPTIONAL_WANS $wan_name:$vlan_id"
 }
 validate_wan_vlan wan3 "$WAN3_VLAN"
@@ -135,6 +137,16 @@ uci set network.wan2.proto='dhcp'
 # Clear stale optional WAN interfaces, then create only those explicitly mapped
 # to VLANs supplied by the installer/operator.
 for idx in 3 4 5; do
+    old_device="$(uci -q get "network.wan$idx.device" 2>/dev/null || true)"
+    case "$old_device" in
+        br-lan.*)
+            old_vid="${old_device#br-lan.}"
+            case "$old_vid" in
+                ''|*[!0-9]*|1|10|20|30|40) ;;
+                *) uci -q delete "network.vlan$old_vid" || true ;;
+            esac
+            ;;
+    esac
     uci -q delete "network.wan$idx" || true
 done
 for entry in $OPTIONAL_WANS; do

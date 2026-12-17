@@ -126,8 +126,7 @@ pub fn handle_multi_wan(server: &mut Server) {
             }
             Err(error) => {
                 res.status = 400;
-                res.body = serde_json::to_vec(&json!({ "error": error }))
-                    .unwrap_or_default();
+                res.body = serde_json::to_vec(&json!({ "error": error })).unwrap_or_default();
             }
         }
         res.content_type = "application/json".to_string();

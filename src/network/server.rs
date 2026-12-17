@@ -391,37 +391,43 @@ fn handle_request(
 
     let is_cpd = captive_paths.iter().any(|cp_path| path.contains(cp_path));
 
-    // New customer sessions are keyed by browser/device identity and store
-    // their current gateway IP in SESSIONS_TABLE. Check that source first;
-    // the legacy users table is only a fallback for older records.
-    let mut has_access = match active_customer_session_access_for_ip(&req.ip) {
-        Some(access) => access,
-        None => {
-            let mut legacy_access = false;
+    // Only captive-portal probes need authorization checks. Avoid scanning
+    // customer sessions for ordinary frontend assets and API-independent files.
+    let has_access = if is_cpd {
+        // New customer sessions are keyed by browser/device identity and store
+        // their current gateway IP in SESSIONS_TABLE. Check that source first;
+        // the legacy users table is only a fallback for older records.
+        match active_customer_session_access_for_ip(&req.ip) {
+            Some(access) => access,
+            None => {
+                let mut legacy_access = false;
 
-            if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
-                let db = crate::utils::db::get_db();
+                if let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) {
+                    let db = crate::utils::db::get_db();
 
-                if let Ok(read_txn) = db.begin_read() {
-                    if let Ok(table) = read_txn.open_table(crate::utils::db::USERS_TABLE) {
-                        if let Ok(Some(record)) = table.get(mac.as_str()) {
-                            if let Ok(user) =
-                                serde_json::from_str::<crate::utils::db::User>(record.value())
-                            {
-                                let now = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .unwrap()
-                                    .as_secs() as u32;
+                    if let Ok(read_txn) = db.begin_read() {
+                        if let Ok(table) = read_txn.open_table(crate::utils::db::USERS_TABLE) {
+                            if let Ok(Some(record)) = table.get(mac.as_str()) {
+                                if let Ok(user) =
+                                    serde_json::from_str::<crate::utils::db::User>(record.value())
+                                {
+                                    let now = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .unwrap()
+                                        .as_secs() as u32;
 
-                                legacy_access = user.expires_on > now && !user.paused;
+                                    legacy_access = user.expires_on > now && !user.paused;
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            legacy_access
+                legacy_access
+            }
         }
+    } else {
+        false
     };
 
     let mut handled_cpd = false;
@@ -540,15 +546,64 @@ fn simple_response(status: StatusCode, body: Vec<u8>) -> AxumResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::{customer_session_access_from_sessions, customer_session_is_authorized};
-    use crate::utils::db::Session;
+    use super::{
+        RouteTable, customer_session_access_from_sessions, customer_session_is_authorized,
+        handle_request,
+    };
+    use crate::utils::db::{self, Session};
+    use redb::ReadableDatabase;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    static SERVER_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn active_session() -> (Session, u64) {
-        let now = crate::utils::db::current_timestamp();
+        let now = db::current_timestamp();
         let mut session = Session::new(String::new(), "10.0.0.180".to_string(), now);
         session.remaining_seconds = 300;
         session.last_accounted_at = now;
         (session, now)
+    }
+
+    fn persist_session(ip: &str, paused: bool, wifi_connected: bool, remaining: u64) -> String {
+        db::init_test_db_once();
+        let id = db::generate_secure_id().expect("test session ID");
+        let now = db::current_timestamp();
+        let mut session = Session::new(String::new(), ip.to_string(), now);
+        session.remaining_seconds = remaining;
+        session.last_accounted_at = now;
+        session.paused = paused;
+        session.wifi_connected = wifi_connected;
+        let json = serde_json::to_string(&session).expect("serialize test session");
+
+        let txn = db::get_db().begin_write().expect("begin test DB write");
+        {
+            let mut table = txn.open_table(db::SESSIONS_TABLE).expect("open sessions table");
+            table.insert(id.as_str(), json.as_str()).expect("insert test session");
+        }
+        txn.commit().expect("commit test session");
+        id
+    }
+
+    fn remove_sessions(ids: &[String]) {
+        let txn = db::get_db().begin_write().expect("begin test DB cleanup");
+        {
+            let mut table = txn.open_table(db::SESSIONS_TABLE).expect("open sessions table");
+            for id in ids {
+                table.remove(id.as_str()).expect("remove test session");
+            }
+        }
+        txn.commit().expect("commit test cleanup");
+    }
+
+    fn probe(path: &str, ip: &str) -> super::Response {
+        let routes = RouteTable {
+            get_routes: HashMap::new(),
+            post_routes: HashMap::new(),
+            put_routes: HashMap::new(),
+            delete_routes: HashMap::new(),
+        };
+        handle_request(&routes, "get", path, "", ip, Vec::new(), &HashMap::new())
     }
 
     #[test]
@@ -581,11 +636,7 @@ mod tests {
         stale.paused = true;
 
         assert_eq!(
-            customer_session_access_from_sessions(
-                vec![stale, active],
-                "10.0.0.180",
-                now
-            ),
+            customer_session_access_from_sessions(vec![stale, active], "10.0.0.180", now),
             Some(true)
         );
     }
@@ -617,6 +668,50 @@ mod tests {
         let (mut session, now) = active_session();
         session.remaining_seconds = 1;
         assert!(!customer_session_is_authorized(&session, "10.0.0.180", now + 2));
+    }
+
+    #[test]
+    fn captive_probe_http_responses_match_customer_session_state() {
+        let _guard = SERVER_TEST_LOCK.lock().unwrap();
+        db::init_test_db_once();
+
+        let active_ip = "198.51.100.10";
+        let paused_ip = "198.51.100.11";
+        let disconnected_ip = "198.51.100.12";
+        let expired_ip = "198.51.100.13";
+        let duplicate_ip = "198.51.100.14";
+        let unauthenticated_ip = "198.51.100.15";
+
+        let mut ids = vec![
+            persist_session(active_ip, false, true, 300),
+            persist_session(paused_ip, true, true, 300),
+            persist_session(disconnected_ip, false, false, 300),
+            persist_session(expired_ip, false, true, 0),
+            persist_session(duplicate_ip, false, true, 300),
+            persist_session(duplicate_ip, false, true, 300),
+        ];
+
+        let windows = probe("/connecttest.txt", active_ip);
+        assert_eq!(windows.status, 200);
+        assert_eq!(windows.body, b"Microsoft Connect Test");
+
+        let ncsi = probe("/ncsi.txt", active_ip);
+        assert_eq!(ncsi.status, 200);
+        assert_eq!(ncsi.body, b"Microsoft NCSI");
+
+        let android = probe("/generate_204", active_ip);
+        assert_eq!(android.status, 204);
+        assert!(android.body.is_empty());
+
+        for ip in [paused_ip, disconnected_ip, expired_ip, duplicate_ip, unauthenticated_ip] {
+            let response = probe("/connecttest.txt", ip);
+            assert_eq!(response.status, 302, "expected redirect for {ip}");
+            assert_eq!(response.body, b"Found");
+            assert!(response.headers.contains_key("Location"));
+        }
+
+        remove_sessions(&ids);
+        ids.clear();
     }
 }
 

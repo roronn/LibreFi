@@ -127,10 +127,11 @@ export default function AdminSettings() {
     }
 
     function addMwanIsp() {
-        if (mwanConfig.isps.length >= 2) return;
-        const id = ["isp1", "isp2"].find(candidate => !mwanConfig.isps.some(isp => isp.id === candidate)) || "isp1";
-        const number = id === "isp1" ? 1 : 2;
-        const iface = mwanConfig.isps.some(isp => isp.interface === "wan") ? "wan2" : "wan";
+        if (mwanConfig.isps.length >= 16) return;
+        const number = mwanConfig.isps.length + 1;
+        const id = `isp${number}`;
+        const candidates = ["wan", ...Array.from({ length: 15 }, (_, index) => `wan${index + 2}`)];
+        const iface = candidates.find(candidate => !mwanConfig.isps.some(isp => isp.interface === candidate)) || "";
         setMwanConfig(current => ({ ...current, isps: [...current.isps, { id, name: `ISP ${number}`, interface: iface, enabled: true, weight: 1, backup_only: false }] }));
     }
 
@@ -411,7 +412,7 @@ export default function AdminSettings() {
                             {!isp.backup_only && isp.enabled && isp.weight > 0 && <p className="text-xs text-foreground/60">Connection distribution: {primaryShares.find(item => item.id === isp.id)?.percent.toFixed(1) ?? "0.0"}% of new connections when all weighted ISPs are healthy.</p>}
                         </div>
                     ))}
-                    {mwanConfig.isps.length < 2 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
+                    {mwanConfig.isps.length < 16 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
                     {mwanConfig.isps.length === 0 && <p className="text-sm text-foreground/60">No ISP entries configured.</p>}
                 </div>
                 <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">Wait this long after recovery checks succeed before returning a recovered ISP to service.</p></div>

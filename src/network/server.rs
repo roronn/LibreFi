@@ -714,7 +714,7 @@ mod tests {
 
         let legacy_windows = probe("/success.txt", active_ip);
         assert_eq!(legacy_windows.status, 200);
-        assert_eq!(legacy_windows.body, b"success\\n");
+        assert_eq!(legacy_windows.body, b"success\n");
 
         for ip in [
             paused_ip,

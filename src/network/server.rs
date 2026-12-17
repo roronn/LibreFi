@@ -702,11 +702,21 @@ mod tests {
         assert_eq!(android.status, 204);
         assert!(android.body.is_empty());
 
+        let apple = probe("/hotspot-detect.html", active_ip);
+        assert_eq!(apple.status, 200);
+        assert!(String::from_utf8_lossy(&apple.body).contains("Success"));
+
+        let legacy_windows = probe("/success.txt", active_ip);
+        assert_eq!(legacy_windows.status, 200);
+        assert_eq!(legacy_windows.body, b"success\\n");
+
         for ip in [paused_ip, disconnected_ip, expired_ip, duplicate_ip, unauthenticated_ip] {
-            let response = probe("/connecttest.txt", ip);
-            assert_eq!(response.status, 302, "expected redirect for {ip}");
-            assert_eq!(response.body, b"Found");
-            assert!(response.headers.contains_key("Location"));
+            for path in ["/connecttest.txt", "/ncsi.txt", "/generate_204", "/hotspot-detect.html"] {
+                let response = probe(path, ip);
+                assert_eq!(response.status, 302, "expected redirect for {ip} on {path}");
+                assert_eq!(response.body, b"Found");
+                assert!(response.headers.contains_key("Location"));
+            }
         }
 
         remove_sessions(&ids);

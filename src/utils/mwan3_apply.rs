@@ -91,6 +91,19 @@ pub fn install_mwan3_package() -> Result<String, String> {
 #[cfg(not(windows))]
 pub fn apply_multi_wan_config(config: &MultiWanConfig) -> Result<Mwan3ApplyResult, String> {
     validate_multi_wan_config(config)?;
+    if !config.enabled {
+        if Path::new("/etc/init.d/mwan3").is_file() {
+            command_succeeded("/etc/init.d/mwan3", &["stop"])
+                .map_err(|error| format!("Could not stop mwan3: {error}"))?;
+            command_succeeded("/etc/init.d/mwan3", &["disable"])
+                .map_err(|error| format!("Could not disable mwan3 at startup: {error}"))?;
+        }
+        return Ok(Mwan3ApplyResult {
+            applied: true,
+            backup_path: "Existing mwan3 configuration retained but inactive.".to_string(),
+            message: "Multi-ISP routing disabled. mwan3 has been stopped and disabled at startup.".to_string(),
+        });
+    }
     let rendered = render_mwan3_config(config)?;
     if !Path::new("/usr/sbin/mwan3").is_file() || !Path::new("/etc/init.d/mwan3").is_file() {
         return Err("The OpenWrt mwan3 package is not installed. Install the official OpenWrt 25.12 mwan3 package first, then retry.".to_string());

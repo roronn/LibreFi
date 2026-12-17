@@ -14,7 +14,10 @@ pub struct Mwan3RuntimeStatus {
 
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
     let output = Command::new(program).args(args).output().ok()?;
-    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn has_mwan3_nft_table(rules: &str) -> bool {
@@ -49,8 +52,8 @@ pub fn runtime_status() -> Mwan3RuntimeStatus {
     let init_present = Path::new("/etc/init.d/mwan3").is_file();
     let installed = binary_present && init_present;
 
-    let service_enabled = Path::new("/etc/rc.d/S20mwan3").exists()
-        || Path::new("/etc/rc.d/S19mwan3").exists();
+    let service_enabled =
+        Path::new("/etc/rc.d/S20mwan3").exists() || Path::new("/etc/rc.d/S19mwan3").exists();
 
     let rules_present = routing_rules_present();
     let interfaces_status = if installed {
@@ -90,13 +93,17 @@ mod tests {
 
     #[test]
     fn detects_openwrt_25_12_nftables_table() {
-        assert!(has_mwan3_nft_table("table inet mwan3 {\n\tchain prerouting {\n}"));
+        assert!(has_mwan3_nft_table(
+            "table inet mwan3 {\n\tchain prerouting {\n}"
+        ));
         assert!(!has_mwan3_nft_table("table inet fw4 {\n}"));
     }
 
     #[test]
     fn detects_legacy_mwan3_mangle_rules() {
-        assert!(has_mwan3_iptables_rules("-N mwan3_hook\n-A PREROUTING -j mwan3_hook"));
+        assert!(has_mwan3_iptables_rules(
+            "-N mwan3_hook\n-A PREROUTING -j mwan3_hook"
+        ));
         assert!(!has_mwan3_iptables_rules("-N INPUT\n-A INPUT -j ACCEPT"));
     }
 
@@ -104,9 +111,7 @@ mod tests {
     fn runtime_status_is_safe_when_openwrt_tools_are_missing() {
         // The function must return a status object even on development systems.
         let status = runtime_status();
-        if !Path::new("/usr/sbin/mwan3").is_file()
-            || !Path::new("/etc/init.d/mwan3").is_file()
-        {
+        if !Path::new("/usr/sbin/mwan3").is_file() || !Path::new("/etc/init.d/mwan3").is_file() {
             assert!(!status.installed);
             assert!(!status.running);
         }

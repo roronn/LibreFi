@@ -8,10 +8,13 @@
 #
 # Defaults match the LibreFi mini-PC layout. Override UPLINK_DEV if needed:
 #   UPLINK_DEV=eth0 sh monitoring_librefi_v7.sh
+# Optional additional DHCP WANs (leave unset until matching switch VLANs exist):
+#   WAN3_VLAN=50 WAN4_VLAN=60 WAN5_VLAN=70 sh monitoring_librefi_v7.sh
+# WAN3_VLAN/WAN4_VLAN/WAN5_VLAN must be unique VLAN IDs not used by 1/10/20/30/40.
 #
 # This provisions OpenWrt only. It does not install the LibreFi executable,
-# configure the managed switch, or configure mwan3. wan2 is created but may
-# remain down until a second ISP is connected.
+# configure the managed switch, or configure mwan3. WAN2-5 may remain down
+# until their corresponding ISP links and switch VLANs are connected.
 
 set -eu
 
@@ -22,6 +25,10 @@ VENDO_IP="10.40.0.1"
 NETMASK="255.255.255.0"
 LUCI_PORT="8081"
 DNS_PORT="5353"
+WAN3_VLAN="${WAN3_VLAN:-}"
+WAN4_VLAN="${WAN4_VLAN:-}"
+WAN5_VLAN="${WAN5_VLAN:-}"
+OPTIONAL_WANS=""
 
 fail() {
     echo "ERROR: $*" >&2
@@ -38,6 +45,29 @@ command -v ip >/dev/null 2>&1 || fail "ip command is missing."
 [ -x /etc/init.d/dnsmasq ] || fail "dnsmasq service is missing."
 [ -x /etc/init.d/firewall ] || fail "firewall service is missing."
 ip link show dev "$UPLINK_DEV" >/dev/null 2>&1 || fail "Uplink device '$UPLINK_DEV' was not found."
+
+# Additional WANs are opt-in. Do not invent VLAN IDs or alter the existing
+# switch layout when only ISP1/ISP2 are physically connected.
+validate_wan_vlan() {
+    wan_name="$1"
+    vlan_id="$2"
+    [ -n "$vlan_id" ] || return 0
+    case "$vlan_id" in
+        *[!0-9]*) fail "$wan_name must be a numeric VLAN ID." ;;
+    esac
+    [ "$vlan_id" -ge 2 ] 2>/dev/null && [ "$vlan_id" -le 4094 ] 2>/dev/null ||
+        fail "$wan_name VLAN ID must be between 2 and 4094."
+    case "$vlan_id" in
+        1|10|20|30|40) fail "$wan_name VLAN $vlan_id is reserved by the existing LibreFi layout." ;;
+    esac
+    case " $OPTIONAL_WANS " in
+        *" $vlan_id "*) fail "Duplicate optional WAN VLAN ID: $vlan_id." ;;
+    esac
+    OPTIONAL_WANS="$OPTIONAL_WANS $vlan_id"
+}
+validate_wan_vlan WAN3_VLAN "$WAN3_VLAN"
+validate_wan_vlan WAN4_VLAN "$WAN4_VLAN"
+validate_wan_vlan WAN5_VLAN "$WAN5_VLAN"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="/root/monitoring_librefi_v7-backup-$STAMP"
@@ -63,13 +93,17 @@ uci add_list network.br_lan.ports="$UPLINK_DEV"
 for section in vlan1 vlan10 vlan20 vlan30 vlan40; do
     uci -q delete "network.$section" || true
 done
+for vid in $OPTIONAL_WANS; do
+    uci -q delete "network.vlan$vid" || true
+done
 
 uci set network.vlan1='bridge-vlan'
 uci set network.vlan1.device='br-lan'
 uci set network.vlan1.vlan='1'
 uci add_list network.vlan1.ports="$UPLINK_DEV:u*"
 
-for vid in 10 20 30 40; do
+for vid in 10 20 30 40 $OPTIONAL_WANS; do
+    [ -n "$vid" ] || continue
     uci set "network.vlan$vid=bridge-vlan"
     uci set "network.vlan$vid.device=br-lan"
     uci set "network.vlan$vid.vlan=$vid"
@@ -90,6 +124,19 @@ uci set network.wan.proto='dhcp'
 uci set network.wan2='interface'
 uci set network.wan2.device='br-lan.20'
 uci set network.wan2.proto='dhcp'
+
+# Clear stale optional WAN interfaces, then create only those explicitly mapped
+# to VLANs supplied by the installer/operator.
+for idx in 3 4 5; do
+    uci -q delete "network.wan$idx" || true
+done
+idx=3
+for vid in $OPTIONAL_WANS; do
+    uci set "network.wan$idx=interface"
+    uci set "network.wan$idx.device=br-lan.$vid"
+    uci set "network.wan$idx.proto=dhcp"
+    idx=$((idx + 1))
+done
 
 # Customer VLAN 30 and Vendo VLAN 40.
 uci set network.lan30='interface'
@@ -228,6 +275,11 @@ uci set "$WAN_ZONE.mtu_fix=1"
 uci -q delete "$WAN_ZONE.network" || true
 uci add_list "$WAN_ZONE.network=wan"
 uci add_list "$WAN_ZONE.network=wan2"
+idx=3
+for vid in $OPTIONAL_WANS; do
+    uci add_list "$WAN_ZONE.network=wan$idx"
+    idx=$((idx + 1))
+done
 
 # Separate customer and Vendo zones; neither can initiate traffic to the other.
 uci -q delete firewall.customer || true
@@ -324,10 +376,18 @@ echo "Management/LuCI: http://$MGMT_IP:$LUCI_PORT/cgi-bin/luci"
 echo "Customer gateway/portal: http://$CUSTOMER_IP"
 echo "Vendo gateway: $VENDO_IP"
 echo "WAN 1: VLAN 10 (DHCP); WAN 2: VLAN 20 (DHCP, optional)"
+idx=3
+for vid in $OPTIONAL_WANS; do
+    echo "WAN $idx: VLAN $vid (DHCP, optional)"
+    idx=$((idx + 1))
+done
 echo "Customer: VLAN 30; Vendo: VLAN 40"
 echo "DNS listener: port $DNS_PORT; upstream: 1.1.1.1 and 8.8.8.8"
 echo
 echo "The managed switch must already carry VLAN 1 untagged and VLANs 10/20/30/40 tagged to $UPLINK_DEV."
+if [ -n "$OPTIONAL_WANS" ]; then
+    echo "Additional WAN VLANs must also be tagged to $UPLINK_DEV and mapped to ISP ports on the switch."
+fi
 echo "Keep laptop management on a switch port assigned untagged VLAN 1 / PVID 1."
 echo "LuCI was installed if missing and is bound to management HTTP port $LUCI_PORT."
 echo "This script does not install LibreFi, create Vendo reservations, configure the switch, or configure mwan3."

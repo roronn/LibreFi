@@ -87,6 +87,119 @@ pub fn runtime_status() -> Mwan3RuntimeStatus {
     }
 }
 
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OpenWrtNetworkInterface {
+    pub name: String,
+    pub proto: Option<String>,
+    pub device: Option<String>,
+    pub l3_device: Option<String>,
+    pub up: bool,
+    pub available: bool,
+    pub status: String,
+}
+
+fn parse_uci_interface_names(output: &str) -> Vec<String> {
+    let mut names = output
+        .lines()
+        .filter_map(|line| {
+            let (section, kind) = line.trim().split_once('=')?;
+            if kind.trim() != "interface" {
+                return None;
+            }
+            let name = section.strip_prefix("network.")?;
+            let valid = !name.is_empty()
+                && name.len() <= 15
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte));
+            valid.then(|| name.to_string())
+        })
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    names
+}
+
+#[cfg(not(windows))]
+pub fn detect_openwrt_network_interfaces() -> Result<Vec<OpenWrtNetworkInterface>, String> {
+    let output = Command::new("/sbin/uci")
+        .args(["-q", "show", "network"])
+        .output()
+        .map_err(|error| format!("Could not read OpenWrt network configuration: {error}"))?;
+    if !output.status.success() {
+        return Err("OpenWrt network configuration could not be read with UCI.".to_string());
+    }
+
+    let names = parse_uci_interface_names(&String::from_utf8_lossy(&output.stdout));
+    let mut interfaces = Vec::with_capacity(names.len());
+
+    for name in names {
+        let object = format!("network.interface.{name}");
+        let status_output = Command::new("/sbin/ubus")
+            .args(["call", &object, "status"])
+            .output();
+
+        let parsed = status_output
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok());
+
+        let up = parsed
+            .as_ref()
+            .and_then(|value| value.get("up"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let available = parsed
+            .as_ref()
+            .and_then(|value| value.get("available"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let proto = parsed
+            .as_ref()
+            .and_then(|value| value.get("proto"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let device = parsed
+            .as_ref()
+            .and_then(|value| value.get("device"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let l3_device = parsed
+            .as_ref()
+            .and_then(|value| value.get("l3_device"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+
+        let state = if parsed.is_none() {
+            "Unknown"
+        } else if up {
+            "Up"
+        } else if available {
+            "Down"
+        } else {
+            "Unavailable"
+        };
+
+        interfaces.push(OpenWrtNetworkInterface {
+            name,
+            proto,
+            device,
+            l3_device,
+            up,
+            available,
+            status: state.to_string(),
+        });
+    }
+
+    Ok(interfaces)
+}
+
+#[cfg(windows)]
+pub fn detect_openwrt_network_interfaces() -> Result<Vec<OpenWrtNetworkInterface>, String> {
+    Err("OpenWrt interface detection is available only when LibreFi is running on OpenWrt.".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

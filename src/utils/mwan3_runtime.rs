@@ -87,7 +87,6 @@ pub fn runtime_status() -> Mwan3RuntimeStatus {
     }
 }
 
-
 #[derive(Debug, Clone, Serialize)]
 pub struct OpenWrtNetworkInterface {
     pub name: String,
@@ -99,6 +98,7 @@ pub struct OpenWrtNetworkInterface {
     pub status: String,
 }
 
+#[cfg(any(not(windows), test))]
 fn parse_uci_interface_names(output: &str) -> Vec<String> {
     let mut names = output
         .lines()
@@ -197,7 +197,10 @@ pub fn detect_openwrt_network_interfaces() -> Result<Vec<OpenWrtNetworkInterface
 
 #[cfg(windows)]
 pub fn detect_openwrt_network_interfaces() -> Result<Vec<OpenWrtNetworkInterface>, String> {
-    Err("OpenWrt interface detection is available only when LibreFi is running on OpenWrt.".to_string())
+    Err(
+        "OpenWrt interface detection is available only when LibreFi is running on OpenWrt."
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -209,7 +212,11 @@ mod tests {
         let output = "network.loopback=interface\nnetwork.loopback.device='lo'\nnetwork.wan=interface\nnetwork.wan.device='eth0.10'\nnetwork.br_lan=device\nnetwork.bad;name=interface\nnetwork.wan2=interface\n";
         assert_eq!(
             parse_uci_interface_names(output),
-            vec!["loopback".to_string(), "wan".to_string(), "wan2".to_string()]
+            vec![
+                "loopback".to_string(),
+                "wan".to_string(),
+                "wan2".to_string(),
+            ]
         );
     }
 

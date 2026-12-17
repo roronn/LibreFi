@@ -205,6 +205,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_only_named_uci_logical_interfaces() {
+        let output = "network.loopback=interface\nnetwork.loopback.device='lo'\nnetwork.wan=interface\nnetwork.wan.device='eth0.10'\nnetwork.br_lan=device\nnetwork.bad;name=interface\nnetwork.wan2=interface\n";
+        assert_eq!(
+            parse_uci_interface_names(output),
+            vec!["loopback".to_string(), "wan".to_string(), "wan2".to_string()]
+        );
+    }
+
+    #[test]
     fn detects_openwrt_25_12_nftables_table() {
         assert!(has_mwan3_nft_table(
             "table inet mwan3 {\n\tchain prerouting {\n}"

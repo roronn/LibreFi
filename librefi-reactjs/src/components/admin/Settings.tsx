@@ -127,11 +127,11 @@ export default function AdminSettings() {
     }
 
     function addMwanIsp() {
-        if (mwanConfig.isps.length >= 16) return;
+        if (mwanConfig.isps.length >= 5) return;
         let number = 1;
         while (mwanConfig.isps.some(isp => isp.id === `isp${number}`)) number += 1;
         const id = `isp${number}`;
-        const candidates = ["wan", ...Array.from({ length: 15 }, (_, index) => `wan${index + 2}`)];
+        const candidates = ["wan", ...Array.from({ length: 4 }, (_, index) => `wan${index + 2}`)];
         const iface = candidates.find(candidate => !mwanConfig.isps.some(isp => isp.interface === candidate)) || "";
         setMwanConfig(current => ({ ...current, isps: [...current.isps, { id, name: `ISP ${number}`, interface: iface, enabled: true, weight: 1, backup_only: false }] }));
     }
@@ -398,8 +398,8 @@ export default function AdminSettings() {
                 <p className="text-xs text-foreground/50">Restore first creates a safety backup of the current database. The selected backup is validated before the live database is changed. Restart LibreFi after restore so runtime session state reloads. The current USB's backup files are not overwritten by restore.</p>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
-                <div><h2 className="text-lg font-semibold">Multi-ISP</h2><p className="text-sm text-foreground/60">Configure up to two existing OpenWrt WAN interfaces. LibreFi generates and applies mwan3 load-balancing and failover policies. WAN interfaces, VLANs, DHCP and firewall zones must already exist in OpenWrt.</p></div>
-                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP reference profile</Label><p className="text-xs text-foreground/50">When enabled and applied, LibreFi manages mwan3 routing. Existing OpenWrt interface, VLAN and firewall configuration is preserved.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
+                <div><h2 className="text-lg font-semibold">Multi-ISP</h2><p className="text-sm text-foreground/60">Configure up to five existing OpenWrt WAN interfaces. LibreFi generates and applies mwan3 load-balancing and failover policies. WAN interfaces, VLANs, DHCP and firewall zones must already exist in OpenWrt.</p></div>
+                <div className="flex items-center justify-between gap-4"><div><Label>Enable multi-ISP routing</Label><p className="text-xs text-foreground/50">When enabled and applied, LibreFi manages mwan3 routing. Existing OpenWrt interface, VLAN and firewall configuration is preserved.</p></div><Switch checked={mwanConfig.enabled} onCheckedChange={enabled => setMwanConfig(current => ({ ...current, enabled }))} /></div>
                 <div className="space-y-3">
                     {mwanConfig.isps.map((isp, index) => (
                         <div key={isp.id} className="rounded-lg border border-border p-4 space-y-3">
@@ -413,7 +413,7 @@ export default function AdminSettings() {
                             {!isp.backup_only && isp.enabled && isp.weight > 0 && <p className="text-xs text-foreground/60">Connection distribution: {primaryShares.find(item => item.id === isp.id)?.percent.toFixed(1) ?? "0.0"}% of new connections when all weighted ISPs are healthy.</p>}
                         </div>
                     ))}
-                    {mwanConfig.isps.length < 16 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
+                    {mwanConfig.isps.length < 5 && <Button variant="outline" onClick={addMwanIsp}>Add ISP</Button>}
                     {mwanConfig.isps.length === 0 && <p className="text-sm text-foreground/60">No ISP entries configured.</p>}
                 </div>
                 <div className="max-w-sm space-y-1.5"><Label>Failback recovery delay (seconds)</Label><Input type="number" min={30} max={3600} step={10} value={mwanConfig.failback_delay_seconds} onChange={e => setMwanConfig(current => ({ ...current, failback_delay_seconds: Math.max(30, Math.min(3600, Number(e.target.value) || 30)) }))} /><p className="text-xs text-foreground/50">Wait this long after recovery checks succeed before returning a recovered ISP to service.</p></div>

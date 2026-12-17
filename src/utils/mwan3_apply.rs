@@ -62,6 +62,30 @@ fn rollback(previous_config: Option<&[u8]>) -> Result<(), String> {
         .map_err(|error| format!("Previous configuration was restored, but mwan3 restart failed: {error}"))
 }
 
+
+#[cfg(not(windows))]
+pub fn install_mwan3_package() -> Result<String, String> {
+    if Path::new("/usr/sbin/mwan3").is_file() && Path::new("/etc/init.d/mwan3").is_file() {
+        return Ok("mwan3 is already installed.".to_string());
+    }
+    if !Path::new("/sbin/apk").is_file() && !Path::new("/usr/bin/apk").is_file() {
+        return Err("OpenWrt 25.12 apk package manager was not found. This installer supports OpenWrt 25.12 or newer.".to_string());
+    }
+    command_succeeded("apk", &["update"])
+        .map_err(|error| format!("Could not refresh OpenWrt package indexes: {error}"))?;
+    command_succeeded("apk", &["add", "mwan3"])
+        .map_err(|error| format!("Could not install the official OpenWrt mwan3 package: {error}"))?;
+    if !Path::new("/usr/sbin/mwan3").is_file() || !Path::new("/etc/init.d/mwan3").is_file() {
+        return Err("The package manager completed, but the mwan3 executable or service file is missing.".to_string());
+    }
+    Ok("Official OpenWrt mwan3 package installed successfully.".to_string())
+}
+
+#[cfg(windows)]
+pub fn install_mwan3_package() -> Result<String, String> {
+    Err("mwan3 can only be installed when LibreFi is running on OpenWrt.".to_string())
+}
+
 /// Apply the saved ISP profile on OpenWrt. The existing mwan3 config is backed
 /// up first and restored if the new config cannot be loaded.
 #[cfg(not(windows))]

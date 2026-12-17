@@ -6,6 +6,35 @@ use crate::utils::multi_wan::{
 use serde_json::json;
 
 pub fn handle_multi_wan(server: &mut Server) {
+    server.get("/api/admin/multi-wan/interfaces", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        match crate::utils::mwan3_runtime::detect_openwrt_network_interfaces() {
+            Ok(interfaces) => {
+                res.status = 200;
+                res.body = serde_json::to_vec(&json!({
+                    "available": true,
+                    "interfaces": interfaces
+                }))
+                .unwrap_or_default();
+            }
+            Err(error) => {
+                res.status = 503;
+                res.body = serde_json::to_vec(&json!({
+                    "available": false,
+                    "error": error
+                }))
+                .unwrap_or_default();
+            }
+        }
+        res.content_type = "application/json".to_string();
+    });
+
     server.get("/api/admin/multi-wan/status", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;

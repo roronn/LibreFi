@@ -3044,6 +3044,11 @@ pub fn redeem_voucher_for_customer_session(
     };
 
     if voucher.used {
+        // Multi-device vouchers are recovered through their registered Ed25519
+        // device keys. Do not let the legacy MAC recovery path revoke every key.
+        if voucher.max_devices > 1 {
+            return Err("Reconnect using a registered device identity for this multi-device voucher".to_string());
+        }
         if voucher.voucher_reference.is_none() {
             voucher.voucher_reference = Some(format!("VCHREF-{}", &generate_secure_id()?[..16]));
         }

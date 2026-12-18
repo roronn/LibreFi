@@ -10,6 +10,7 @@ import {
     DialogDescription
 } from "../components/ui/dialog";
 import { toast } from "./ui/toast";
+import { joinCustomerSession } from "#lib/customerIdentity";
 
 function Voucher({
     onRedeemed,
@@ -122,7 +123,18 @@ function Voucher({
                         if (textError) serverErrorMessage = textError;
                     }
 
-                    throw new Error(serverErrorMessage);
+                    // A used multi-device voucher is joined through a signed
+                    // device-key challenge. Ordinary redemption remains the
+                    // primary path for unused vouchers and legacy recovery.
+                    try {
+                        const joinedBrowserToken = await joinCustomerSession(normalizedCode);
+                        await onRedeemed(joinedBrowserToken, normalizedCode);
+                        setCode("");
+                        closeDialog();
+                        return;
+                    } catch {
+                        throw new Error(serverErrorMessage);
+                    }
                 }
 
                 const json = await res.json();

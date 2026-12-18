@@ -645,7 +645,7 @@ mod tests {
         let public_key = encode_hex(signing_key.verifying_key().as_bytes());
 
         let (register_id, register_challenge, _) =
-            issue_customer_challenge("register", &public_key, Some(&browser_token), None).unwrap();
+            issue_customer_challenge("register", &public_key, Some(&browser_token), None, None).unwrap();
         let register_message = signature_message("register", &register_id, &register_challenge);
         let register_signature = encode_hex(&signing_key.sign(&register_message).to_bytes());
 
@@ -674,7 +674,7 @@ mod tests {
         );
 
         let (auth_id, auth_challenge, _) =
-            issue_customer_challenge("authenticate", &public_key, None, None).unwrap();
+            issue_customer_challenge("authenticate", &public_key, None, None, None).unwrap();
         let auth_message = signature_message("authenticate", &auth_id, &auth_challenge);
         let auth_signature = encode_hex(&signing_key.sign(&auth_message).to_bytes());
 
@@ -745,7 +745,7 @@ mod tests {
             let signing_key = SigningKey::from_bytes(&[seed; 32]);
             let public_key = encode_hex(signing_key.verifying_key().as_bytes());
             let (challenge_id, challenge, _) =
-                issue_customer_challenge("join", &public_key, None, Some(&voucher_code)).unwrap();
+                issue_customer_challenge("join", &public_key, None, Some(&voucher_code), Some("127.0.0.1")).unwrap();
             let signature = encode_hex(
                 &signing_key.sign(&signature_message("join", &challenge_id, &challenge)).to_bytes(),
             );
@@ -769,7 +769,7 @@ mod tests {
         // Rejoining with the first key does not consume another device slot.
         let signing_key = SigningKey::from_bytes(&[31u8; 32]);
         let (challenge_id, challenge, _) =
-            issue_customer_challenge("join", &first_key, None, Some(&voucher_code)).unwrap();
+            issue_customer_challenge("join", &first_key, None, Some(&voucher_code), Some("127.0.0.1")).unwrap();
         let signature = encode_hex(
             &signing_key.sign(&signature_message("join", &challenge_id, &challenge)).to_bytes(),
         );

@@ -52,6 +52,7 @@ pub fn customer_identity(server: &mut Server) {
             &body.public_key,
             body.browser_token.as_deref(),
             body.voucher_code.as_deref(),
+            Some(&request.ip),
         ) {
             Ok((challenge_id, challenge, expires_at)) => {
                 response.status = 200;

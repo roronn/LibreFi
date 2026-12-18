@@ -153,7 +153,7 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 
 async function signChallenge(
     pair: CustomerKeyPair,
-    purpose: "register" | "authenticate",
+    purpose: "register" | "authenticate" | "join",
     challengeId: string,
     challenge: string
 ): Promise<string> {
@@ -212,6 +212,43 @@ export async function authenticateStoredCustomerKey(): Promise<string | null> {
         /^[0-9a-f]{64}$/i.test(result.browser_token)
         ? result.browser_token
         : null;
+}
+
+/** Registers the browser's key against the session represented by its token. */
+/** Registers a new device against a voucher's existing shared session. */
+export async function joinCustomerSession(voucherCode: string): Promise<string> {
+    const code = voucherCode.trim().toLowerCase();
+    if (!/^[a-z0-9]{6}$/.test(code)) throw new Error("Invalid voucher code");
+
+    const pair = await getOrCreateKeyPair();
+    if (!pair) throw new Error("Device identity storage is unavailable");
+
+    const publicKey = toHex(pair.publicKey);
+    const issued = await postJson<{
+        challenge_id: string;
+        challenge: string;
+    }>("/api/customer/key/challenge", {
+        purpose: "join",
+        public_key: publicKey,
+        voucher_code: code
+    });
+
+    const signature = await signChallenge(pair, "join", issued.challenge_id, issued.challenge);
+    const result = await postJson<{ browser_token?: string }>(
+        "/api/customer/key/join",
+        {
+            purpose: "join",
+            challenge_id: issued.challenge_id,
+            public_key: publicKey,
+            signature,
+            voucher_code: code
+        }
+    );
+
+    if (typeof result.browser_token !== "string" || !/^[0-9a-f]{64}$/i.test(result.browser_token)) {
+        throw new Error("The server did not issue a valid session token");
+    }
+    return result.browser_token;
 }
 
 /** Registers the browser's key against the session represented by its token. */

@@ -402,6 +402,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shared_session_tracks_each_registered_device_ip() {
+        let mut session = Session::new("Customer".to_string(), "192.168.1.10".to_string(), 1_000);
+        session.remaining_seconds = 600;
+        let sessions = vec![("shared-session".to_string(), session)];
+        let devices = vec![
+            ("key-one".to_string(), "shared-session".to_string(), "192.168.1.10".to_string()),
+            ("key-two".to_string(), "shared-session".to_string(), "192.168.1.11".to_string()),
+        ];
+
+        let clients = desired_clients(&sessions, &devices);
+        assert_eq!(clients.len(), 2);
+        assert!(clients.values().all(|client| client.session_id == "shared-session"));
+        assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
+        assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
+    }
+
+    #[test]
+    fn device_ip_shared_by_different_sessions_is_not_attributed() {
+        let mut first = Session::new("First".to_string(), "192.168.1.10".to_string(), 1_000);
+        let mut second = Session::new("Second".to_string(), "192.168.1.10".to_string(), 1_000);
+        first.remaining_seconds = 600;
+        second.remaining_seconds = 600;
+        let sessions = vec![("first-session".to_string(), first), ("second-session".to_string(), second)];
+        let devices = vec![
+            ("key-one".to_string(), "first-session".to_string(), "192.168.1.10".to_string()),
+            ("key-two".to_string(), "second-session".to_string(), "192.168.1.10".to_string()),
+        ];
+
+        assert!(desired_clients(&sessions, &devices).is_empty());
+    }
+
+    #[test]
     fn either_upload_or_download_activity_counts_as_reachable() {
         let zero = TrafficBytes::default();
         assert!(traffic_increased(

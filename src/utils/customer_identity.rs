@@ -45,6 +45,34 @@ pub struct CustomerAuthResult {
     pub browser_token: Option<String>,
 }
 
+fn max_devices_for_session(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+) -> Result<u8, String> {
+    let session_json = {
+        let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
+        sessions.get(session_id).map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+    let Some(session_json) = session_json else { return Ok(1) };
+    let session: crate::utils::db::Session =
+        serde_json::from_str(&session_json).map_err(|error| error.to_string())?;
+    let Some(code) = session.recovery_voucher_code else { return Ok(1) };
+
+    let voucher_json = {
+        let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|error| error.to_string())?;
+        vouchers.get(code.as_str()).map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+    let Some(voucher_json) = voucher_json else { return Ok(1) };
+    let voucher: Voucher = serde_json::from_str(&voucher_json).map_err(|error| error.to_string())?;
+    if voucher.used && voucher.session_id.as_deref() == Some(session_id) {
+        Ok(voucher.max_devices.clamp(1, 3))
+    } else {
+        Ok(1)
+    }
+}
+
 fn decode_hex<const N: usize>(value: &str) -> Result<[u8; N], String> {
     if value.len() != N * 2 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("Invalid hexadecimal value".to_string());
@@ -363,6 +391,7 @@ pub fn complete_customer_challenge(
             return Err("Browser token does not own this session".to_string());
         }
 
+        let max_devices = max_devices_for_session(&write_txn, &challenge.session_id)?;
         let mut keys = write_txn
             .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
             .map_err(|error| error.to_string())?;
@@ -371,6 +400,24 @@ pub fn complete_customer_challenge(
                 .map_err(|error| error.to_string())?
                 .map(|value| value.value().to_string())
         };
+
+        if existing_json.is_none() {
+            let registered_count = keys.iter().map_err(|error| error.to_string())?
+                .map(|entry| {
+                    let (_, value) = entry.map_err(|error| error.to_string())?;
+                    let record: CustomerDeviceKey =
+                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                    Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() { 1usize } else { 0usize })
+                })
+                .collect::<Result<Vec<_>, String>>()?
+                .into_iter()
+                .sum::<usize>();
+            if registered_count >= max_devices as usize {
+                drop(keys);
+                write_txn.commit().map_err(|error| error.to_string())?;
+                return Err("This voucher has reached its device limit".to_string());
+            }
+        }
 
         let key_conflict = if let Some(existing_json) = existing_json {
             let existing: CustomerDeviceKey =

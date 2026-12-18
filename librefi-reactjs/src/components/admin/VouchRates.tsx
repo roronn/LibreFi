@@ -145,7 +145,7 @@ function AdminVouchRates() {
 
             const pageWidth = 210;
             const margin = 10;
-            const columns = 2;
+            const columns = 3;
             const rows = 5;
             const gapX = 6;
             const gapY = 5;
@@ -202,7 +202,7 @@ function AdminVouchRates() {
                     { align: "center" }
                 );
 
-                pdf.setFontSize(8);
+                pdf.setFontSize(10);
                 pdf.text(
                     `Maximum Devices: ${voucher.max_devices ?? 1}`,
                     x + voucherWidth / 2,

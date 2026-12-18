@@ -419,7 +419,7 @@ pub fn complete_customer_challenge(
     drop(keys);
 
     let mut record: CustomerDeviceKey =
-        serde_json::from_str(&record_json).map_err(|error| error.to_string())?
+        serde_json::from_str(&record_json).map_err(|error| error.to_string())?;
     if record.session_id != challenge.session_id || record.revoked_at.is_some() {
         write_txn.commit().map_err(|error| error.to_string())?;
         return Err("Customer key is not active".to_string());
@@ -612,7 +612,7 @@ mod tests {
         let public_key = encode_hex(signing_key.verifying_key().as_bytes());
 
         let (register_id, register_challenge, _) =
-            issue_customer_challenge("register", &public_key, Some(&browser_token)).unwrap();
+            issue_customer_challenge("register", &public_key, Some(&browser_token), None).unwrap();
         let register_message = signature_message("register", &register_id, &register_challenge);
         let register_signature = encode_hex(&signing_key.sign(&register_message).to_bytes());
 
@@ -622,6 +622,8 @@ mod tests {
             &public_key,
             &register_signature,
             Some(&browser_token),
+            None,
+            Some("127.0.0.1"),
         )
         .unwrap();
         assert_eq!(registered.session_id, session_id);
@@ -632,12 +634,14 @@ mod tests {
                 &public_key,
                 &register_signature,
                 Some(&browser_token),
+                None,
+                Some("127.0.0.1"),
             )
             .is_err()
         );
 
         let (auth_id, auth_challenge, _) =
-            issue_customer_challenge("authenticate", &public_key, None).unwrap();
+            issue_customer_challenge("authenticate", &public_key, None, None).unwrap();
         let auth_message = signature_message("authenticate", &auth_id, &auth_challenge);
         let auth_signature = encode_hex(&signing_key.sign(&auth_message).to_bytes());
 
@@ -647,6 +651,8 @@ mod tests {
             &public_key,
             &auth_signature,
             None,
+            None,
+            Some("127.0.0.1"),
         )
         .unwrap();
         assert_eq!(authenticated.session_id, session_id);

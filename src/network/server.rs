@@ -6,7 +6,7 @@ use axum::{
     response::Response as AxumResponse,
     routing::{any, get},
 };
-use redb::ReadableDatabase;
+use redb::{ReadableDatabase, ReadableTable};
 use rust_embed::RustEmbed;
 use std::{
     collections::HashMap,

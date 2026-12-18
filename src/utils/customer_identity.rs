@@ -112,8 +112,6 @@ fn verify_customer_signature(
     challenge_id: &str,
     challenge: &str,
 ) -> Result<bool, String> {
-    if purpose == "join" { enforce_join_rate_limit(client_ip)?; }
-
     let public_key_bytes = decode_hex::<32>(public_key)?;
     let signature_bytes = decode_hex::<64>(signature)?;
     let verifying_key = VerifyingKey::from_bytes(&public_key_bytes)
@@ -136,6 +134,8 @@ pub fn issue_customer_challenge(
     if purpose != "register" && purpose != "authenticate" && purpose != "join" {
         return Err("Unsupported customer authentication purpose".to_string());
     }
+
+    if purpose == "join" { enforce_join_rate_limit(client_ip)?; }
 
     let public_key_bytes = decode_hex::<32>(public_key)?;
     VerifyingKey::from_bytes(&public_key_bytes)

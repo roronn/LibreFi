@@ -394,7 +394,7 @@ pub fn complete_customer_challenge(
             let mut keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?;
             keys.insert(key_hash.as_str(), updated.as_str()).map_err(|e| e.to_string())?;
         } else {
-            let count = { let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.iter().map_err(|e| e.to_string())?.map(|entry| { let (_,v)=entry.map_err(|e|e.to_string())?; let record:CustomerDeviceKey=serde_json::from_str(v.value()).map_err(|e|e.to_string())?; Ok(usize::from(record.session_id==challenge.session_id && record.revoked_at.is_none())) }).collect::<Result<Vec<_>,String>>()?.into_iter().sum::<usize>() };
+            let count = { let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.iter().map_err(|e| e.to_string())?.map(|entry| { let (_,v)=entry.map_err(|e|e.to_string())?; let record:CustomerDeviceKey=serde_json::from_str(v.value()).map_err(|e|e.to_string())?; Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() { 1usize } else { 0usize }) }).collect::<Result<Vec<_>,String>>()?.into_iter().sum::<usize>() };
             if count >= voucher.max_devices as usize { write_txn.commit().map_err(|e| e.to_string())?; return Err("This voucher has reached its device limit".to_string()); }
             let record=CustomerDeviceKey { key_hash:key_hash.clone(), session_id:challenge.session_id.clone(), public_key:canonical_public_key, created_at:now, revoked_at:None, last_ip:client_ip.and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip|ip.to_string()) };
             let encoded=serde_json::to_string(&record).map_err(|e|e.to_string())?;
@@ -663,6 +663,90 @@ mod tests {
                 .as_deref(),
             Some(session_id.as_str())
         );
+    }
+
+    #[test]
+    fn voucher_join_enforces_unique_device_limit_and_preserves_registered_slots() {
+        use crate::utils::db::{
+            Session, VOUCHERS_TABLE, Voucher, create_session_without_device, generate_browser_token,
+            generate_secure_id, init_test_db_once,
+        };
+
+        init_test_db_once();
+        let session_id = generate_secure_id().unwrap();
+        let browser_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mut session = Session::new(
+            "Multi-device test".to_string(),
+            "192.168.1.20".to_string(),
+            current_timestamp(),
+        );
+        session.remaining_seconds = 900;
+        session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(&session_id, &session, &browser_token).unwrap();
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 20.0,
+            time: 900,
+            used: true,
+            max_devices: 2,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(current_timestamp()),
+            session_id: Some(session_id.clone()),
+            redeemed_at: Some(current_timestamp()),
+            voucher_reference: None,
+        };
+        let encoded = serde_json::to_string(&voucher).unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            {
+                let mut table = txn.open_table(VOUCHERS_TABLE).unwrap();
+                table.insert(voucher_code.as_str(), encoded.as_str()).unwrap();
+            }
+            txn.commit().unwrap();
+        }
+
+        let register = |seed: u8, ip: &str| {
+            let signing_key = SigningKey::from_bytes(&[seed; 32]);
+            let public_key = encode_hex(signing_key.verifying_key().as_bytes());
+            let (challenge_id, challenge, _) =
+                issue_customer_challenge("join", &public_key, None, Some(&voucher_code)).unwrap();
+            let signature = encode_hex(
+                &signing_key.sign(&signature_message("join", &challenge_id, &challenge)).to_bytes(),
+            );
+            let result = complete_customer_challenge(
+                "join",
+                &challenge_id,
+                &public_key,
+                &signature,
+                None,
+                Some(&voucher_code),
+                Some(ip),
+            );
+            (public_key, result)
+        };
+
+        let (first_key, first) = register(31, "192.168.1.21");
+        assert!(first.unwrap().browser_token.is_some());
+        let (_, second) = register(32, "192.168.1.22");
+        assert!(second.unwrap().browser_token.is_some());
+
+        // Rejoining with the first key does not consume another device slot.
+        let signing_key = SigningKey::from_bytes(&[31u8; 32]);
+        let (challenge_id, challenge, _) =
+            issue_customer_challenge("join", &first_key, None, Some(&voucher_code)).unwrap();
+        let signature = encode_hex(
+            &signing_key.sign(&signature_message("join", &challenge_id, &challenge)).to_bytes(),
+        );
+        assert!(complete_customer_challenge(
+            "join", &challenge_id, &first_key, &signature, None, Some(&voucher_code), Some("192.168.1.23")
+        ).unwrap().browser_token.is_some());
+
+        let (_, third) = register(33, "192.168.1.24");
+        assert!(third.is_err());
+        assert_eq!(list_customer_device_clients().unwrap().len(), 2);
     }
 
     #[test]

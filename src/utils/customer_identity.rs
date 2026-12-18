@@ -3,7 +3,7 @@ use redb::{ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::utils::db::{
-    BROWSER_TOKENS_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE, Voucher, current_timestamp,
+    BROWSER_TOKENS_TABLE, CONFIG_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE, Voucher, current_timestamp,
     generate_browser_token, generate_secure_id, get_db, hash_recovery_token,
 };
 
@@ -71,6 +71,36 @@ fn valid_browser_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn enforce_join_rate_limit(client_ip: Option<&str>) -> Result<(), String> {
+    let ip = client_ip
+        .and_then(|value| value.parse::<std::net::Ipv4Addr>().ok())
+        .ok_or_else(|| "Customer network address could not be verified".to_string())?;
+    let key = format!("customer_join_attempt:{}", ip);
+    let now = current_timestamp();
+    let db = get_db();
+    let txn = db.begin_write().map_err(|error| error.to_string())?;
+    let (count, last_at) = {
+        let config = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+        config.get(key.as_str()).map_err(|error| error.to_string())?
+            .map(|value| {
+                let parts: Vec<&str> = value.value().splitn(2, ':').collect();
+                if parts.len() == 2 {
+                    (parts[0].parse::<u32>().unwrap_or(0), parts[1].parse::<u64>().unwrap_or(0))
+                } else { (0, 0) }
+            }).unwrap_or((0, 0))
+    };
+    if count >= 10 && now.saturating_sub(last_at) < 60 {
+        return Err("Too many device-join attempts. Try again in 60 seconds.".to_string());
+    }
+    let next_count = if now.saturating_sub(last_at) >= 60 { 1 } else { count.saturating_add(1) };
+    {
+        let mut config = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
+        config.insert(key.as_str(), format!("{next_count}:{now}").as_str())
+            .map_err(|error| error.to_string())?;
+    }
+    txn.commit().map_err(|error| error.to_string())
+}
+
 fn signature_message(purpose: &str, challenge_id: &str, challenge: &str) -> Vec<u8> {
     format!("LibreFi/customer-auth/v1\n{purpose}\n{challenge_id}\n{challenge}").into_bytes()
 }
@@ -82,6 +112,8 @@ fn verify_customer_signature(
     challenge_id: &str,
     challenge: &str,
 ) -> Result<bool, String> {
+    if purpose == "join" { enforce_join_rate_limit(client_ip)?; }
+
     let public_key_bytes = decode_hex::<32>(public_key)?;
     let signature_bytes = decode_hex::<64>(signature)?;
     let verifying_key = VerifyingKey::from_bytes(&public_key_bytes)
@@ -99,6 +131,7 @@ pub fn issue_customer_challenge(
     public_key: &str,
     browser_token: Option<&str>,
     voucher_code: Option<&str>,
+    client_ip: Option<&str>,
 ) -> Result<(String, String, u64), String> {
     if purpose != "register" && purpose != "authenticate" && purpose != "join" {
         return Err("Unsupported customer authentication purpose".to_string());

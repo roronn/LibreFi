@@ -3,8 +3,8 @@ use redb::{ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::utils::db::{
-    BROWSER_TOKENS_TABLE, SESSIONS_TABLE, current_timestamp, generate_browser_token,
-    generate_secure_id, get_db, hash_recovery_token,
+    BROWSER_TOKENS_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE, Voucher, current_timestamp,
+    generate_browser_token, generate_secure_id, get_db, hash_recovery_token,
 };
 
 const CHALLENGE_TTL_SECONDS: u64 = 60;
@@ -21,6 +21,8 @@ struct CustomerDeviceKey {
     public_key: String,
     created_at: u64,
     revoked_at: Option<u64>,
+    #[serde(default)]
+    last_ip: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +35,8 @@ struct CustomerAuthChallenge {
     created_at: u64,
     expires_at: u64,
     used_at: Option<u64>,
+    #[serde(default)]
+    voucher_code_hash: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,8 +98,9 @@ pub fn issue_customer_challenge(
     purpose: &str,
     public_key: &str,
     browser_token: Option<&str>,
+    voucher_code: Option<&str>,
 ) -> Result<(String, String, u64), String> {
-    if purpose != "register" && purpose != "authenticate" {
+    if purpose != "register" && purpose != "authenticate" && purpose != "join" {
         return Err("Unsupported customer authentication purpose".to_string());
     }
 
@@ -112,6 +117,7 @@ pub fn issue_customer_challenge(
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
 
+    let mut voucher_code_hash = None;
     let session_id = if purpose == "register" {
         let token = browser_token.ok_or_else(|| "Browser token is required".to_string())?;
         if !valid_browser_token(token) {
@@ -140,7 +146,7 @@ pub fn issue_customer_challenge(
             return Err("Customer session not found".to_string());
         }
         session_id
-    } else {
+    } else if purpose == "authenticate" {
         let keys = write_txn
             .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
             .map_err(|error| error.to_string())?;
@@ -168,6 +174,22 @@ pub fn issue_customer_challenge(
             return Err("Customer session not found".to_string());
         }
         record.session_id
+    } else {
+        let code = voucher_code.ok_or_else(|| "Voucher code is required".to_string())?.trim().to_ascii_lowercase();
+        if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_alphanumeric()) { return Err("Invalid voucher code".to_string()); }
+        let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        let voucher_json = vouchers.get(code.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()).ok_or_else(|| "Voucher not found".to_string())?;
+        drop(vouchers);
+        let voucher: Voucher = serde_json::from_str(&voucher_json).map_err(|e| e.to_string())?;
+        if !voucher.used || voucher.max_devices <= 1 { return Err("Voucher does not allow additional devices".to_string()); }
+        let session_id = voucher.session_id.ok_or_else(|| "Voucher session not found".to_string())?;
+        let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
+        let session_json = sessions.get(session_id.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()).ok_or_else(|| "Customer session not found".to_string())?;
+        drop(sessions);
+        let session: crate::utils::db::Session = serde_json::from_str(&session_json).map_err(|e| e.to_string())?;
+        if session.recovery_voucher_code.as_deref() != Some(code.as_str()) { return Err("Voucher is no longer the current session credential".to_string()); }
+        voucher_code_hash = Some(hash_recovery_token(&code));
+        session_id
     };
 
     let record = CustomerAuthChallenge {
@@ -179,6 +201,7 @@ pub fn issue_customer_challenge(
         created_at: now,
         expires_at,
         used_at: None,
+        voucher_code_hash,
     };
     let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
 
@@ -226,8 +249,10 @@ pub fn complete_customer_challenge(
     public_key: &str,
     signature: &str,
     browser_token: Option<&str>,
+    voucher_code: Option<&str>,
+    client_ip: Option<&str>,
 ) -> Result<CustomerAuthResult, String> {
-    if purpose != "register" && purpose != "authenticate" {
+    if purpose != "register" && purpose != "authenticate" && purpose != "join" {
         return Err("Unsupported customer authentication purpose".to_string());
     }
 
@@ -252,8 +277,10 @@ pub fn complete_customer_challenge(
     let mut challenge: CustomerAuthChallenge =
         serde_json::from_str(&challenge_json).map_err(|error| error.to_string())?;
 
+    let supplied_voucher_hash = voucher_code.map(|code| hash_recovery_token(&code.trim().to_ascii_lowercase()));
     if challenge.challenge_id != challenge_id
         || challenge.purpose != purpose
+        || challenge.voucher_code_hash != supplied_voucher_hash
         || challenge.key_hash != key_hash
         || challenge.used_at.is_some()
         || challenge.expires_at <= now
@@ -323,6 +350,7 @@ pub fn complete_customer_challenge(
                 public_key: canonical_public_key,
                 created_at: now,
                 revoked_at: None,
+                last_ip: client_ip.and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip| ip.to_string()),
             };
             let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
             keys.insert(key_hash.as_str(), record_json.as_str())
@@ -343,6 +371,43 @@ pub fn complete_customer_challenge(
         });
     }
 
+    if purpose == "join" {
+        let code = voucher_code.ok_or_else(|| "Voucher code is required".to_string())?.trim().to_ascii_lowercase();
+        let vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|e| e.to_string())?;
+        let voucher_json = vouchers.get(code.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string());
+        drop(vouchers);
+        let Some(voucher_json) = voucher_json else { write_txn.commit().map_err(|e| e.to_string())?; return Err("Voucher not found".to_string()); };
+        let voucher: Voucher = serde_json::from_str(&voucher_json).map_err(|e| e.to_string())?;
+        if !voucher.used || voucher.session_id.as_deref() != Some(challenge.session_id.as_str()) || voucher.max_devices <= 1 || challenge.voucher_code_hash.as_deref() != Some(hash_recovery_token(&code).as_str()) {
+            write_txn.commit().map_err(|e| e.to_string())?; return Err("Voucher cannot authorize this device".to_string());
+        }
+        let session_json = { let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?; sessions.get(challenge.session_id.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()) };
+        let Some(session_json) = session_json else { write_txn.commit().map_err(|e| e.to_string())?; return Err("Customer session not found".to_string()); };
+        let session: crate::utils::db::Session = serde_json::from_str(&session_json).map_err(|e| e.to_string())?;
+        if session.recovery_voucher_code.as_deref() != Some(code.as_str()) { write_txn.commit().map_err(|e| e.to_string())?; return Err("Voucher is no longer the current session credential".to_string()); }
+        let existing_json = { let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.get(key_hash.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()) };
+        if let Some(existing_json) = existing_json {
+            let mut existing: CustomerDeviceKey = serde_json::from_str(&existing_json).map_err(|e| e.to_string())?;
+            if existing.session_id != challenge.session_id || existing.revoked_at.is_some() { write_txn.commit().map_err(|e| e.to_string())?; return Err("Customer key is already assigned or revoked".to_string()); }
+            existing.last_ip = client_ip.and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip| ip.to_string()).or(existing.last_ip);
+            let updated = serde_json::to_string(&existing).map_err(|e| e.to_string())?;
+            let mut keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?;
+            keys.insert(key_hash.as_str(), updated.as_str()).map_err(|e| e.to_string())?;
+        } else {
+            let count = { let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.iter().map_err(|e| e.to_string())?.map(|entry| { let (_,v)=entry.map_err(|e|e.to_string())?; let record:CustomerDeviceKey=serde_json::from_str(v.value()).map_err(|e|e.to_string())?; Ok(usize::from(record.session_id==challenge.session_id && record.revoked_at.is_none())) }).collect::<Result<Vec<_>,String>>()?.into_iter().sum::<usize>() };
+            if count >= voucher.max_devices as usize { write_txn.commit().map_err(|e| e.to_string())?; return Err("This voucher has reached its device limit".to_string()); }
+            let record=CustomerDeviceKey { key_hash:key_hash.clone(), session_id:challenge.session_id.clone(), public_key:canonical_public_key, created_at:now, revoked_at:None, last_ip:client_ip.and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip|ip.to_string()) };
+            let encoded=serde_json::to_string(&record).map_err(|e|e.to_string())?;
+            let mut keys=write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e|e.to_string())?;
+            keys.insert(key_hash.as_str(),encoded.as_str()).map_err(|e|e.to_string())?;
+        }
+        let browser_token=generate_browser_token()?; let token_hash=hash_recovery_token(&browser_token);
+        let mut tokens=write_txn.open_table(BROWSER_TOKENS_TABLE).map_err(|e|e.to_string())?;
+        tokens.insert(token_hash.as_str(),challenge.session_id.as_str()).map_err(|e|e.to_string())?; drop(tokens);
+        write_txn.commit().map_err(|e|e.to_string())?;
+        return Ok(CustomerAuthResult { session_id:challenge.session_id, browser_token:Some(browser_token) });
+    }
+
     let keys = write_txn
         .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
         .map_err(|error| error.to_string())?;
@@ -353,8 +418,8 @@ pub fn complete_customer_challenge(
         .ok_or_else(|| "Customer key is not registered".to_string())?;
     drop(keys);
 
-    let record: CustomerDeviceKey =
-        serde_json::from_str(&record_json).map_err(|error| error.to_string())?;
+    let mut record: CustomerDeviceKey =
+        serde_json::from_str(&record_json).map_err(|error| error.to_string())?
     if record.session_id != challenge.session_id || record.revoked_at.is_some() {
         write_txn.commit().map_err(|error| error.to_string())?;
         return Err("Customer key is not active".to_string());
@@ -374,6 +439,9 @@ pub fn complete_customer_challenge(
         return Err("Customer session not found".to_string());
     }
 
+    record.last_ip = client_ip.and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip| ip.to_string()).or(record.last_ip);
+    let updated_key = serde_json::to_string(&record).map_err(|e| e.to_string())?;
+    { let mut keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.insert(key_hash.as_str(), updated_key.as_str()).map_err(|e| e.to_string())?; }
     let browser_token = generate_browser_token()?;
     let token_hash = hash_recovery_token(&browser_token);
     let mut tokens = write_txn
@@ -390,6 +458,13 @@ pub fn complete_customer_challenge(
         session_id: challenge.session_id,
         browser_token: Some(browser_token),
     })
+}
+
+/// Returns active device addresses for gateway-side traffic monitoring.
+pub fn list_customer_device_clients() -> Result<Vec<(String, String, String)>, String> {
+    let db=get_db(); let txn=db.begin_read().map_err(|e|e.to_string())?;
+    let keys=txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e|e.to_string())?;
+    keys.iter().map_err(|e|e.to_string())?.map(|entry| { let (_,v)=entry.map_err(|e|e.to_string())?; let r:CustomerDeviceKey=serde_json::from_str(v.value()).map_err(|e|e.to_string())?; Ok(match (r.revoked_at,r.last_ip) { (None,Some(ip))=>Some((r.key_hash,r.session_id,ip)), _=>None }) }).collect::<Result<Vec<_>,String>>().map(|v|v.into_iter().flatten().collect())
 }
 
 /// Revokes every browser token and registered device key for a customer

@@ -25,6 +25,7 @@ interface VoucherT {
     price: number;
     time: number;
     used: boolean;
+    max_devices: number;
     censored: boolean;
     pdf_download_count: number;
 }
@@ -197,7 +198,15 @@ function AdminVouchRates() {
                 pdf.text(
                     `Time: ${formatSeconds(voucher.time, 0)}`,
                     x + voucherWidth / 2,
-                    y + 42,
+                    y + 41,
+                    { align: "center" }
+                );
+
+                pdf.setFontSize(8);
+                pdf.text(
+                    `Maximum Devices: ${voucher.max_devices ?? 1}`,
+                    x + voucherWidth / 2,
+                    y + 46,
                     { align: "center" }
                 );
             });
@@ -323,6 +332,7 @@ function AdminVouchRates() {
                                 <TableHead className="text-xs font-bold">Code</TableHead>
                                 <TableHead>Price</TableHead>
                                 <TableHead>Time</TableHead>
+                                <TableHead>Devices</TableHead>
                                 <TableHead>Status</TableHead>
                                 <TableHead>PDF</TableHead>
                                 <TableHead className="text-right">Action</TableHead>
@@ -363,6 +373,7 @@ function AdminVouchRates() {
                                     </TableCell>
                                     <TableCell>{v.price}</TableCell>
                                     <TableCell>{formatSeconds(v.time)}</TableCell>
+                                    <TableCell>{v.max_devices ?? 1}</TableCell>
                                     <TableCell>
                                         <span className={v.used ? "text-muted-foreground" : "text-emerald-600"}>
                                             {v.used ? "Used" : "Unused"}

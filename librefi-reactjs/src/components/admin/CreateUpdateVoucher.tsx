@@ -37,6 +37,7 @@ type Voucher = {
     price: number;
     time: number;
     used: boolean;
+    max_devices: number;
 };
 
 export default function CreateEditVoucher({
@@ -51,6 +52,7 @@ export default function CreateEditVoucher({
     const [hours, setHours] = useState("");
     const [minutes, setMinutes] = useState("");
     const [quantity, setQuantity] = useState("10");
+    const [maxDevices, setMaxDevices] = useState("1");
     const [loading, setLoading] = useState(false);
     const [open, setOpen] = useState(false);
     const [dialog, setDialog] = useState(false);
@@ -108,7 +110,7 @@ export default function CreateEditVoucher({
                 headers: {
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify({ price: numericPrice, time: numericTime, quantity: numericQuantity }),
+                body: JSON.stringify({ price: numericPrice, time: numericTime, quantity: numericQuantity, max_devices: Number(maxDevices) }),
             });
 
             const json = await res.json();
@@ -216,6 +218,20 @@ export default function CreateEditVoucher({
                         </div>
 
                         <div className="space-y-1.5">
+                            <Label>Maximum devices per voucher</Label>
+                            <select
+                                value={maxDevices}
+                                onChange={(event) => setMaxDevices(event.target.value)}
+                                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                            >
+                                <option value="1">1 device</option>
+                                <option value="2">2 devices</option>
+                                <option value="3">3 devices</option>
+                            </select>
+                            <p className="text-xs text-muted-foreground">Counts unique registered devices. Each voucher shares one session and countdown.</p>
+                        </div>
+
+                        <div className="space-y-1.5">
                             <Label>Quantity (1–500)</Label>
                             <Input
                                 type="number"
@@ -264,8 +280,9 @@ export default function CreateEditVoucher({
                                     <span className="font-mono font-bold">
                                         {voucher.code}
                                     </span>
-                                    <span className="text-muted-foreground">
-                                        PHP {Number(voucher.price).toFixed(2)}
+                                    <span className="text-right text-muted-foreground">
+                                        <span className="block">PHP {Number(voucher.price).toFixed(2)}</span>
+                                        <span className="block text-xs">Maximum Devices: {voucher.max_devices ?? 1}</span>
                                     </span>
                                 </div>
                             ))}

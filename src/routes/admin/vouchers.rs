@@ -11,6 +11,12 @@ struct InsertVoucherPayload {
     price: f64,
     time: u32,
     quantity: usize,
+    #[serde(default = "default_voucher_max_devices")]
+    max_devices: u8,
+}
+
+fn default_voucher_max_devices() -> u8 {
+    1
 }
 
 #[derive(Deserialize)]
@@ -238,9 +244,10 @@ pub fn handle_vouchers(server: &mut Server) {
             || payload.time == 0
             || payload.quantity == 0
             || payload.quantity > 500
+            || !(1..=3).contains(&payload.max_devices)
         {
             res.status = 400;
-            res.body = br#"{"error":"Price and time must be positive, and quantity must be between 1 and 500."}"#.to_vec();
+            res.body = br#"{"error":"Price and time must be positive, quantity must be between 1 and 500, and maximum devices must be between 1 and 3."}"#.to_vec();
             res.content_type = String::from("application/json");
             return;
         }
@@ -314,6 +321,7 @@ pub fn handle_vouchers(server: &mut Server) {
                     price: payload.price,
                     time: payload.time,
                     used: false,
+                    max_devices: payload.max_devices,
                     pdf_download_count: 0,
                     created_at: Some(created_at),
                     session_id: None,

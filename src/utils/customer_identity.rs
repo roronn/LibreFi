@@ -441,7 +441,7 @@ pub fn complete_customer_challenge(
         }
 
         let key_conflict = if let Some(existing_json) = existing_json {
-            let existing: CustomerDeviceKey =
+            let mut existing: CustomerDeviceKey =
                 serde_json::from_str(&existing_json).map_err(|error| error.to_string())?;
             let conflict =
                 existing.session_id != challenge.session_id || existing.revoked_at.is_some();

@@ -328,7 +328,7 @@ fn monitor_loop() {
                         thread::sleep(Duration::from_secs(settings.interval_seconds));
                         continue;
                     }
-                    for (key, client) in &clients {
+                    for (key, _client) in &clients {
                         let current = counters.get(key).copied().unwrap_or_default();
                         let previous = previous_bytes.entry(key.clone()).or_default();
                         let activity = traffic_increased(*previous, current);

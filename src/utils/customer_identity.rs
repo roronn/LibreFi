@@ -1,5 +1,5 @@
 use ed25519_dalek::{Signature, VerifyingKey};
-use redb::{ReadableTable, TableDefinition};
+use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::utils::db::{

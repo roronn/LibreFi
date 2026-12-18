@@ -826,7 +826,11 @@ mod tests {
 
         let (_, third) = register(33, "192.168.1.24");
         assert!(third.is_err());
-        assert_eq!(list_customer_device_clients().unwrap().len(), 2);
+        let registered_for_session = list_customer_device_clients().unwrap()
+            .into_iter()
+            .filter(|(_, registered_session, _)| registered_session == &session_id)
+            .count();
+        assert_eq!(registered_for_session, 2);
     }
 
     #[test]

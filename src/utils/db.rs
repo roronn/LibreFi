@@ -2545,6 +2545,7 @@ fn credit_session_for_payment_in_transaction(
             price: 0.0,
             time: 0,
             used: true,
+            max_devices: 1,
             customer_id: Some(customer_id),
             pdf_download_count: 0,
             created_at: Some(now),
@@ -2987,12 +2988,20 @@ pub struct Rate {
     pub time: u32,
 }
 
+fn default_voucher_max_devices() -> u8 {
+    1
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Voucher {
     pub code: String,
     pub price: f64,
     pub time: u32,
     pub used: bool,
+    /// Maximum unique Ed25519 device keys allowed to join this voucher session.
+    /// Legacy voucher records deserialize to one device.
+    #[serde(default = "default_voucher_max_devices")]
+    pub max_devices: u8,
     #[serde(default)]
     pub customer_id: Option<String>,
     #[serde(default)]
@@ -3035,6 +3044,11 @@ pub fn redeem_voucher_for_customer_session(
     };
 
     if voucher.used {
+        // Multi-device vouchers are recovered through their registered Ed25519
+        // device keys. Do not let the legacy MAC recovery path revoke every key.
+        if voucher.max_devices > 1 {
+            return Err("Reconnect using a registered device identity for this multi-device voucher".to_string());
+        }
         if voucher.voucher_reference.is_none() {
             voucher.voucher_reference = Some(format!("VCHREF-{}", &generate_secure_id()?[..16]));
         }
@@ -3625,6 +3639,7 @@ mod session_logic_tests {
             price: 10.0,
             time: 300,
             used: false,
+            max_devices: 1,
             customer_id: None,
             pdf_download_count: 0,
             created_at: Some(now),
@@ -3827,6 +3842,7 @@ mod session_logic_tests {
             price: 10.0,
             time: 600,
             used: false,
+            max_devices: 1,
             customer_id: None,
             pdf_download_count: 0,
             created_at: Some(now),

@@ -3,7 +3,7 @@ use crate::utils::network_config;
 use redb::ReadableDatabase;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::process::{Command, Stdio};
@@ -119,39 +119,32 @@ fn session_key(session_id: &str) -> String {
     key
 }
 
-fn desired_clients(sessions: &[(String, Session)]) -> HashMap<String, TrackedClient> {
-    let mut ip_counts = HashMap::<String, usize>::new();
-    for (_, session) in sessions {
-        if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() {
-            continue;
-        }
-        if let Ok(ip) = session.ip.parse::<Ipv4Addr>() {
-            *ip_counts.entry(ip.to_string()).or_default() += 1;
-        }
+fn desired_clients(sessions: &[(String, Session)], device_clients: &[(String, String, String)]) -> HashMap<String, TrackedClient> {
+    let sessions_by_id: HashMap<&str, &Session> = sessions.iter().map(|(id, session)| (id.as_str(), session)).collect();
+    let mut clients = HashMap::new();
+    let mut sessions_with_device_ip = HashSet::new();
+    let mut ip_owners = HashMap::<String, HashSet<String>>::new();
+
+    for (key_hash, session_id, raw_ip) in device_clients {
+        let Some(session) = sessions_by_id.get(session_id.as_str()) else { continue };
+        if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() { continue; }
+        let Ok(ip) = raw_ip.parse::<Ipv4Addr>() else { continue };
+        let ip = ip.to_string();
+        sessions_with_device_ip.insert(session_id.clone());
+        ip_owners.entry(ip.clone()).or_default().insert(session_id.clone());
+        clients.insert(session_key(&format!("{session_id}:{key_hash}")), TrackedClient { session_id: session_id.clone(), ip });
     }
 
-    sessions
-        .iter()
-        .filter_map(|(session_id, session)| {
-            if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() {
-                return None;
-            }
-            let ip = session.ip.parse::<Ipv4Addr>().ok()?.to_string();
-            // Never attribute one device's traffic to multiple sessions when
-            // a stale session and a current lease temporarily share an IP.
-            if ip_counts.get(&ip) != Some(&1) {
-                return None;
-            }
-            let key = session_key(session_id);
-            Some((
-                key,
-                TrackedClient {
-                    session_id: session_id.clone(),
-                    ip,
-                },
-            ))
-        })
-        .collect()
+    for (session_id, session) in sessions {
+        if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() || sessions_with_device_ip.contains(session_id) { continue; }
+        let Ok(ip) = session.ip.parse::<Ipv4Addr>() else { continue };
+        let ip = ip.to_string();
+        ip_owners.entry(ip.clone()).or_default().insert(session_id.clone());
+        clients.insert(session_key(session_id), TrackedClient { session_id: session_id.clone(), ip });
+    }
+
+    clients.retain(|_, client| ip_owners.get(&client.ip).is_some_and(|owners| owners.len() == 1));
+    clients
 }
 
 fn run_nft_script(script: &str) -> Result<(), String> {
@@ -295,7 +288,15 @@ fn monitor_loop() {
         };
         let sessions_by_id: HashMap<String, Session> = sessions.iter().cloned().collect();
 
-        let desired = desired_clients(&sessions);
+        let device_clients = match crate::utils::customer_identity::list_customer_device_clients() {
+            Ok(clients) => clients,
+            Err(error) => {
+                eprintln!("Customer Wi-Fi monitor could not list registered device addresses: {error}");
+                thread::sleep(Duration::from_secs(settings.interval_seconds));
+                continue;
+            }
+        };
+        let desired = desired_clients(&sessions, &device_clients);
         if !chain_ready || desired != clients {
             match rebuild_nft_rules(&lan_interface, &desired) {
                 Ok(()) => {
@@ -327,7 +328,7 @@ fn monitor_loop() {
                         thread::sleep(Duration::from_secs(settings.interval_seconds));
                         continue;
                     }
-                    for (key, client) in &clients {
+                    for (key, _client) in &clients {
                         let current = counters.get(key).copied().unwrap_or_default();
                         let previous = previous_bytes.entry(key.clone()).or_default();
                         let activity = traffic_increased(*previous, current);
@@ -335,19 +336,7 @@ fn monitor_loop() {
 
                         if activity {
                             last_activity_at.insert(key.clone(), now);
-                            if sessions_by_id
-                                .get(&client.session_id)
-                                .is_some_and(|session| !session.wifi_connected)
-                            {
-                                if let Err(error) =
-                                    db::set_session_wifi_connected(&client.session_id, true)
-                                {
-                                    eprintln!(
-                                        "Customer Wi-Fi monitor could not restore session {}: {error}",
-                                        client.session_id
-                                    );
-                                }
-                            }
+                            // Aggregate device activity into the shared session below.
                         }
                     }
                 }
@@ -362,48 +351,35 @@ fn monitor_loop() {
         }
 
         let request_activity = take_customer_request_activity();
-        for (key, client) in &clients {
-            let Some(session) = sessions_by_id.get(&client.session_id) else {
-                continue;
-            };
-            if let Some(request_at) = request_activity.get(&client.session_id) {
-                let last = last_activity_at.entry(key.clone()).or_insert(now);
-                if *request_at > *last {
-                    *last = *request_at;
-                    if !session.wifi_connected {
-                        if let Err(error) =
-                            db::set_session_wifi_connected(&client.session_id, true)
-                        {
-                            eprintln!(
-                                "Customer request could not restore Wi-Fi session {}: {error}",
-                                client.session_id
-                            );
-                        }
-                    }
+        for (session_id, request_at) in &request_activity {
+            for (key, client) in &clients {
+                if &client.session_id == session_id {
+                    let last = last_activity_at.entry(key.clone()).or_insert(now);
+                    *last = (*last).max(*request_at);
                 }
             }
+        }
 
-            let last_activity = last_activity_at.entry(key.clone()).or_insert(now);
-            if !session.paused
-                && session.wifi_connected
-                && inactivity_timeout_elapsed(
-                    *last_activity,
-                    now,
-                    settings.inactivity_timeout_seconds,
-                )
-            {
-                if let Err(error) = db::set_session_wifi_connected(&client.session_id, false) {
-                    eprintln!(
-                        "Customer Wi-Fi monitor could not mark session {} disconnected: {error}",
-                        client.session_id
-                    );
-                } else {
-                    crate::debug_println!(
-                        "Customer Wi-Fi inactivity detected: session={} ip={} idle_seconds={}",
-                        client.session_id,
-                        client.ip,
-                        now.saturating_sub(*last_activity)
-                    );
+        let mut session_has_clients = HashSet::new();
+        let mut session_has_active_device = HashSet::new();
+        for (key, client) in &clients {
+            session_has_clients.insert(client.session_id.clone());
+            let last = last_activity_at.entry(key.clone()).or_insert(now);
+            if !inactivity_timeout_elapsed(*last, now, settings.inactivity_timeout_seconds) {
+                session_has_active_device.insert(client.session_id.clone());
+            }
+        }
+
+        // Any active registered device keeps the shared voucher session connected.
+        for session_id in session_has_clients {
+            let Some(session) = sessions_by_id.get(&session_id) else { continue };
+            if session.paused { continue; }
+            let should_be_connected = session_has_active_device.contains(&session_id);
+            if session.wifi_connected != should_be_connected {
+                if let Err(error) = db::set_session_wifi_connected(&session_id, should_be_connected) {
+                    eprintln!("Customer Wi-Fi monitor could not update shared session {session_id}: {error}");
+                } else if !should_be_connected {
+                    crate::debug_println!("Customer Wi-Fi inactivity detected: session={session_id}");
                 }
             }
         }
@@ -424,6 +400,38 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_session_tracks_each_registered_device_ip() {
+        let mut session = Session::new("Customer".to_string(), "192.168.1.10".to_string(), 1_000);
+        session.remaining_seconds = 600;
+        let sessions = vec![("shared-session".to_string(), session)];
+        let devices = vec![
+            ("key-one".to_string(), "shared-session".to_string(), "192.168.1.10".to_string()),
+            ("key-two".to_string(), "shared-session".to_string(), "192.168.1.11".to_string()),
+        ];
+
+        let clients = desired_clients(&sessions, &devices);
+        assert_eq!(clients.len(), 2);
+        assert!(clients.values().all(|client| client.session_id == "shared-session"));
+        assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
+        assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
+    }
+
+    #[test]
+    fn device_ip_shared_by_different_sessions_is_not_attributed() {
+        let mut first = Session::new("First".to_string(), "192.168.1.10".to_string(), 1_000);
+        let mut second = Session::new("Second".to_string(), "192.168.1.10".to_string(), 1_000);
+        first.remaining_seconds = 600;
+        second.remaining_seconds = 600;
+        let sessions = vec![("first-session".to_string(), first), ("second-session".to_string(), second)];
+        let devices = vec![
+            ("key-one".to_string(), "first-session".to_string(), "192.168.1.10".to_string()),
+            ("key-two".to_string(), "second-session".to_string(), "192.168.1.10".to_string()),
+        ];
+
+        assert!(desired_clients(&sessions, &devices).is_empty());
+    }
 
     #[test]
     fn either_upload_or_download_activity_counts_as_reachable() {

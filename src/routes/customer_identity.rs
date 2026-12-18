@@ -9,6 +9,7 @@ struct ChallengeRequest {
     purpose: String,
     public_key: String,
     browser_token: Option<String>,
+    voucher_code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -18,6 +19,7 @@ struct ProofRequest {
     public_key: String,
     signature: String,
     browser_token: Option<String>,
+    voucher_code: Option<String>,
 }
 
 fn json_error(status: u16, message: &str, response: &mut Response) {
@@ -49,6 +51,7 @@ pub fn customer_identity(server: &mut Server) {
             &body.purpose,
             &body.public_key,
             body.browser_token.as_deref(),
+            body.voucher_code.as_deref(),
         ) {
             Ok((challenge_id, challenge, expires_at)) => {
                 response.status = 200;
@@ -89,6 +92,8 @@ pub fn customer_identity(server: &mut Server) {
             &body.public_key,
             &body.signature,
             body.browser_token.as_deref(),
+            None,
+            Some(&request.ip),
         ) {
             Ok(result) => {
                 response.status = 200;
@@ -107,6 +112,44 @@ pub fn customer_identity(server: &mut Server) {
                     "Customer key registration could not be verified",
                     response,
                 );
+            }
+        }
+    });
+
+
+    server.post("/api/customer/key/join", |request, response| {
+        let body: ProofRequest = match parse_body(&request.body) {
+            Ok(body) => body,
+            Err(()) => {
+                json_error(400, "Invalid device join request", response);
+                return;
+            }
+        };
+        if body.purpose != "join" || body.voucher_code.as_deref().unwrap_or("").trim().is_empty() {
+            json_error(400, "Invalid device join proof", response);
+            return;
+        }
+        match complete_customer_challenge(
+            "join",
+            &body.challenge_id,
+            &body.public_key,
+            &body.signature,
+            None,
+            body.voucher_code.as_deref(),
+            Some(&request.ip),
+        ) {
+            Ok(result) => {
+                response.status = 200;
+                response.body = serde_json::json!({
+                    "ok": true,
+                    "session_id": result.session_id,
+                    "browser_token": result.browser_token
+                }).to_string().into_bytes();
+                response.content_type = "application/json".to_string();
+            }
+            Err(error) => {
+                crate::debug_println!("Customer device join rejected: {}", error);
+                json_error(401, "Voucher could not authorize this device", response);
             }
         }
     });
@@ -131,6 +174,8 @@ pub fn customer_identity(server: &mut Server) {
             &body.public_key,
             &body.signature,
             None,
+            None,
+            Some(&request.ip),
         ) {
             Ok(result) => {
                 response.status = 200;

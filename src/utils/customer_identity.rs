@@ -886,7 +886,7 @@ mod tests {
         assert!(third.is_err());
         let registered_for_session = list_customer_device_clients().unwrap()
             .into_iter()
-            .filter(|(_, registered_session, _)| registered_session == &session_id)
+            .filter(|(_, registered_session, _, _)| registered_session == &session_id)
             .count();
         assert_eq!(registered_for_session, 2);
     }

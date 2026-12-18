@@ -23,6 +23,8 @@ struct CustomerDeviceKey {
     revoked_at: Option<u64>,
     #[serde(default)]
     last_ip: Option<String>,
+    #[serde(default)]
+    last_mac: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +99,25 @@ fn encode_hex(bytes: &[u8]) -> String {
 
 fn valid_browser_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// Resolve the current IPv4 neighbor entry when the gateway has one. A missing
+/// or incomplete ARP entry is deliberately non-fatal; it must never prevent
+/// customer registration or reconnection.
+fn current_client_mac(client_ip: Option<&str>) -> Option<String> {
+    let ip = client_ip?
+        .parse::<std::net::Ipv4Addr>()
+        .ok()?
+        .to_string();
+    let mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&ip)?
+        .replace('-', ":")
+        .to_ascii_lowercase();
+    let octets: Vec<&str> = mac.split(':').collect();
+    (octets.len() == 6
+        && octets.iter().all(|octet| {
+            octet.len() == 2 && octet.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }))
+    .then_some(mac)
 }
 
 fn enforce_join_rate_limit(client_ip: Option<&str>) -> Result<(), String> {
@@ -420,9 +441,22 @@ pub fn complete_customer_challenge(
         }
 
         let key_conflict = if let Some(existing_json) = existing_json {
-            let existing: CustomerDeviceKey =
+            let mut existing: CustomerDeviceKey =
                 serde_json::from_str(&existing_json).map_err(|error| error.to_string())?;
-            existing.session_id != challenge.session_id || existing.revoked_at.is_some()
+            let conflict =
+                existing.session_id != challenge.session_id || existing.revoked_at.is_some();
+            if !conflict {
+                existing.last_ip = client_ip
+                    .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+                    .map(|ip| ip.to_string())
+                    .or(existing.last_ip);
+                existing.last_mac = current_client_mac(client_ip).or(existing.last_mac);
+                let updated = serde_json::to_string(&existing)
+                    .map_err(|error| error.to_string())?;
+                keys.insert(key_hash.as_str(), updated.as_str())
+                    .map_err(|error| error.to_string())?;
+            }
+            conflict
         } else {
             let record = CustomerDeviceKey {
                 key_hash: key_hash.clone(),
@@ -431,6 +465,7 @@ pub fn complete_customer_challenge(
                 created_at: now,
                 revoked_at: None,
                 last_ip: client_ip.and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip| ip.to_string()),
+                last_mac: current_client_mac(client_ip),
             };
             let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
             keys.insert(key_hash.as_str(), record_json.as_str())
@@ -470,13 +505,14 @@ pub fn complete_customer_challenge(
             let mut existing: CustomerDeviceKey = serde_json::from_str(&existing_json).map_err(|e| e.to_string())?;
             if existing.session_id != challenge.session_id || existing.revoked_at.is_some() { write_txn.commit().map_err(|e| e.to_string())?; return Err("Customer key is already assigned or revoked".to_string()); }
             existing.last_ip = client_ip.and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip| ip.to_string()).or(existing.last_ip);
+            existing.last_mac = current_client_mac(client_ip).or(existing.last_mac);
             let updated = serde_json::to_string(&existing).map_err(|e| e.to_string())?;
             let mut keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?;
             keys.insert(key_hash.as_str(), updated.as_str()).map_err(|e| e.to_string())?;
         } else {
             let count = { let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.iter().map_err(|e| e.to_string())?.map(|entry| { let (_,v)=entry.map_err(|e|e.to_string())?; let record:CustomerDeviceKey=serde_json::from_str(v.value()).map_err(|e|e.to_string())?; Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() { 1usize } else { 0usize }) }).collect::<Result<Vec<_>,String>>()?.into_iter().sum::<usize>() };
             if count as u64 >= voucher.max_devices { write_txn.commit().map_err(|e| e.to_string())?; return Err("This voucher has reached its device limit".to_string()); }
-            let record=CustomerDeviceKey { key_hash:key_hash.clone(), session_id:challenge.session_id.clone(), public_key:canonical_public_key, created_at:now, revoked_at:None, last_ip:client_ip.and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip|ip.to_string()) };
+            let record=CustomerDeviceKey { key_hash:key_hash.clone(), session_id:challenge.session_id.clone(), public_key:canonical_public_key, created_at:now, revoked_at:None, last_ip:client_ip.and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip|ip.to_string()), last_mac:current_client_mac(client_ip) };
             let encoded=serde_json::to_string(&record).map_err(|e|e.to_string())?;
             let mut keys=write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e|e.to_string())?;
             keys.insert(key_hash.as_str(),encoded.as_str()).map_err(|e|e.to_string())?;
@@ -520,6 +556,7 @@ pub fn complete_customer_challenge(
     }
 
     record.last_ip = client_ip.and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip| ip.to_string()).or(record.last_ip);
+    record.last_mac = current_client_mac(client_ip).or(record.last_mac);
     let updated_key = serde_json::to_string(&record).map_err(|e| e.to_string())?;
     { let mut keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.insert(key_hash.as_str(), updated_key.as_str()).map_err(|e| e.to_string())?; }
     let browser_token = generate_browser_token()?;
@@ -541,10 +578,31 @@ pub fn complete_customer_challenge(
 }
 
 /// Returns active device addresses for gateway-side traffic monitoring.
-pub fn list_customer_device_clients() -> Result<Vec<(String, String, String)>, String> {
-    let db=get_db(); let txn=db.begin_read().map_err(|e|e.to_string())?;
-    let keys=txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e|e.to_string())?;
-    keys.iter().map_err(|e|e.to_string())?.map(|entry| { let (_,v)=entry.map_err(|e|e.to_string())?; let r:CustomerDeviceKey=serde_json::from_str(v.value()).map_err(|e|e.to_string())?; Ok(match (r.revoked_at,r.last_ip) { (None,Some(ip))=>Some((r.key_hash,r.session_id,ip)), _=>None }) }).collect::<Result<Vec<_>,String>>().map(|v|v.into_iter().flatten().collect())
+pub fn list_customer_device_clients() -> Result<Vec<(String, String, String, Option<String>)>, String> {
+    let db = get_db();
+    let txn = db.begin_read().map_err(|error| error.to_string())?;
+    let keys = txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+
+    keys.iter()
+        .map_err(|error| error.to_string())?
+        .map(|entry| {
+            let (_, value) = entry.map_err(|error| error.to_string())?;
+            let record: CustomerDeviceKey =
+                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            Ok(match (record.revoked_at, record.last_ip) {
+                (None, Some(ip)) => Some((
+                    record.key_hash,
+                    record.session_id,
+                    ip,
+                    record.last_mac,
+                )),
+                _ => None,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()
+        .map(|records| records.into_iter().flatten().collect())
 }
 
 /// Revokes every browser token and registered device key for a customer
@@ -828,7 +886,7 @@ mod tests {
         assert!(third.is_err());
         let registered_for_session = list_customer_device_clients().unwrap()
             .into_iter()
-            .filter(|(_, registered_session, _)| registered_session == &session_id)
+            .filter(|(_, registered_session, _, _)| registered_session == &session_id)
             .count();
         assert_eq!(registered_for_session, 2);
     }

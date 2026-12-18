@@ -32,6 +32,7 @@ pub struct WifiDetectionSettings {
 struct TrackedClient {
     session_id: String,
     ip: String,
+    mac: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -119,20 +120,30 @@ fn session_key(session_id: &str) -> String {
     key
 }
 
-fn desired_clients(sessions: &[(String, Session)], device_clients: &[(String, String, String)]) -> HashMap<String, TrackedClient> {
+fn desired_clients(
+    sessions: &[(String, Session)],
+    device_clients: &[(String, String, String, Option<String>)],
+) -> HashMap<String, TrackedClient> {
     let sessions_by_id: HashMap<&str, &Session> = sessions.iter().map(|(id, session)| (id.as_str(), session)).collect();
     let mut clients = HashMap::new();
     let mut sessions_with_device_ip = HashSet::new();
     let mut ip_owners = HashMap::<String, HashSet<String>>::new();
 
-    for (key_hash, session_id, raw_ip) in device_clients {
+    for (key_hash, session_id, raw_ip, raw_mac) in device_clients {
         let Some(session) = sessions_by_id.get(session_id.as_str()) else { continue };
         if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() { continue; }
         let Ok(ip) = raw_ip.parse::<Ipv4Addr>() else { continue };
         let ip = ip.to_string();
         sessions_with_device_ip.insert(session_id.clone());
         ip_owners.entry(ip.clone()).or_default().insert(session_id.clone());
-        clients.insert(session_key(&format!("{session_id}:{key_hash}")), TrackedClient { session_id: session_id.clone(), ip });
+        clients.insert(
+            session_key(&format!("{session_id}:{key_hash}")),
+            TrackedClient {
+                session_id: session_id.clone(),
+                ip,
+                mac: raw_mac.clone(),
+            },
+        );
     }
 
     for (session_id, session) in sessions {
@@ -140,7 +151,14 @@ fn desired_clients(sessions: &[(String, Session)], device_clients: &[(String, St
         let Ok(ip) = session.ip.parse::<Ipv4Addr>() else { continue };
         let ip = ip.to_string();
         ip_owners.entry(ip.clone()).or_default().insert(session_id.clone());
-        clients.insert(session_key(session_id), TrackedClient { session_id: session_id.clone(), ip });
+        clients.insert(
+            session_key(session_id),
+            TrackedClient {
+                session_id: session_id.clone(),
+                ip,
+                mac: None,
+            },
+        );
     }
 
     clients.retain(|_, client| ip_owners.get(&client.ip).is_some_and(|owners| owners.len() == 1));
@@ -260,6 +278,7 @@ fn monitor_loop() {
     let mut clients = HashMap::<String, TrackedClient>::new();
     let mut previous_bytes = HashMap::<String, TrafficBytes>::new();
     let mut last_activity_at = HashMap::<String, u64>::new();
+    let mut reported_mac_mismatches = HashSet::<String>::new();
     let mut chain_ready = false;
 
     loop {
@@ -297,6 +316,38 @@ fn monitor_loop() {
             }
         };
         let desired = desired_clients(&sessions, &device_clients);
+
+        // Compare the last authenticated IP/MAC observation with the gateway's
+        // current neighbor cache. This is diagnostic only: ARP can be stale or
+        // absent, so a mismatch is logged but never blocks or disconnects a user.
+        let mut current_mac_mismatches = HashSet::new();
+        for (key, client) in &desired {
+            let Some(expected_mac) = client.mac.as_deref() else {
+                continue;
+            };
+            let Some(observed_mac) =
+                crate::utils::get_mac_from_ip::get_mac_from_ip(&client.ip)
+            else {
+                continue;
+            };
+            let observed_mac = observed_mac.replace('-', ":").to_ascii_lowercase();
+            if observed_mac != expected_mac {
+                let marker = format!("{key}:{observed_mac}");
+                if reported_mac_mismatches.insert(marker.clone()) {
+                    crate::debug_eprintln!(
+                        "Customer IP/MAC mapping changed: ip={} expected_mac={} observed_mac={} device_key={}",
+                        client.ip,
+                        expected_mac,
+                        observed_mac,
+                        &key[..key.len().min(12)]
+                    );
+                }
+                current_mac_mismatches.insert(marker);
+            }
+        }
+        reported_mac_mismatches
+            .retain(|marker| current_mac_mismatches.contains(marker));
+
         if !chain_ready || desired != clients {
             match rebuild_nft_rules(&lan_interface, &desired) {
                 Ok(()) => {
@@ -407,8 +458,8 @@ mod tests {
         session.remaining_seconds = 600;
         let sessions = vec![("shared-session".to_string(), session)];
         let devices = vec![
-            ("key-one".to_string(), "shared-session".to_string(), "192.168.1.10".to_string()),
-            ("key-two".to_string(), "shared-session".to_string(), "192.168.1.11".to_string()),
+            ("key-one".to_string(), "shared-session".to_string(), "192.168.1.10".to_string(), Some("02:00:00:00:00:10".to_string())),
+            ("key-two".to_string(), "shared-session".to_string(), "192.168.1.11".to_string(), Some("02:00:00:00:00:11".to_string())),
         ];
 
         let clients = desired_clients(&sessions, &devices);
@@ -426,8 +477,8 @@ mod tests {
         second.remaining_seconds = 600;
         let sessions = vec![("first-session".to_string(), first), ("second-session".to_string(), second)];
         let devices = vec![
-            ("key-one".to_string(), "first-session".to_string(), "192.168.1.10".to_string()),
-            ("key-two".to_string(), "second-session".to_string(), "192.168.1.10".to_string()),
+            ("key-one".to_string(), "first-session".to_string(), "192.168.1.10".to_string(), None),
+            ("key-two".to_string(), "second-session".to_string(), "192.168.1.10".to_string(), None),
         ];
 
         assert!(desired_clients(&sessions, &devices).is_empty());

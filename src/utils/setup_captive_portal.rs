@@ -126,7 +126,12 @@ fn setup_captive_portal_inner(
         (format!(r#"nft add rule inet librefi captive_forward iifname "{}" ct state established,related accept"#, lan_iface), false),
 
         (r#"nft add chain inet librefi captive_mangle_post { type filter hook postrouting priority -150 \; }"#.to_string(), false),
+        // Set the last-hop limit on packets sent to customer devices. A phone
+        // forwarding those packets to hotspot clients must decrement the
+        // limit, causing the forwarded packets to expire instead of reaching
+        // the tethered clients. Apply to both IP families.
         (format!(r#"nft add rule inet librefi captive_mangle_post oifname "{}" ip ttl set 1"#, lan_iface), false),
+        (format!(r#"nft add rule inet librefi captive_mangle_post oifname "{}" ip6 hoplimit set 1"#, lan_iface), false),
 
     ];
 

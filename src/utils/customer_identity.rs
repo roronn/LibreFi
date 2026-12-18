@@ -48,7 +48,7 @@ pub struct CustomerAuthResult {
 fn max_devices_for_session(
     write_txn: &redb::WriteTransaction,
     session_id: &str,
-) -> Result<u8, String> {
+) -> Result<u64, String> {
     let session_json = {
         let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
         sessions.get(session_id).map_err(|error| error.to_string())?
@@ -67,7 +67,7 @@ fn max_devices_for_session(
     let Some(voucher_json) = voucher_json else { return Ok(1) };
     let voucher: Voucher = serde_json::from_str(&voucher_json).map_err(|error| error.to_string())?;
     if voucher.used && voucher.session_id.as_deref() == Some(session_id) {
-        Ok(voucher.max_devices.clamp(1, 3))
+        Ok(voucher.max_devices.max(1))
     } else {
         Ok(1)
     }
@@ -412,7 +412,7 @@ pub fn complete_customer_challenge(
                 .collect::<Result<Vec<_>, String>>()?
                 .into_iter()
                 .sum::<usize>();
-            if registered_count >= max_devices as usize {
+            if registered_count as u64 >= max_devices {
                 drop(keys);
                 write_txn.commit().map_err(|error| error.to_string())?;
                 return Err("This voucher has reached its device limit".to_string());
@@ -475,7 +475,7 @@ pub fn complete_customer_challenge(
             keys.insert(key_hash.as_str(), updated.as_str()).map_err(|e| e.to_string())?;
         } else {
             let count = { let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.iter().map_err(|e| e.to_string())?.map(|entry| { let (_,v)=entry.map_err(|e|e.to_string())?; let record:CustomerDeviceKey=serde_json::from_str(v.value()).map_err(|e|e.to_string())?; Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() { 1usize } else { 0usize }) }).collect::<Result<Vec<_>,String>>()?.into_iter().sum::<usize>() };
-            if count >= voucher.max_devices as usize { write_txn.commit().map_err(|e| e.to_string())?; return Err("This voucher has reached its device limit".to_string()); }
+            if count as u64 >= voucher.max_devices { write_txn.commit().map_err(|e| e.to_string())?; return Err("This voucher has reached its device limit".to_string()); }
             let record=CustomerDeviceKey { key_hash:key_hash.clone(), session_id:challenge.session_id.clone(), public_key:canonical_public_key, created_at:now, revoked_at:None, last_ip:client_ip.and_then(|ip|ip.parse::<std::net::Ipv4Addr>().ok()).map(|ip|ip.to_string()) };
             let encoded=serde_json::to_string(&record).map_err(|e|e.to_string())?;
             let mut keys=write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e|e.to_string())?;

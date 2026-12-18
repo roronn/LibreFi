@@ -90,6 +90,15 @@ export default function CreateEditVoucher({
             return;
         }
 
+        const numericMaxDevices = Number(maxDevices);
+        if (!Number.isSafeInteger(numericMaxDevices) || numericMaxDevices < 1) {
+            toast.error("Invalid device limit", {
+                description: "Maximum devices must be a positive whole number.",
+                position: "top-center",
+            });
+            return;
+        }
+
         if (
             !Number.isInteger(numericQuantity) ||
             numericQuantity < 1 ||
@@ -110,7 +119,7 @@ export default function CreateEditVoucher({
                 headers: {
                     "Content-Type": "application/json",
                 },
-                body: JSON.stringify({ price: numericPrice, time: numericTime, quantity: numericQuantity, max_devices: Number(maxDevices) }),
+                body: JSON.stringify({ price: numericPrice, time: numericTime, quantity: numericQuantity, max_devices: numericMaxDevices }),
             });
 
             const json = await res.json();
@@ -219,15 +228,13 @@ export default function CreateEditVoucher({
 
                         <div className="space-y-1.5">
                             <Label>Maximum devices per voucher</Label>
-                            <select
+                            <Input
+                                type="number"
+                                min="1"
+                                step="1"
                                 value={maxDevices}
                                 onChange={(event) => setMaxDevices(event.target.value)}
-                                className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-                            >
-                                <option value="1">1 device</option>
-                                <option value="2">2 devices</option>
-                                <option value="3">3 devices</option>
-                            </select>
+                            />
                             <p className="text-xs text-muted-foreground">Counts unique registered devices. Each voucher shares one session and countdown.</p>
                         </div>
 

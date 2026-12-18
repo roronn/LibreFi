@@ -2988,7 +2988,7 @@ pub struct Rate {
     pub time: u32,
 }
 
-fn default_voucher_max_devices() -> u8 {
+fn default_voucher_max_devices() -> u64 {
     1
 }
 
@@ -3001,7 +3001,7 @@ pub struct Voucher {
     /// Maximum unique Ed25519 device keys allowed to join this voucher session.
     /// Legacy voucher records deserialize to one device.
     #[serde(default = "default_voucher_max_devices")]
-    pub max_devices: u8,
+    pub max_devices: u64,
     #[serde(default)]
     pub customer_id: Option<String>,
     #[serde(default)]

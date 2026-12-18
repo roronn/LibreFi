@@ -48,7 +48,7 @@ pub struct CustomerAuthResult {
 fn max_devices_for_session(
     write_txn: &redb::WriteTransaction,
     session_id: &str,
-) -> Result<u8, String> {
+) -> Result<u64, String> {
     let session_json = {
         let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|error| error.to_string())?;
         sessions.get(session_id).map_err(|error| error.to_string())?
@@ -67,7 +67,7 @@ fn max_devices_for_session(
     let Some(voucher_json) = voucher_json else { return Ok(1) };
     let voucher: Voucher = serde_json::from_str(&voucher_json).map_err(|error| error.to_string())?;
     if voucher.used && voucher.session_id.as_deref() == Some(session_id) {
-        Ok(voucher.max_devices.clamp(1, 3))
+        Ok(voucher.max_devices.max(1))
     } else {
         Ok(1)
     }

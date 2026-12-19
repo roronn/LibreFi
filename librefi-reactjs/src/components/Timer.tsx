@@ -100,8 +100,11 @@ function NumberTicker({
 const Timer = ({ user }: { user: UserType | undefined }) => {
     const [sec, setSec] = useState(0);
 
+    const remainingSeconds = user?.remaining_seconds;
+    const paused = user?.paused;
+
     useEffect(() => {
-        if (!user) {
+        if (remainingSeconds === undefined) {
             setSec(0);
             return;
         }
@@ -109,12 +112,12 @@ const Timer = ({ user }: { user: UserType | undefined }) => {
         // Anchor the countdown to a monotonic deadline instead of subtracting
         // one second per interval callback. Browsers can throttle intervals
         // in background tabs, which otherwise makes the displayed time drift.
-        const remainingAtSync = Math.max(0, user.remaining_seconds);
+        const remainingAtSync = Math.max(0, remainingSeconds);
         const deadline = performance.now() + remainingAtSync * 1000;
 
         setSec(remainingAtSync);
 
-        if (user.paused || remainingAtSync === 0) return;
+        if (paused || remainingAtSync === 0) return;
 
         const timer = window.setInterval(() => {
             const next = Math.max(
@@ -130,7 +133,7 @@ const Timer = ({ user }: { user: UserType | undefined }) => {
         }, 1000);
 
         return () => window.clearInterval(timer);
-    }, [user?.remaining_seconds, user?.now, user?.paused]);
+    }, [remainingSeconds, paused]);
 
     return (
         <div className="@container w-full flex justify-center">

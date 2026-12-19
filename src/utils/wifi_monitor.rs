@@ -76,8 +76,7 @@ pub fn configured_settings() -> WifiDetectionSettings {
 
     WifiDetectionSettings {
         interval_seconds,
-        inactivity_timeout_seconds: inactivity_timeout_seconds
-            .min(MAX_INACTIVITY_TIMEOUT_SECONDS),
+        inactivity_timeout_seconds: inactivity_timeout_seconds.min(MAX_INACTIVITY_TIMEOUT_SECONDS),
     }
 }
 
@@ -85,13 +84,15 @@ pub fn validate_settings(interval_seconds: u64, timeout_seconds: u64) -> Result<
     if !(MIN_INTERVAL_SECONDS..=MAX_INTERVAL_SECONDS).contains(&interval_seconds) {
         return Err("Traffic check interval must be between 5 and 60 seconds".to_string());
     }
-    if !(MIN_INACTIVITY_TIMEOUT_SECONDS..=MAX_INACTIVITY_TIMEOUT_SECONDS)
-        .contains(&timeout_seconds)
+    if !(MIN_INACTIVITY_TIMEOUT_SECONDS..=MAX_INACTIVITY_TIMEOUT_SECONDS).contains(&timeout_seconds)
     {
         return Err("No-traffic detection delay must be between 60 and 900 seconds".to_string());
     }
     if timeout_seconds < interval_seconds.saturating_mul(2) {
-        return Err("No-traffic detection delay must be at least twice the traffic check interval".to_string());
+        return Err(
+            "No-traffic detection delay must be at least twice the traffic check interval"
+                .to_string(),
+        );
     }
     Ok(())
 }
@@ -124,18 +125,30 @@ fn desired_clients(
     sessions: &[(String, Session)],
     device_clients: &[(String, String, String, Option<String>)],
 ) -> HashMap<String, TrackedClient> {
-    let sessions_by_id: HashMap<&str, &Session> = sessions.iter().map(|(id, session)| (id.as_str(), session)).collect();
+    let sessions_by_id: HashMap<&str, &Session> = sessions
+        .iter()
+        .map(|(id, session)| (id.as_str(), session))
+        .collect();
     let mut clients = HashMap::new();
     let mut sessions_with_device_ip = HashSet::new();
     let mut ip_owners = HashMap::<String, HashSet<String>>::new();
 
     for (key_hash, session_id, raw_ip, raw_mac) in device_clients {
-        let Some(session) = sessions_by_id.get(session_id.as_str()) else { continue };
-        if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() { continue; }
-        let Ok(ip) = raw_ip.parse::<Ipv4Addr>() else { continue };
+        let Some(session) = sessions_by_id.get(session_id.as_str()) else {
+            continue;
+        };
+        if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() {
+            continue;
+        }
+        let Ok(ip) = raw_ip.parse::<Ipv4Addr>() else {
+            continue;
+        };
         let ip = ip.to_string();
         sessions_with_device_ip.insert(session_id.clone());
-        ip_owners.entry(ip.clone()).or_default().insert(session_id.clone());
+        ip_owners
+            .entry(ip.clone())
+            .or_default()
+            .insert(session_id.clone());
         clients.insert(
             session_key(&format!("{session_id}:{key_hash}")),
             TrackedClient {
@@ -147,10 +160,21 @@ fn desired_clients(
     }
 
     for (session_id, session) in sessions {
-        if session.paused || session.remaining_seconds == 0 || session.expired_at.is_some() || sessions_with_device_ip.contains(session_id) { continue; }
-        let Ok(ip) = session.ip.parse::<Ipv4Addr>() else { continue };
+        if session.paused
+            || session.remaining_seconds == 0
+            || session.expired_at.is_some()
+            || sessions_with_device_ip.contains(session_id)
+        {
+            continue;
+        }
+        let Ok(ip) = session.ip.parse::<Ipv4Addr>() else {
+            continue;
+        };
         let ip = ip.to_string();
-        ip_owners.entry(ip.clone()).or_default().insert(session_id.clone());
+        ip_owners
+            .entry(ip.clone())
+            .or_default()
+            .insert(session_id.clone());
         clients.insert(
             session_key(session_id),
             TrackedClient {
@@ -161,7 +185,11 @@ fn desired_clients(
         );
     }
 
-    clients.retain(|_, client| ip_owners.get(&client.ip).is_some_and(|owners| owners.len() == 1));
+    clients.retain(|_, client| {
+        ip_owners
+            .get(&client.ip)
+            .is_some_and(|owners| owners.len() == 1)
+    });
     clients
 }
 
@@ -179,7 +207,9 @@ fn run_nft_script(script: &str) -> Result<(), String> {
         .ok_or_else(|| "Unable to open nftables script input".to_string())?
         .write_all(script.as_bytes())
         .map_err(|error| error.to_string())?;
-    let output = child.wait_with_output().map_err(|error| error.to_string())?;
+    let output = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!(
             "Unable to configure nftables traffic monitor: {}",
@@ -310,7 +340,9 @@ fn monitor_loop() {
         let device_clients = match crate::utils::customer_identity::list_customer_device_clients() {
             Ok(clients) => clients,
             Err(error) => {
-                eprintln!("Customer Wi-Fi monitor could not list registered device addresses: {error}");
+                eprintln!(
+                    "Customer Wi-Fi monitor could not list registered device addresses: {error}"
+                );
                 thread::sleep(Duration::from_secs(settings.interval_seconds));
                 continue;
             }
@@ -325,8 +357,7 @@ fn monitor_loop() {
             let Some(expected_mac) = client.mac.as_deref() else {
                 continue;
             };
-            let Some(observed_mac) =
-                crate::utils::get_mac_from_ip::get_mac_from_ip(&client.ip)
+            let Some(observed_mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&client.ip)
             else {
                 continue;
             };
@@ -345,8 +376,7 @@ fn monitor_loop() {
                 current_mac_mismatches.insert(marker);
             }
         }
-        reported_mac_mismatches
-            .retain(|marker| current_mac_mismatches.contains(marker));
+        reported_mac_mismatches.retain(|marker| current_mac_mismatches.contains(marker));
 
         if !chain_ready || desired != clients {
             match rebuild_nft_rules(&lan_interface, &desired) {
@@ -363,7 +393,9 @@ fn monitor_loop() {
                     chain_ready = true;
                 }
                 Err(error) => {
-                    eprintln!("Customer Wi-Fi monitor could not configure traffic counters: {error}");
+                    eprintln!(
+                        "Customer Wi-Fi monitor could not configure traffic counters: {error}"
+                    );
                     chain_ready = false;
                     thread::sleep(Duration::from_secs(settings.interval_seconds));
                     continue;
@@ -423,14 +455,23 @@ fn monitor_loop() {
 
         // Any active registered device keeps the shared voucher session connected.
         for session_id in session_has_clients {
-            let Some(session) = sessions_by_id.get(&session_id) else { continue };
-            if session.paused { continue; }
+            let Some(session) = sessions_by_id.get(&session_id) else {
+                continue;
+            };
+            if session.paused {
+                continue;
+            }
             let should_be_connected = session_has_active_device.contains(&session_id);
             if session.wifi_connected != should_be_connected {
-                if let Err(error) = db::set_session_wifi_connected(&session_id, should_be_connected) {
-                    eprintln!("Customer Wi-Fi monitor could not update shared session {session_id}: {error}");
+                if let Err(error) = db::set_session_wifi_connected(&session_id, should_be_connected)
+                {
+                    eprintln!(
+                        "Customer Wi-Fi monitor could not update shared session {session_id}: {error}"
+                    );
                 } else if !should_be_connected {
-                    crate::debug_println!("Customer Wi-Fi inactivity detected: session={session_id}");
+                    crate::debug_println!(
+                        "Customer Wi-Fi inactivity detected: session={session_id}"
+                    );
                 }
             }
         }
@@ -458,13 +499,27 @@ mod tests {
         session.remaining_seconds = 600;
         let sessions = vec![("shared-session".to_string(), session)];
         let devices = vec![
-            ("key-one".to_string(), "shared-session".to_string(), "192.168.1.10".to_string(), Some("02:00:00:00:00:10".to_string())),
-            ("key-two".to_string(), "shared-session".to_string(), "192.168.1.11".to_string(), Some("02:00:00:00:00:11".to_string())),
+            (
+                "key-one".to_string(),
+                "shared-session".to_string(),
+                "192.168.1.10".to_string(),
+                Some("02:00:00:00:00:10".to_string()),
+            ),
+            (
+                "key-two".to_string(),
+                "shared-session".to_string(),
+                "192.168.1.11".to_string(),
+                Some("02:00:00:00:00:11".to_string()),
+            ),
         ];
 
         let clients = desired_clients(&sessions, &devices);
         assert_eq!(clients.len(), 2);
-        assert!(clients.values().all(|client| client.session_id == "shared-session"));
+        assert!(
+            clients
+                .values()
+                .all(|client| client.session_id == "shared-session")
+        );
         assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
         assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
     }
@@ -475,10 +530,23 @@ mod tests {
         let mut second = Session::new("Second".to_string(), "192.168.1.10".to_string(), 1_000);
         first.remaining_seconds = 600;
         second.remaining_seconds = 600;
-        let sessions = vec![("first-session".to_string(), first), ("second-session".to_string(), second)];
+        let sessions = vec![
+            ("first-session".to_string(), first),
+            ("second-session".to_string(), second),
+        ];
         let devices = vec![
-            ("key-one".to_string(), "first-session".to_string(), "192.168.1.10".to_string(), None),
-            ("key-two".to_string(), "second-session".to_string(), "192.168.1.10".to_string(), None),
+            (
+                "key-one".to_string(),
+                "first-session".to_string(),
+                "192.168.1.10".to_string(),
+                None,
+            ),
+            (
+                "key-two".to_string(),
+                "second-session".to_string(),
+                "192.168.1.10".to_string(),
+                None,
+            ),
         ];
 
         assert!(desired_clients(&sessions, &devices).is_empty());

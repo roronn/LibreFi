@@ -93,9 +93,13 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         );
     }
 
-    let management_ip: Ipv4Addr = config.management_ip.parse()
+    let management_ip: Ipv4Addr = config
+        .management_ip
+        .parse()
         .map_err(|_| "Management IP must be a valid IPv4 address".to_string())?;
-    let management_mask: Ipv4Addr = config.management_netmask.parse()
+    let management_mask: Ipv4Addr = config
+        .management_netmask
+        .parse()
         .map_err(|_| "Management subnet mask must be a valid IPv4 netmask".to_string())?;
     let management_mask_bits = u32::from(management_mask);
     let management_inverted_mask = !management_mask_bits;
@@ -113,7 +117,10 @@ pub fn validate_network_config(config: &NetworkConfig) -> Result<(), String> {
         || management_ip_bits == management_network
         || management_ip_bits == management_broadcast
     {
-        return Err("Management IP must be a usable host address within the configured management subnet".to_string());
+        return Err(
+            "Management IP must be a usable host address within the configured management subnet"
+                .to_string(),
+        );
     }
     if config.portal_dns_port == 0 {
         return Err("Portal DNS port must be between 1 and 65535".to_string());

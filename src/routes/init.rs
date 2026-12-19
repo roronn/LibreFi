@@ -1,8 +1,8 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
+    Session, bind_device_to_session_if_unclaimed, create_session_without_device, current_timestamp,
     find_session_by_browser_token, find_session_by_mac, generate_browser_token, generate_secure_id,
-    link_device_and_browser_to_session, settle_and_get_session, Session,
+    link_device_and_browser_to_session, settle_and_get_session,
 };
 
 fn json_error(status: u16, message: &str, res: &mut crate::network::server::Response) {
@@ -288,8 +288,9 @@ fn handle_init(
 mod tests {
     use super::*;
     use crate::utils::db::{
-        create_session_without_device, find_session_by_browser_token, generate_browser_token,
-        generate_secure_id, init_test_db_once, link_device_and_browser_to_session, Session,
+        Session, create_session_without_device, find_session_by_browser_token,
+        generate_browser_token, generate_secure_id, init_test_db_once,
+        link_device_and_browser_to_session,
     };
     use std::collections::HashMap;
 

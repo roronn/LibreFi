@@ -1,7 +1,6 @@
 use crate::utils::db::{
     SALES_TABLE, VENDO_PAYMENT_DEDUP_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE,
-    VENDO_TRANSACTIONS_TABLE, VendoTransaction,
-    backfill_vendo_payment_dedup_index_before, get_db,
+    VENDO_TRANSACTIONS_TABLE, VendoTransaction, backfill_vendo_payment_dedup_index_before, get_db,
 };
 use redb::ReadableTable;
 use std::collections::HashSet;

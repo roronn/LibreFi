@@ -316,11 +316,14 @@ fn handle_request(
                     if let Ok(read_txn) = db.begin_read() {
                         if let Ok(table) = read_txn.open_table(crate::utils::db::USERS_TABLE) {
                             if let Ok(Some(record)) = table.get(mac.as_str()) {
-                                if let Ok(user) = serde_json::from_str::<crate::utils::db::User>(record.value()) {
+                                if let Ok(user) =
+                                    serde_json::from_str::<crate::utils::db::User>(record.value())
+                                {
                                     let now = std::time::SystemTime::now()
                                         .duration_since(std::time::UNIX_EPOCH)
                                         .unwrap_or_default()
-                                        .as_secs() as u32;
+                                        .as_secs()
+                                        as u32;
                                     legacy_access = user.expires_on > now && !user.paused;
                                 }
                             }
@@ -385,13 +388,11 @@ fn handle_request(
     res
 }
 
-
 /// Return the response expected by each platform's captive-portal connectivity probe.
 fn set_authorized_captive_probe_response(path: &str, res: &mut Response) {
     if path.contains("hotspot-detect.html") || path.contains("success.html") {
         res.status = 200;
-        res.body =
-            b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".to_vec();
+        res.body = b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".to_vec();
         res.content_type = "text/html".to_string();
     } else if path.contains("success.txt") {
         res.status = 200;

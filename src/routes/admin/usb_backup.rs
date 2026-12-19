@@ -1,16 +1,19 @@
 use crate::network::server::{Request, Response, Server};
 use crate::routes::admin::auth;
 use crate::utils::usb_backup;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn respond(res: &mut Response, status: u16, value: Value) {
     res.status = status;
-    res.body = serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"Response error\"}".to_vec());
+    res.body =
+        serde_json::to_vec(&value).unwrap_or_else(|_| b"{\"error\":\"Response error\"}".to_vec());
     res.content_type = "application/json".to_string();
 }
 fn authorize(req: &Request, res: &mut Response) -> bool {
     if let Err((status, body)) = auth::parse_admin_payload(req) {
-        res.status = status; res.body = body; res.content_type = "application/json".to_string();
+        res.status = status;
+        res.body = body;
+        res.content_type = "application/json".to_string();
         return false;
     }
     true
@@ -32,12 +35,23 @@ pub fn handle_usb_backup(server: &mut Server) {
     });
 
     server.post("/api/admin/usb-backup", |req, res| {
-        if !authorize(req, res) { return; }
+        if !authorize(req, res) {
+            return;
+        }
         let payload: Value = match serde_json::from_slice(&req.body) {
-            Ok(value) => value, Err(_) => { respond(res, 400, json!({"error":"Invalid JSON request"})); return; }
+            Ok(value) => value,
+            Err(_) => {
+                respond(res, 400, json!({"error":"Invalid JSON request"}));
+                return;
+            }
         };
         let Some(enabled) = payload.get("enabled").and_then(Value::as_bool) else {
-            respond(res, 400, json!({"error":"The enabled setting must be true or false"})); return;
+            respond(
+                res,
+                400,
+                json!({"error":"The enabled setting must be true or false"}),
+            );
+            return;
         };
         match usb_backup::set_enabled(enabled) {
             Ok(()) => respond(res, 200, json!({"ok":true,"enabled":enabled})),

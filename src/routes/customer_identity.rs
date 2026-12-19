@@ -134,7 +134,6 @@ pub fn customer_identity(server: &mut Server) {
         }
     });
 
-
     server.post("/api/customer/key/join", |request, response| {
         let body: ProofRequest = match parse_body(&request.body) {
             Ok(body) => body,
@@ -162,7 +161,9 @@ pub fn customer_identity(server: &mut Server) {
                     "ok": true,
                     "session_id": result.session_id,
                     "browser_token": result.browser_token
-                }).to_string().into_bytes();
+                })
+                .to_string()
+                .into_bytes();
                 response.content_type = "application/json".to_string();
             }
             Err(error) => {

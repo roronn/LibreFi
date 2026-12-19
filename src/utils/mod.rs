@@ -5,18 +5,18 @@ pub mod customer_cleanup;
 pub mod customer_identity;
 pub mod db;
 pub mod get_mac_from_ip;
-pub mod network_config;
 pub mod multi_wan;
-pub mod mwan3_runtime;
-pub mod mwan3_config;
 pub mod mwan3_apply;
+pub mod mwan3_config;
+pub mod mwan3_runtime;
+pub mod network_config;
 pub mod sales_retention;
-pub mod system_logs;
 pub mod setup_captive_portal;
-pub mod wifi_monitor;
+pub mod switch_monitor;
+pub mod system_logs;
 pub mod usb_backup;
 pub mod vendo_network;
-pub mod switch_monitor;
+pub mod wifi_monitor;
 
 #[macro_export]
 macro_rules! debug_println {

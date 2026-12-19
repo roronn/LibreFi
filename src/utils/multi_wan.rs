@@ -19,8 +19,12 @@ pub struct IspConfig {
     pub backup_only: bool,
 }
 
-fn default_true() -> bool { true }
-fn default_weight() -> u8 { 1 }
+fn default_true() -> bool {
+    true
+}
+fn default_weight() -> u8 {
+    1
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MultiWanConfig {
@@ -32,7 +36,9 @@ pub struct MultiWanConfig {
     pub failback_delay_seconds: u32,
 }
 
-fn default_failback_delay() -> u32 { 300 }
+fn default_failback_delay() -> u32 {
+    300
+}
 
 impl Default for MultiWanConfig {
     fn default() -> Self {
@@ -47,7 +53,9 @@ impl Default for MultiWanConfig {
 fn valid_token(value: &str, max_len: usize) -> bool {
     !value.is_empty()
         && value.len() <= max_len
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
 pub fn validate_multi_wan_config(config: &MultiWanConfig) -> Result<(), String> {
@@ -71,13 +79,22 @@ pub fn validate_multi_wan_config(config: &MultiWanConfig) -> Result<(), String> 
             return Err("ISP name must contain 1 to 48 characters.".to_string());
         }
         if !valid_token(&isp.interface, 15) {
-            return Err(format!("Invalid OpenWrt interface name for ISP '{}'.", isp.name));
+            return Err(format!(
+                "Invalid OpenWrt interface name for ISP '{}'.",
+                isp.name
+            ));
         }
         if !interfaces.insert(isp.interface.as_str()) {
-            return Err(format!("OpenWrt interface '{}' is assigned to more than one ISP.", isp.interface));
+            return Err(format!(
+                "OpenWrt interface '{}' is assigned to more than one ISP.",
+                isp.interface
+            ));
         }
         if isp.weight > 100 {
-            return Err(format!("ISP '{}' weight must be between 0 and 100.", isp.name));
+            return Err(format!(
+                "ISP '{}' weight must be between 0 and 100.",
+                isp.name
+            ));
         }
     }
 
@@ -85,9 +102,15 @@ pub fn validate_multi_wan_config(config: &MultiWanConfig) -> Result<(), String> 
         if config.isps.is_empty() {
             return Err("Add at least one ISP before enabling multi-ISP routing.".to_string());
         }
-        let has_primary = config.isps.iter().any(|isp| isp.enabled && !isp.backup_only && isp.weight > 0);
+        let has_primary = config
+            .isps
+            .iter()
+            .any(|isp| isp.enabled && !isp.backup_only && isp.weight > 0);
         if !has_primary {
-            return Err("At least one enabled primary ISP must have a weight greater than zero.".to_string());
+            return Err(
+                "At least one enabled primary ISP must have a weight greater than zero."
+                    .to_string(),
+            );
         }
     }
 
@@ -98,22 +121,34 @@ pub fn validate_multi_wan_config(config: &MultiWanConfig) -> Result<(), String> 
 /// Shares are based on configured weights and are not bandwidth guarantees.
 pub fn normalized_shares(config: &MultiWanConfig) -> Result<Vec<(String, f64)>, String> {
     validate_multi_wan_config(config)?;
-    let eligible: Vec<&IspConfig> = config.isps.iter()
+    let eligible: Vec<&IspConfig> = config
+        .isps
+        .iter()
         .filter(|isp| isp.enabled && !isp.backup_only && isp.weight > 0)
         .collect();
     let total: u32 = eligible.iter().map(|isp| u32::from(isp.weight)).sum();
     if total == 0 {
         return Ok(Vec::new());
     }
-    Ok(eligible.into_iter()
-        .map(|isp| (isp.id.clone(), f64::from(isp.weight) * 100.0 / f64::from(total)))
+    Ok(eligible
+        .into_iter()
+        .map(|isp| {
+            (
+                isp.id.clone(),
+                f64::from(isp.weight) * 100.0 / f64::from(total),
+            )
+        })
         .collect())
 }
 
 pub fn load_multi_wan_config() -> MultiWanConfig {
     let db = get_db();
-    let Ok(read_txn) = db.begin_read() else { return MultiWanConfig::default(); };
-    let Ok(table) = read_txn.open_table(CONFIG_TABLE) else { return MultiWanConfig::default(); };
+    let Ok(read_txn) = db.begin_read() else {
+        return MultiWanConfig::default();
+    };
+    let Ok(table) = read_txn.open_table(CONFIG_TABLE) else {
+        return MultiWanConfig::default();
+    };
     let Some(value) = table.get(MULTI_WAN_CONFIG_KEY).ok().flatten() else {
         return MultiWanConfig::default();
     };
@@ -132,8 +167,12 @@ pub fn save_multi_wan_config(config: &MultiWanConfig) -> Result<(), String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
     {
-        let mut table = write_txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
-        table.insert(MULTI_WAN_CONFIG_KEY, json.as_str()).map_err(|error| error.to_string())?;
+        let mut table = write_txn
+            .open_table(CONFIG_TABLE)
+            .map_err(|error| error.to_string())?;
+        table
+            .insert(MULTI_WAN_CONFIG_KEY, json.as_str())
+            .map_err(|error| error.to_string())?;
     }
     write_txn.commit().map_err(|error| error.to_string())
 }
@@ -228,7 +267,11 @@ mod tests {
     #[test]
     fn empty_config_is_valid_when_multi_wan_is_disabled() {
         assert!(validate_multi_wan_config(&MultiWanConfig::default()).is_ok());
-        assert!(normalized_shares(&MultiWanConfig::default()).unwrap().is_empty());
+        assert!(
+            normalized_shares(&MultiWanConfig::default())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
+use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
 use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, Customer, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
     Session, VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, VendoReservation, Voucher, get_db,
 };
-use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
 use redb::ReadableTable;
 pub const USED_SESSION_RETENTION_SECONDS: u64 = 4 * 30 * 24 * 60 * 60;
 
@@ -41,7 +41,10 @@ fn voucher_protects_recovery_session(voucher: &Voucher, cutoff: u64) -> bool {
             .is_none_or(|redeemed_at| redeemed_at > cutoff)
 }
 
-fn customer_device_key_is_stale(record_json: &str, stale_ids: &std::collections::HashSet<String>) -> Result<bool, String> {
+fn customer_device_key_is_stale(
+    record_json: &str,
+    stale_ids: &std::collections::HashSet<String>,
+) -> Result<bool, String> {
     let record: serde_json::Value =
         serde_json::from_str(record_json).map_err(|error| error.to_string())?;
     let session_id = record
@@ -152,9 +155,8 @@ fn cleanup_stale_customer_sessions_with_db(
                 && voucher
                     .redeemed_at
                     .is_some_and(|redeemed_at| redeemed_at <= cutoff);
-            let session_no_longer_needed = linked_to_stale_session
-                || linked_session_missing
-                || voucher.session_id.is_none();
+            let session_no_longer_needed =
+                linked_to_stale_session || linked_session_missing || voucher.session_id.is_none();
 
             if old_redemption && session_no_longer_needed {
                 delete_keys.push(key.value().to_string());
@@ -223,11 +225,13 @@ fn cleanup_stale_customer_sessions_with_db(
             .map_err(|e| e.to_string())?
             .map(|entry| {
                 let (key, value) = entry.map_err(|e| e.to_string())?;
-                Ok(if customer_device_key_is_stale(value.value(), &stale_ids)? {
-                    Some(key.value().to_string())
-                } else {
-                    None
-                })
+                Ok(
+                    if customer_device_key_is_stale(value.value(), &stale_ids)? {
+                        Some(key.value().to_string())
+                    } else {
+                        None
+                    },
+                )
             })
             .collect::<Result<Vec<_>, String>>()?
             .into_iter()
@@ -362,9 +366,9 @@ fn cleanup_stale_customer_sessions_with_db(
 #[cfg(test)]
 mod tests {
     use super::{
+        CUSTOMER_DEVICE_KEYS_TABLE, USED_SESSION_RETENTION_SECONDS,
         cleanup_stale_customer_sessions_with_db, customer_device_key_is_stale,
         strip_expired_voucher_sales_details, voucher_protects_recovery_session,
-        CUSTOMER_DEVICE_KEYS_TABLE, USED_SESSION_RETENTION_SECONDS,
     };
     use crate::utils::db::Voucher;
     use std::collections::HashSet;
@@ -372,8 +376,8 @@ mod tests {
     #[test]
     fn database_cleanup_preserves_legacy_recovery_and_removes_old_stale_voucher() {
         use crate::utils::db::{
-            BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
-            VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, Session,
+            BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session,
+            VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE,
         };
         use redb::{Database, ReadableDatabase};
         use std::time::{SystemTime, UNIX_EPOCH};
@@ -445,15 +449,45 @@ mod tests {
             let txn = db.begin_write().unwrap();
             {
                 let mut sessions = txn.open_table(SESSIONS_TABLE).unwrap();
-                sessions.insert("legacy-session", serde_json::to_string(&legacy_session).unwrap().as_str()).unwrap();
-                sessions.insert("old-session", serde_json::to_string(&old_session).unwrap().as_str()).unwrap();
-                sessions.insert("retained-session", serde_json::to_string(&retained_session).unwrap().as_str()).unwrap();
+                sessions
+                    .insert(
+                        "legacy-session",
+                        serde_json::to_string(&legacy_session).unwrap().as_str(),
+                    )
+                    .unwrap();
+                sessions
+                    .insert(
+                        "old-session",
+                        serde_json::to_string(&old_session).unwrap().as_str(),
+                    )
+                    .unwrap();
+                sessions
+                    .insert(
+                        "retained-session",
+                        serde_json::to_string(&retained_session).unwrap().as_str(),
+                    )
+                    .unwrap();
             }
             {
                 let mut vouchers = txn.open_table(VOUCHERS_TABLE).unwrap();
-                vouchers.insert("legacy1", serde_json::to_string(&legacy_voucher).unwrap().as_str()).unwrap();
-                vouchers.insert("old001", serde_json::to_string(&old_voucher).unwrap().as_str()).unwrap();
-                vouchers.insert("retain1", serde_json::to_string(&retained_voucher).unwrap().as_str()).unwrap();
+                vouchers
+                    .insert(
+                        "legacy1",
+                        serde_json::to_string(&legacy_voucher).unwrap().as_str(),
+                    )
+                    .unwrap();
+                vouchers
+                    .insert(
+                        "old001",
+                        serde_json::to_string(&old_voucher).unwrap().as_str(),
+                    )
+                    .unwrap();
+                vouchers
+                    .insert(
+                        "retain1",
+                        serde_json::to_string(&retained_voucher).unwrap().as_str(),
+                    )
+                    .unwrap();
             }
             txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
             txn.open_table(DEVICE_SESSIONS_TABLE).unwrap();
@@ -476,16 +510,14 @@ mod tests {
             assert!(sessions.get("old-session").unwrap().is_none());
 
             let vouchers = txn.open_table(VOUCHERS_TABLE).unwrap();
-            let retained: Voucher = serde_json::from_str(
-                vouchers.get("legacy1").unwrap().unwrap().value(),
-            ).unwrap();
+            let retained: Voucher =
+                serde_json::from_str(vouchers.get("legacy1").unwrap().unwrap().value()).unwrap();
             assert!(retained.used);
             assert_eq!(retained.session_id.as_deref(), Some("legacy-session"));
             assert_eq!(retained.redeemed_at, None);
             assert!(vouchers.get("old001").unwrap().is_none());
-            let sanitized: Voucher = serde_json::from_str(
-                vouchers.get("retain1").unwrap().unwrap().value(),
-            ).unwrap();
+            let sanitized: Voucher =
+                serde_json::from_str(vouchers.get("retain1").unwrap().unwrap().value()).unwrap();
             assert_eq!(sanitized.price, 0.0);
             assert_eq!(sanitized.time, 0);
             assert_eq!(sanitized.created_at, None);
@@ -565,8 +597,9 @@ mod tests {
                 "session_id":"session-1",
                 "redeemed_at":null,
                 "voucher_reference":null
-            }"#
-        ).unwrap();
+            }"#,
+        )
+        .unwrap();
 
         assert!(voucher_protects_recovery_session(&voucher, 2_000_000_000));
     }
@@ -586,8 +619,9 @@ mod tests {
                 "session_id":"session-1",
                 "redeemed_at":1900000000,
                 "voucher_reference":null
-            }"#
-        ).unwrap();
+            }"#,
+        )
+        .unwrap();
 
         assert!(voucher_protects_recovery_session(&voucher, 1_899_999_999));
         assert!(!voucher_protects_recovery_session(&voucher, 1_900_000_000));

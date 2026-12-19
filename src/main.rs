@@ -117,7 +117,9 @@ fn main() {
                         }
                     }
                     Err(error) => {
-                        eprintln!("Captive-portal runtime setup failed; OpenWrt infrastructure was left unchanged: {error}");
+                        eprintln!(
+                            "Captive-portal runtime setup failed; OpenWrt infrastructure was left unchanged: {error}"
+                        );
                         utils::network_config::NetworkApplyStatus {
                             status: "failed".to_string(),
                             message: error,
@@ -125,13 +127,16 @@ fn main() {
                         }
                     }
                 };
-                if let Err(error) = utils::network_config::save_network_apply_status(&apply_status) {
+                if let Err(error) = utils::network_config::save_network_apply_status(&apply_status)
+                {
                     eprintln!("Failed to persist network apply status: {error}");
                 }
                 utils::setup_captive_portal::restore_qos_settings();
             }
             Err(error) => {
-                eprintln!("Live OpenWrt customer network detection failed. LibreFi will not apply stale database network settings: {error}");
+                eprintln!(
+                    "Live OpenWrt customer network detection failed. LibreFi will not apply stale database network settings: {error}"
+                );
                 utils::network_config::set_active_network_config(
                     utils::network_config::NetworkConfig::default(),
                 );
@@ -147,7 +152,15 @@ fn main() {
         }
     }
 
-    crate::utils::system_logs::log_event("Info", "Service and system", "LibreFi started", "main", "Success", "LibreFi service initialized", None);
+    crate::utils::system_logs::log_event(
+        "Info",
+        "Service and system",
+        "LibreFi started",
+        "main",
+        "Success",
+        "LibreFi service initialized",
+        None,
+    );
     let _ = crate::utils::system_logs::prune_expired();
     routes::admin::system_health::initialize();
 

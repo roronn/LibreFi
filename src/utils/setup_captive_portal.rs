@@ -47,14 +47,21 @@ pub fn setup_captive_portal(
     portal_dns_port: u16,
 ) -> Result<(), String> {
     if !valid_linux_interface_name(lan_iface) || !interface_exists(lan_iface) {
-        return Err(format!("Configured customer LAN interface '{lan_iface}' does not exist."));
+        return Err(format!(
+            "Configured customer LAN interface '{lan_iface}' does not exist."
+        ));
     }
-    let portal_ip: Ipv4Addr = portal_ip.parse()
+    let portal_ip: Ipv4Addr = portal_ip
+        .parse()
         .map_err(|_| "Portal IP must be a valid IPv4 address.".to_string())?;
     if portal_dns_port == 0 {
         return Err("Captive DNS port must be between 1 and 65535.".to_string());
     }
-    if !Command::new("nft").arg("--version").output().is_ok_and(|output| output.status.success()) {
+    if !Command::new("nft")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
         return Err("nftables is unavailable. Install the OpenWrt nftables package before starting LibreFi.".to_string());
     }
 
@@ -63,15 +70,20 @@ pub fn setup_captive_portal(
     let snapshot_dir = format!(
         "/tmp/librefi-nft-rollback-{}-{}",
         std::process::id(),
-        SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos()
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
     );
-    let snapshot = format!(r#"
+    let snapshot = format!(
+        r#"
         set -e
         mkdir -p '{snapshot_dir}'
         if nft list table inet librefi > '{snapshot_dir}/librefi.nft' 2>/dev/null; then
             echo present > '{snapshot_dir}/present'
         fi
-    "#);
+    "#
+    );
     run_sh_cmd(&snapshot, false)?;
 
     match setup_captive_portal_inner(lan_iface, &portal_ip.to_string(), portal_dns_port) {
@@ -80,18 +92,24 @@ pub fn setup_captive_portal(
             Ok(())
         }
         Err(error) => {
-            let rollback = format!(r#"
+            let rollback = format!(
+                r#"
                 set -e
                 nft delete table inet librefi 2>/dev/null || true
                 if [ -f '{snapshot_dir}/present' ]; then
                     nft -f '{snapshot_dir}/librefi.nft'
                 fi
-            "#);
+            "#
+            );
             let rollback_result = run_sh_cmd(&rollback, false);
             let _ = std::fs::remove_dir_all(&snapshot_dir);
             match rollback_result {
-                Ok(()) => Err(format!("Captive-portal runtime rules failed; the previous LibreFi nftables table was restored. {error}")),
-                Err(rollback_error) => Err(format!("Captive-portal runtime rules failed: {error}. AUTOMATIC NFTABLES ROLLBACK FAILED: {rollback_error}")),
+                Ok(()) => Err(format!(
+                    "Captive-portal runtime rules failed; the previous LibreFi nftables table was restored. {error}"
+                )),
+                Err(rollback_error) => Err(format!(
+                    "Captive-portal runtime rules failed: {error}. AUTOMATIC NFTABLES ROLLBACK FAILED: {rollback_error}"
+                )),
             }
         }
     }
@@ -157,14 +175,19 @@ fn setup_captive_portal_inner(
 
 fn resolve_optional_interface_device(logical_iface: &str) -> Option<String> {
     let output = Command::new("ubus")
-        .args(["call", &format!("network.interface.{logical_iface}"), "status"])
+        .args([
+            "call",
+            &format!("network.interface.{logical_iface}"),
+            "status",
+        ])
         .output()
         .ok()?;
     if !output.status.success() {
         return None;
     }
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-    ["l3_device", "device"].iter()
+    ["l3_device", "device"]
+        .iter()
         .filter_map(|key| value.get(*key).and_then(serde_json::Value::as_str))
         .find(|device| valid_linux_interface_name(device) && interface_exists(device))
         .map(str::to_string)
@@ -172,14 +195,16 @@ fn resolve_optional_interface_device(logical_iface: &str) -> Option<String> {
 
 #[cfg(test)]
 mod runtime_tests {
-    use super::{valid_linux_interface_name};
+    use super::valid_linux_interface_name;
 
     #[test]
     fn interface_names_are_strictly_validated() {
         assert!(valid_linux_interface_name("br-lan"));
         assert!(valid_linux_interface_name("br-lan.30"));
         assert!(!valid_linux_interface_name("br-lan;reboot"));
-        assert!(!valid_linux_interface_name("interface-name-that-is-too-long"));
+        assert!(!valid_linux_interface_name(
+            "interface-name-that-is-too-long"
+        ));
     }
 }
 

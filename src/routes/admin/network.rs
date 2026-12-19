@@ -1,6 +1,8 @@
 use crate::network::server::Server;
 use crate::utils::db::{CONFIG_TABLE, get_db};
-use crate::utils::network_config::{NetworkApplyStatus, load_network_apply_status, save_network_apply_status};
+use crate::utils::network_config::{
+    NetworkApplyStatus, load_network_apply_status, save_network_apply_status,
+};
 use redb::ReadableDatabase;
 use serde_json::json;
 
@@ -117,7 +119,8 @@ pub fn handle_network(server: &mut Server) {
             "wifi_grace_seconds": seconds,
             "wifi_detection_interval_seconds": detection.interval_seconds,
             "wifi_detection_timeout_seconds": detection.inactivity_timeout_seconds
-        })).unwrap();
+        }))
+        .unwrap();
         res.content_type = "application/json".to_string();
     });
     server.post("/api/admin/session-settings", |req, res| {
@@ -160,10 +163,9 @@ pub fn handle_network(server: &mut Server) {
             .get("wifi_detection_timeout_seconds")
             .and_then(|value| value.as_u64())
             .unwrap_or(current_detection.inactivity_timeout_seconds);
-        if let Err(error) = crate::utils::wifi_monitor::validate_settings(
-            interval_seconds,
-            timeout_seconds,
-        ) {
+        if let Err(error) =
+            crate::utils::wifi_monitor::validate_settings(interval_seconds, timeout_seconds)
+        {
             res.status = 400;
             res.body = serde_json::to_vec(&json!({"error": error})).unwrap();
             res.content_type = "application/json".to_string();

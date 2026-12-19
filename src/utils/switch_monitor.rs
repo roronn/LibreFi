@@ -19,17 +19,25 @@ const OID_DOT1Q_UNTAGGED: &str = "1.3.6.1.2.1.17.7.1.4.3.1.4";
 
 fn walk(host: &str, community: &str, oid: &str) -> Result<Vec<(String, String)>, String> {
     let output = Command::new("snmpwalk")
-        .args(["-v2c", "-c", community, "-On", "-t", "2", "-r", "0", host, oid])
+        .args([
+            "-v2c", "-c", community, "-On", "-t", "2", "-r", "0", host, oid,
+        ])
         .output()
-        .map_err(|_| "SNMP client unavailable. Install the OpenWrt snmp-utils package and try again.".to_string())?;
+        .map_err(|_| {
+            "SNMP client unavailable. Install the OpenWrt snmp-utils package and try again."
+                .to_string()
+        })?;
     if !output.status.success() {
         return Err("SNMP query failed. Check the switch IP, read-only community, SNMP setting, and network access.".to_string());
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout.lines().filter_map(|line| {
-        let (oid, value) = line.split_once(" = ")?;
-        Some((oid.trim().to_string(), value.trim().to_string()))
-    }).collect())
+    Ok(stdout
+        .lines()
+        .filter_map(|line| {
+            let (oid, value) = line.split_once(" = ")?;
+            Some((oid.trim().to_string(), value.trim().to_string()))
+        })
+        .collect())
 }
 
 fn suffix(oid: &str, base: &str) -> Option<String> {
@@ -37,7 +45,10 @@ fn suffix(oid: &str, base: &str) -> Option<String> {
 }
 
 fn integer(value: &str) -> Option<u64> {
-    let raw = value.split_once(':').map(|(_, v)| v.trim()).unwrap_or(value.trim());
+    let raw = value
+        .split_once(':')
+        .map(|(_, v)| v.trim())
+        .unwrap_or(value.trim());
     if let Ok(number) = raw.parse::<u64>() {
         return Some(number);
     }
@@ -46,11 +57,16 @@ fn integer(value: &str) -> Option<u64> {
 }
 
 fn text_value(value: &str) -> String {
-    value.split_once(':').map(|(_, v)| v.trim().trim_matches('"').to_string()).unwrap_or_else(|| value.to_string())
+    value
+        .split_once(':')
+        .map(|(_, v)| v.trim().trim_matches('"').to_string())
+        .unwrap_or_else(|| value.to_string())
 }
 
 fn port_bitmap(value: &str) -> Vec<u32> {
-    let Some((_, raw)) = value.split_once(':') else { return Vec::new() };
+    let Some((_, raw)) = value.split_once(':') else {
+        return Vec::new();
+    };
     raw.split_whitespace()
         .filter_map(|byte| u8::from_str_radix(byte, 16).ok())
         .enumerate()
@@ -67,15 +83,33 @@ fn port_bitmap(value: &str) -> Vec<u32> {
 }
 
 fn mac_from_suffix(value: &str) -> Option<String> {
-    let octets: Vec<u8> = value.split('.').map(str::parse).collect::<Result<_, _>>().ok()?;
-    if octets.len() != 6 { return None; }
-    Some(octets.iter().map(|v| format!("{v:02x}")).collect::<Vec<_>>().join(":"))
+    let octets: Vec<u8> = value
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    if octets.len() != 6 {
+        return None;
+    }
+    Some(
+        octets
+            .iter()
+            .map(|v| format!("{v:02x}"))
+            .collect::<Vec<_>>()
+            .join(":"),
+    )
 }
 
 fn monitor_snmp_v2c(host: &str, community: &str) -> Result<Value, String> {
-    host.parse::<IpAddr>().map_err(|_| "Enter a valid switch management IP address.".to_string())?;
-    if community.is_empty() || community.len() > 128 || !community.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-        return Err("SNMP community must be 1–128 printable characters without spaces.".to_string());
+    host.parse::<IpAddr>()
+        .map_err(|_| "Enter a valid switch management IP address.".to_string())?;
+    if community.is_empty()
+        || community.len() > 128
+        || !community.bytes().all(|b| (0x21..=0x7e).contains(&b))
+    {
+        return Err(
+            "SNMP community must be 1–128 printable characters without spaces.".to_string(),
+        );
     }
 
     let descr = walk(host, community, OID_IF_DESCR)?;
@@ -93,66 +127,112 @@ fn monitor_snmp_v2c(host: &str, community: &str) -> Result<Value, String> {
     let mut interfaces: BTreeMap<u32, HashMap<&str, String>> = BTreeMap::new();
     for (oid, value) in descr {
         if let Some(index) = suffix(&oid, OID_IF_DESCR).and_then(|v| v.parse::<u32>().ok()) {
-            interfaces.entry(index).or_default().insert("name", text_value(&value));
+            interfaces
+                .entry(index)
+                .or_default()
+                .insert("name", text_value(&value));
         }
     }
     for (oid, value) in types {
         if let Some(index) = suffix(&oid, OID_IF_TYPE).and_then(|v| v.parse::<u32>().ok()) {
-            interfaces.entry(index).or_default().insert("type", integer(&value).unwrap_or(0).to_string());
+            interfaces
+                .entry(index)
+                .or_default()
+                .insert("type", integer(&value).unwrap_or(0).to_string());
         }
     }
     for (oid, value) in speeds {
         if let Some(index) = suffix(&oid, OID_IF_SPEED).and_then(|v| v.parse::<u32>().ok()) {
-            interfaces.entry(index).or_default().insert("speed", integer(&value).unwrap_or(0).to_string());
+            interfaces
+                .entry(index)
+                .or_default()
+                .insert("speed", integer(&value).unwrap_or(0).to_string());
         }
     }
     for (oid, value) in high_speeds {
         if let Some(index) = suffix(&oid, OID_IF_HIGH_SPEED).and_then(|v| v.parse::<u32>().ok()) {
-            interfaces.entry(index).or_default().insert("high_speed", integer(&value).unwrap_or(0).to_string());
+            interfaces
+                .entry(index)
+                .or_default()
+                .insert("high_speed", integer(&value).unwrap_or(0).to_string());
         }
     }
     for (oid, value) in oper {
         if let Some(index) = suffix(&oid, OID_IF_OPER).and_then(|v| v.parse::<u32>().ok()) {
-            interfaces.entry(index).or_default().insert("oper", integer(&value).unwrap_or(0).to_string());
+            interfaces
+                .entry(index)
+                .or_default()
+                .insert("oper", integer(&value).unwrap_or(0).to_string());
         }
     }
 
     let mut bridge_to_if = HashMap::new();
     for (oid, value) in bridge_map {
-        if let (Some(port), Some(ifindex)) = (suffix(&oid, OID_BRIDGE_PORT_IFINDEX).and_then(|v| v.parse::<u32>().ok()), integer(&value)) {
+        if let (Some(port), Some(ifindex)) = (
+            suffix(&oid, OID_BRIDGE_PORT_IFINDEX).and_then(|v| v.parse::<u32>().ok()),
+            integer(&value),
+        ) {
             bridge_to_if.insert(port, ifindex as u32);
         }
     }
-    let learned_status: HashMap<String, u64> = fdb_status.into_iter().filter_map(|(oid, value)| {
-        suffix(&oid, OID_FDB_STATUS).and_then(|key| integer(&value).map(|status| (key, status)))
-    }).collect();
+    let learned_status: HashMap<String, u64> = fdb_status
+        .into_iter()
+        .filter_map(|(oid, value)| {
+            suffix(&oid, OID_FDB_STATUS).and_then(|key| integer(&value).map(|status| (key, status)))
+        })
+        .collect();
     let mut macs: HashMap<u32, Vec<String>> = HashMap::new();
     for (oid, value) in fdb {
-        let Some(mac_suffix) = suffix(&oid, OID_FDB_PORT) else { continue };
-        if learned_status.get(&mac_suffix) != Some(&3) { continue; }
-        let (Some(mac), Some(bridge_port)) = (mac_from_suffix(&mac_suffix), integer(&value)) else { continue };
+        let Some(mac_suffix) = suffix(&oid, OID_FDB_PORT) else {
+            continue;
+        };
+        if learned_status.get(&mac_suffix) != Some(&3) {
+            continue;
+        }
+        let (Some(mac), Some(bridge_port)) = (mac_from_suffix(&mac_suffix), integer(&value)) else {
+            continue;
+        };
         if let Some(ifindex) = bridge_to_if.get(&(bridge_port as u32)) {
             macs.entry(*ifindex).or_default().push(mac);
         }
     }
     let mut pvid_by_if = HashMap::new();
     for (oid, value) in pvids {
-        if let (Some(port), Some(pvid)) = (suffix(&oid, OID_DOT1Q_PVID).and_then(|v| v.parse::<u32>().ok()), integer(&value)) {
-            if let Some(ifindex) = bridge_to_if.get(&port) { pvid_by_if.insert(*ifindex, pvid); }
+        if let (Some(port), Some(pvid)) = (
+            suffix(&oid, OID_DOT1Q_PVID).and_then(|v| v.parse::<u32>().ok()),
+            integer(&value),
+        ) {
+            if let Some(ifindex) = bridge_to_if.get(&port) {
+                pvid_by_if.insert(*ifindex, pvid);
+            }
         }
     }
 
-    let untagged_by_vlan: HashMap<u32, Vec<u32>> = vlan_untagged.into_iter().filter_map(|(oid, value)| {
-        suffix(&oid, OID_DOT1Q_UNTAGGED).and_then(|vlan| vlan.parse::<u32>().ok().map(|id| (id, port_bitmap(&value))))
-    }).collect();
+    let untagged_by_vlan: HashMap<u32, Vec<u32>> = vlan_untagged
+        .into_iter()
+        .filter_map(|(oid, value)| {
+            suffix(&oid, OID_DOT1Q_UNTAGGED)
+                .and_then(|vlan| vlan.parse::<u32>().ok().map(|id| (id, port_bitmap(&value))))
+        })
+        .collect();
     let mut vlan_membership_by_if: HashMap<u32, Vec<String>> = HashMap::new();
     for (oid, value) in vlan_egress {
-        let Some(vlan_id) = suffix(&oid, OID_DOT1Q_EGRESS).and_then(|v| v.parse::<u32>().ok()) else { continue };
+        let Some(vlan_id) = suffix(&oid, OID_DOT1Q_EGRESS).and_then(|v| v.parse::<u32>().ok())
+        else {
+            continue;
+        };
         let untagged_ports = untagged_by_vlan.get(&vlan_id).cloned().unwrap_or_default();
         for bridge_port in port_bitmap(&value) {
             if let Some(ifindex) = bridge_to_if.get(&bridge_port) {
-                let mode = if untagged_ports.contains(&bridge_port) { "untagged" } else { "tagged" };
-                vlan_membership_by_if.entry(*ifindex).or_default().push(format!("VLAN {vlan_id} {mode}"));
+                let mode = if untagged_ports.contains(&bridge_port) {
+                    "untagged"
+                } else {
+                    "tagged"
+                };
+                vlan_membership_by_if
+                    .entry(*ifindex)
+                    .or_default()
+                    .push(format!("VLAN {vlan_id} {mode}"));
             }
         }
     }
@@ -178,7 +258,9 @@ fn monitor_snmp_v2c(host: &str, community: &str) -> Result<Value, String> {
     }).collect();
 
     if ports.is_empty() {
-        return Err("The switch returned no physical Ethernet interfaces through IF-MIB.".to_string());
+        return Err(
+            "The switch returned no physical Ethernet interfaces through IF-MIB.".to_string(),
+        );
     }
     Ok(json!({
         "ok": true,
@@ -190,7 +272,6 @@ fn monitor_snmp_v2c(host: &str, community: &str) -> Result<Value, String> {
         ]
     }))
 }
-
 
 /// Provider contract for read-only switch discovery.
 ///
@@ -217,14 +298,17 @@ impl SwitchProvider for SnmpV2cProvider<'_> {
         if let Some(object) = snapshot.as_object_mut() {
             object.insert("provider".to_string(), json!(self.provider_id()));
             object.insert("read_only".to_string(), json!(true));
-            object.insert("capabilities".to_string(), json!({
-                "port_inventory": "supported",
-                "link_state": "supported",
-                "speed": "supported_when_reported",
-                "mac_to_port": "supported_when_forwarding_table_is_exposed",
-                "vlan_membership": "supported_when_q_bridge_mib_is_exposed",
-                "lldp_neighbors": "not_queried"
-            }));
+            object.insert(
+                "capabilities".to_string(),
+                json!({
+                    "port_inventory": "supported",
+                    "link_state": "supported",
+                    "speed": "supported_when_reported",
+                    "mac_to_port": "supported_when_forwarding_table_is_exposed",
+                    "vlan_membership": "supported_when_q_bridge_mib_is_exposed",
+                    "lldp_neighbors": "not_queried"
+                }),
+            );
         }
         Ok(snapshot)
     }
@@ -235,7 +319,6 @@ pub fn monitor(host: &str, community: &str) -> Result<Value, String> {
     SnmpV2cProvider { host, community }.discover()
 }
 
-
 /// Read-only LLDP/local-interface snapshot. LLDP reports adjacent equipment only;
 /// it is not a switch-wide port inventory or an end-device discovery mechanism.
 pub fn local_snapshot(labels: &std::collections::BTreeMap<String, String>) -> Value {
@@ -245,15 +328,25 @@ pub fn local_snapshot(labels: &std::collections::BTreeMap<String, String>) -> Va
     if let Ok(entries) = fs::read_dir("/sys/class/net") {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name == "lo" || name.is_empty() || name.len() > 64
-                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
-            { continue; }
+            if name == "lo"
+                || name.is_empty()
+                || name.len() > 64
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
+            {
+                continue;
+            }
             let path = entry.path();
             let resolved = fs::canonicalize(&path).unwrap_or(path.clone());
-            if resolved.to_string_lossy().contains("/virtual/") { continue; }
+            if resolved.to_string_lossy().contains("/virtual/") {
+                continue;
+            }
             let state = fs::read_to_string(path.join("operstate")).unwrap_or_default();
-            let speed = fs::read_to_string(path.join("speed")).ok()
-                .and_then(|v| v.trim().parse::<u64>().ok()).filter(|v| *v > 0);
+            let speed = fs::read_to_string(path.join("speed"))
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|v| *v > 0);
             interfaces.push(json!({
                 "name": name,
                 "link": match state.trim() { "up" => "up", "down" => "down", _ => "unknown" },
@@ -265,15 +358,20 @@ pub fn local_snapshot(labels: &std::collections::BTreeMap<String, String>) -> Va
         }
     }
 
-    let lldp = Command::new("lldpcli").args(["show", "neighbors", "-f", "json"]).output();
+    let lldp = Command::new("lldpcli")
+        .args(["show", "neighbors", "-f", "json"])
+        .output();
     let (lldp_status, neighbors) = match lldp {
         Err(_) => ("unavailable", Vec::new()),
         Ok(output) if !output.status.success() => ("not_configured_or_query_failed", Vec::new()),
         Ok(output) => match serde_json::from_slice::<Value>(&output.stdout) {
             Err(_) => ("query_failed_invalid_output", Vec::new()),
             Ok(value) => {
-                let rows = value.pointer("/lldp/interface").and_then(Value::as_array)
-                    .cloned().unwrap_or_default();
+                let rows = value
+                    .pointer("/lldp/interface")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 let found = rows.into_iter().map(|row| {
                     let local = row.get("name").and_then(Value::as_str).unwrap_or("unknown");
                     let chassis = row.get("chassis").and_then(Value::as_array)
@@ -296,7 +394,7 @@ pub fn local_snapshot(labels: &std::collections::BTreeMap<String, String>) -> Va
                 }).collect::<Vec<_>>();
                 ("available", found)
             }
-        }
+        },
     };
 
     json!({
@@ -332,16 +430,31 @@ mod local_discovery_tests {
         let sample = json!({"lldp":{"interface":[{"name":"eth0","chassis":[{"name":["edge-switch"],"descr":"Managed switch"}],"port":[{"id":{"value":"Port 7"},"descr":"uplink"}]}]}});
         let row = sample.pointer("/lldp/interface/0").unwrap();
         assert_eq!(row.get("name").and_then(Value::as_str), Some("eth0"));
-        assert_eq!(row.pointer("/port/0/id/value").and_then(Value::as_str), Some("Port 7"));
+        assert_eq!(
+            row.pointer("/port/0/id/value").and_then(Value::as_str),
+            Some("Port 7")
+        );
         assert!(row.get("clients").is_none());
     }
 
     #[test]
     fn local_snapshot_is_read_only_and_reports_limited_scope() {
         let snapshot = local_snapshot(&std::collections::BTreeMap::new());
-        assert_eq!(snapshot.get("read_only").and_then(Value::as_bool), Some(true));
-        assert_eq!(snapshot.pointer("/capabilities/remote_switch_port_inventory").and_then(Value::as_str), Some("unsupported_by_lldp"));
-        assert!(snapshot.get("neighbors").and_then(Value::as_array).is_some());
+        assert_eq!(
+            snapshot.get("read_only").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            snapshot
+                .pointer("/capabilities/remote_switch_port_inventory")
+                .and_then(Value::as_str),
+            Some("unsupported_by_lldp")
+        );
+        assert!(
+            snapshot
+                .get("neighbors")
+                .and_then(Value::as_array)
+                .is_some()
+        );
     }
 }
-

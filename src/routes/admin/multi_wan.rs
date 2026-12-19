@@ -1,7 +1,7 @@
 use super::auth::parse_admin_payload;
 use crate::network::server::Server;
 use crate::utils::multi_wan::{
-    load_multi_wan_config, normalized_shares, save_multi_wan_config, MultiWanConfig,
+    MultiWanConfig, load_multi_wan_config, normalized_shares, save_multi_wan_config,
 };
 use serde_json::json;
 

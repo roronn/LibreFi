@@ -8,8 +8,8 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
     process::{Command, Stdio},
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
@@ -52,7 +52,6 @@ struct AccessPointIdPayload {
     ap_id: String,
 }
 
-
 #[derive(Debug, Serialize)]
 struct DiscoveredAccessPoint {
     ip: String,
@@ -63,11 +62,23 @@ struct DiscoveredAccessPoint {
 }
 
 fn parse_mac_address(value: &str) -> Option<String> {
-    let parts: Vec<&str> = value.split(|character| character == ':' || character == '-').collect();
-    if parts.len() != 6 || parts.iter().any(|part| part.len() != 2 || !part.chars().all(|c| c.is_ascii_hexdigit())) {
+    let parts: Vec<&str> = value
+        .split(|character| character == ':' || character == '-')
+        .collect();
+    if parts.len() != 6
+        || parts
+            .iter()
+            .any(|part| part.len() != 2 || !part.chars().all(|c| c.is_ascii_hexdigit()))
+    {
         return None;
     }
-    Some(parts.iter().map(|part| part.to_ascii_lowercase()).collect::<Vec<_>>().join(":"))
+    Some(
+        parts
+            .iter()
+            .map(|part| part.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join(":"),
+    )
 }
 
 fn read_arp_neighbors() -> HashMap<Ipv4Addr, String> {
@@ -90,7 +101,10 @@ fn read_arp_neighbors() -> HashMap<Ipv4Addr, String> {
     let mut neighbors = HashMap::new();
     for line in output.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        let Some(ip) = fields.iter().find_map(|field| field.parse::<Ipv4Addr>().ok()) else {
+        let Some(ip) = fields
+            .iter()
+            .find_map(|field| field.parse::<Ipv4Addr>().ok())
+        else {
             continue;
         };
         let Some(mac) = fields.iter().find_map(|field| parse_mac_address(field)) else {
@@ -104,9 +118,19 @@ fn read_arp_neighbors() -> HashMap<Ipv4Addr, String> {
 fn ping_host(ip: Ipv4Addr) -> bool {
     let mut command = Command::new("ping");
     #[cfg(target_os = "windows")]
-    command.arg("-n").arg("1").arg("-w").arg("400").arg(ip.to_string());
+    command
+        .arg("-n")
+        .arg("1")
+        .arg("-w")
+        .arg("400")
+        .arg(ip.to_string());
     #[cfg(not(target_os = "windows"))]
-    command.arg("-c").arg("1").arg("-W").arg("1").arg(ip.to_string());
+    command
+        .arg("-c")
+        .arg("1")
+        .arg("-W")
+        .arg("1")
+        .arg(ip.to_string());
 
     command
         .stdin(Stdio::null())
@@ -172,18 +196,20 @@ fn scan_lan_access_points() -> Result<Vec<DiscoveredAccessPoint>, String> {
         let hosts = Arc::clone(&hosts);
         let next = Arc::clone(&next);
         let online = Arc::clone(&online);
-        workers.push(thread::spawn(move || loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(ip) = hosts.get(index).copied() else {
-                break;
-            };
-            let ping_responded = ping_host(ip);
-            let management_port_responded = [80, 443, 8080, 8443, 22]
-                .into_iter()
-                .any(|port| tcp_port_open(ip, port));
-            if ping_responded || management_port_responded {
-                if let Ok(mut found) = online.lock() {
-                    found.push(ip);
+        workers.push(thread::spawn(move || {
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(ip) = hosts.get(index).copied() else {
+                    break;
+                };
+                let ping_responded = ping_host(ip);
+                let management_port_responded = [80, 443, 8080, 8443, 22]
+                    .into_iter()
+                    .any(|port| tcp_port_open(ip, port));
+                if ping_responded || management_port_responded {
+                    if let Ok(mut found) = online.lock() {
+                        found.push(ip);
+                    }
                 }
             }
         }));
@@ -220,7 +246,6 @@ fn scan_lan_access_points() -> Result<Vec<DiscoveredAccessPoint>, String> {
 
     Ok(discovered)
 }
-
 
 #[cfg(test)]
 mod access_point_discovery_tests {
@@ -368,7 +393,6 @@ pub fn handle_access_points(server: &mut Server) {
             Err(error) => json_response(res, 500, serde_json::json!({"ok": false, "error": error})),
         }
     });
-
 
     server.post("/api/admin/access-points/scan", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {

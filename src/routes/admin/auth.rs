@@ -21,11 +21,7 @@ fn now() -> u64 {
         .as_secs()
 }
 
-fn is_in_subnet(
-    client_ip: std::net::Ipv4Addr,
-    subnet_ip: &str,
-    netmask: &str,
-) -> bool {
+fn is_in_subnet(client_ip: std::net::Ipv4Addr, subnet_ip: &str, netmask: &str) -> bool {
     let Ok(subnet_ip) = subnet_ip.parse::<std::net::Ipv4Addr>() else {
         return false;
     };
@@ -47,11 +43,7 @@ fn is_allowed_admin_ip(ip: &str) -> bool {
     let config = active_network_config();
 
     is_in_subnet(client_ip, &config.portal_ip, &config.lan_netmask)
-        || is_in_subnet(
-            client_ip,
-            &config.management_ip,
-            &config.management_netmask,
-        )
+        || is_in_subnet(client_ip, &config.management_ip, &config.management_netmask)
 }
 
 fn is_same_origin(req: &Request) -> bool {
@@ -373,7 +365,15 @@ pub fn handle_auth(server: &mut Server) {
             }
         }
         clear_cookie(res);
-        crate::utils::system_logs::log_event("Info", "Admin and security", "Admin logout", "admin_auth", "Success", "Admin session ended", None);
+        crate::utils::system_logs::log_event(
+            "Info",
+            "Admin and security",
+            "Admin logout",
+            "admin_auth",
+            "Success",
+            "Admin session ended",
+            None,
+        );
         json_response(res, 200, serde_json::json!({"ok":true}));
     });
 

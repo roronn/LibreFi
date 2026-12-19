@@ -36,7 +36,9 @@ fn json_retry_error(status: u16, message: &str, retry_after_seconds: u64, res: &
     res.body = serde_json::json!({
         "error": message,
         "retry_after_seconds": retry_after_seconds
-    }).to_string().into_bytes();
+    })
+    .to_string()
+    .into_bytes();
     res.content_type = "application/json".to_string();
 }
 
@@ -133,7 +135,9 @@ pub fn redeem(server: &mut Server) {
         let (mut status_count, status_last_fail) = get_fail_count(&status_client_key);
         let status_now = current_timestamp();
         if status_count >= 10 && status_now.saturating_sub(status_last_fail) < 7 {
-            let remaining = 7_u64.saturating_sub(status_now.saturating_sub(status_last_fail)).max(1);
+            let remaining = 7_u64
+                .saturating_sub(status_now.saturating_sub(status_last_fail))
+                .max(1);
             json_retry_error(
                 429,
                 &format!("Too many recovery checks. Try again in {remaining} seconds."),

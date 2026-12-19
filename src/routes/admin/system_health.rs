@@ -88,11 +88,13 @@ pub fn initialize() {
 
     if let Err(error) = std::thread::Builder::new()
         .name("system-telemetry".to_string())
-        .spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(TELEMETRY_INTERVAL_SECONDS));
-            let sample = collect_telemetry_sample();
-            if let Err(error) = save_telemetry_sample(&sample) {
-                eprintln!("System telemetry sample failed: {error}");
+        .spawn(|| {
+            loop {
+                std::thread::sleep(Duration::from_secs(TELEMETRY_INTERVAL_SECONDS));
+                let sample = collect_telemetry_sample();
+                if let Err(error) = save_telemetry_sample(&sample) {
+                    eprintln!("System telemetry sample failed: {error}");
+                }
             }
         })
     {
@@ -120,9 +122,7 @@ fn capacity(total: u64, available: u64) -> Capacity {
 }
 
 #[cfg(not(windows))]
-fn cpu_used_pct_from_snapshot(
-    source: &OnceLock<Mutex<Option<(u64, u64)>>>,
-) -> Option<f64> {
+fn cpu_used_pct_from_snapshot(source: &OnceLock<Mutex<Option<(u64, u64)>>>) -> Option<f64> {
     let contents = fs::read_to_string("/proc/stat").ok()?;
     let line = contents.lines().find(|line| line.starts_with("cpu "))?;
     let values: Vec<u64> = line
@@ -392,8 +392,14 @@ fn collect_telemetry_sample() -> TelemetrySample {
         let metrics = windows_metrics();
         (
             metrics.as_ref().and_then(|value| value.cpu_used_pct),
-            metrics.as_ref().and_then(|value| value.ram.as_ref()).map(|value| value.used_pct),
-            metrics.as_ref().and_then(|value| value.storage.as_ref()).map(|value| value.used_pct),
+            metrics
+                .as_ref()
+                .and_then(|value| value.ram.as_ref())
+                .map(|value| value.used_pct),
+            metrics
+                .as_ref()
+                .and_then(|value| value.storage.as_ref())
+                .map(|value| value.used_pct),
         )
     };
 
@@ -407,18 +413,27 @@ fn collect_telemetry_sample() -> TelemetrySample {
 
 fn prune_expired_telemetry(now: u64) -> Result<usize, String> {
     let cutoff = now.saturating_sub(TELEMETRY_RETENTION_SECONDS);
-    let txn = crate::utils::db::get_db().begin_write().map_err(|error| error.to_string())?;
+    let txn = crate::utils::db::get_db()
+        .begin_write()
+        .map_err(|error| error.to_string())?;
     let removed = {
-        let mut table = txn.open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
+        let mut table = txn
+            .open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
             .map_err(|error| error.to_string())?;
         let expired = {
             let range = table.range(..cutoff).map_err(|error| error.to_string())?;
-            range.map(|entry| {
-                entry.map(|(key, _)| key.value()).map_err(|error| error.to_string())
-            }).collect::<Result<Vec<_>, _>>()?
+            range
+                .map(|entry| {
+                    entry
+                        .map(|(key, _)| key.value())
+                        .map_err(|error| error.to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?
         };
         for timestamp in &expired {
-            table.remove(*timestamp).map_err(|error| error.to_string())?;
+            table
+                .remove(*timestamp)
+                .map_err(|error| error.to_string())?;
         }
         expired.len()
     };
@@ -427,18 +442,29 @@ fn prune_expired_telemetry(now: u64) -> Result<usize, String> {
 }
 
 fn save_telemetry_sample(sample: &TelemetrySample) -> Result<(), String> {
-    let cutoff = sample.sampled_at.saturating_sub(TELEMETRY_RETENTION_SECONDS);
+    let cutoff = sample
+        .sampled_at
+        .saturating_sub(TELEMETRY_RETENTION_SECONDS);
     let encoded = serde_json::to_string(sample).map_err(|error| error.to_string())?;
-    let txn = crate::utils::db::get_db().begin_write().map_err(|error| error.to_string())?;
+    let txn = crate::utils::db::get_db()
+        .begin_write()
+        .map_err(|error| error.to_string())?;
     {
-        let mut table = txn.open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
+        let mut table = txn
+            .open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
             .map_err(|error| error.to_string())?;
-        table.insert(sample.sampled_at, encoded.as_str()).map_err(|error| error.to_string())?;
+        table
+            .insert(sample.sampled_at, encoded.as_str())
+            .map_err(|error| error.to_string())?;
         let expired = {
             let range = table.range(..cutoff).map_err(|error| error.to_string())?;
-            range.map(|entry| {
-                entry.map(|(key, _)| key.value()).map_err(|error| error.to_string())
-            }).collect::<Result<Vec<_>, _>>()?
+            range
+                .map(|entry| {
+                    entry
+                        .map(|(key, _)| key.value())
+                        .map_err(|error| error.to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?
         };
         for timestamp in expired {
             table.remove(timestamp).map_err(|error| error.to_string())?;
@@ -453,17 +479,24 @@ fn downsample_telemetry(points: Vec<TelemetrySample>) -> Vec<TelemetrySample> {
     }
     let stride = points.len().div_ceil(TELEMETRY_MAX_RESPONSE_POINTS);
     let last_index = points.len() - 1;
-    points.into_iter().enumerate().filter_map(|(index, point)| {
-        (index % stride == 0 || index == last_index).then_some(point)
-    }).collect()
+    points
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, point)| (index % stride == 0 || index == last_index).then_some(point))
+        .collect()
 }
 
 fn read_telemetry_range(start: u64, end: u64) -> Result<Vec<TelemetrySample>, String> {
-    let txn = crate::utils::db::get_db().begin_read().map_err(|error| error.to_string())?;
-    let table = txn.open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
+    let txn = crate::utils::db::get_db()
+        .begin_read()
+        .map_err(|error| error.to_string())?;
+    let table = txn
+        .open_table(crate::utils::db::SYSTEM_TELEMETRY_TABLE)
         .map_err(|error| error.to_string())?;
     let mut points = Vec::new();
-    let range = table.range(start..=end).map_err(|error| error.to_string())?;
+    let range = table
+        .range(start..=end)
+        .map_err(|error| error.to_string())?;
     for entry in range {
         let (_, value) = entry.map_err(|error| error.to_string())?;
         let sample = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
@@ -499,7 +532,9 @@ fn handle_telemetry_request(req: &Request, res: &mut Response) {
         return;
     }
 
-    let start = query.start.max(now.saturating_sub(TELEMETRY_RETENTION_SECONDS));
+    let start = query
+        .start
+        .max(now.saturating_sub(TELEMETRY_RETENTION_SECONDS));
     let end = query.end.min(now);
     let points = if start <= end {
         match read_telemetry_range(start, end) {
@@ -526,7 +561,8 @@ fn handle_telemetry_request(req: &Request, res: &mut Response) {
     res.status = 200;
     res.body = serde_json::to_vec(&report).unwrap_or_else(|_| br#"{"ok":false}"#.to_vec());
     res.content_type = "application/json".to_string();
-    res.headers.insert("Cache-Control".to_string(), "no-store".to_string());
+    res.headers
+        .insert("Cache-Control".to_string(), "no-store".to_string());
 }
 
 pub fn handle_system_health(server: &mut Server) {

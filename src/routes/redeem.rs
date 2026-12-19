@@ -30,6 +30,15 @@ fn json_error(status: u16, message: &str, res: &mut Response) {
     res.content_type = "application/json".to_string();
 }
 
+fn json_retry_error(status: u16, message: &str, retry_after_seconds: u64, res: &mut Response) {
+    res.status = status;
+    res.body = serde_json::json!({
+        "error": message,
+        "retry_after_seconds": retry_after_seconds
+    }).to_string().into_bytes();
+    res.content_type = "application/json".to_string();
+}
+
 fn get_fail_count(client_key: &str) -> (u32, u64) {
     let db = get_db();
 
@@ -122,10 +131,12 @@ pub fn redeem(server: &mut Server) {
         let status_client_key = format!("status:{}", req.ip);
         let (mut status_count, status_last_fail) = get_fail_count(&status_client_key);
         let status_now = current_timestamp();
-        if status_count >= 10 && status_now.saturating_sub(status_last_fail) < 60 {
-            json_error(
+        if status_count >= 10 && status_now.saturating_sub(status_last_fail) < 7 {
+            let remaining = 7_u64.saturating_sub(status_now.saturating_sub(status_last_fail)).max(1);
+            json_retry_error(
                 429,
-                "Too many recovery checks. Try again in 60 seconds.",
+                &format!("Too many recovery checks. Try again in {remaining} seconds."),
+                remaining,
                 res,
             );
             return;
@@ -278,10 +289,12 @@ pub fn redeem(server: &mut Server) {
         let now = current_timestamp();
 
         if fail_count >= 5 {
-            if now.saturating_sub(last_fail_ts) < 60 {
-                json_error(
+            if now.saturating_sub(last_fail_ts) < 7 {
+                let remaining = 7_u64.saturating_sub(now.saturating_sub(last_fail_ts)).max(1);
+                json_retry_error(
                     429,
-                    "Too many failed attempts. Try again in 60 seconds.",
+                    &format!("Too many failed attempts. Try again in {remaining} seconds."),
+                    remaining,
                     res,
                 );
                 return;

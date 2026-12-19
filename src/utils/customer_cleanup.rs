@@ -447,7 +447,7 @@ mod tests {
             }"#
         ).unwrap();
 
-        assert!(voucher_protects_recovery_session(&voucher, 1_900_000_001));
+        assert!(voucher_protects_recovery_session(&voucher, 1_899_999_999));
         assert!(!voucher_protects_recovery_session(&voucher, 1_900_000_000));
         voucher.used = false;
         assert!(!voucher_protects_recovery_session(&voucher, 1_900_000_000));

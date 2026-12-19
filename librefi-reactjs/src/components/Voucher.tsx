@@ -73,6 +73,24 @@ function Voucher({
                 body: JSON.stringify({ code: savedVoucher })
             });
 
+            if (res.status === 429) {
+                let retryAfterSeconds = 7;
+                try {
+                    const errorData = await res.json() as {
+                        retry_after_seconds?: number;
+                    };
+                    if (typeof errorData.retry_after_seconds === "number") {
+                        retryAfterSeconds = Math.max(1, Math.ceil(errorData.retry_after_seconds));
+                    }
+                } catch {
+                    // Use the backend's documented default cooldown when the
+                    // response does not contain a readable retry interval.
+                }
+
+                if (!cancelled) setCooldownSeconds(retryAfterSeconds);
+                return;
+            }
+
             if (!res.ok) return;
 
             const json = await res.json();

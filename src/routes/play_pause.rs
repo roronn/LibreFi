@@ -232,6 +232,9 @@ pub fn play_pause(server: &mut Server) {
         }
 
         crate::utils::wifi_monitor::record_customer_activity(&session_id);
+        if let Err(error) = crate::utils::customer_identity::refresh_customer_session_authorization(&session_id) {
+            crate::debug_eprintln!("Could not refresh customer device internet authorization after session state change: {error}");
+        }
 
         // Resolve the client MAC only after the pause timestamp and session
         // state have been committed, so ARP/system lookup latency cannot

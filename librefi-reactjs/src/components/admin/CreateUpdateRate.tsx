@@ -24,8 +24,8 @@ export default function CreateUpdateRate({ getRates, id, price, time, btn }: { g
     const [dialog, setDialog] = useState(false);
 
     useEffect(() => {
-        setFields({ price: price ? price : 0, time: time ? time : 0 })
-    }, [])
+        setFields({ price: price ?? 0, time: time ?? 0 })
+    }, [price, time])
 
     async function updateEdit() {
         setLoading(true)

@@ -124,12 +124,27 @@ function Voucher({
                 if (!res.ok) {
                     let serverErrorMessage = "Failed to update status";
 
+                    let retryAfterSeconds = 0;
                     try {
-                        const errorData = await res.json();
+                        const errorData = await res.json() as {
+                            error?: string;
+                            retry_after_seconds?: number;
+                        };
                         serverErrorMessage = errorData.error || serverErrorMessage;
+                        retryAfterSeconds = typeof errorData.retry_after_seconds === "number"
+                            ? Math.max(1, Math.ceil(errorData.retry_after_seconds))
+                            : 0;
                     } catch {
                         const textError = await res.text();
                         if (textError) serverErrorMessage = textError;
+                    }
+
+                    if (res.status === 429) {
+                        const seconds = retryAfterSeconds || 7;
+                        setCooldownSeconds(seconds);
+                        throw new Error(
+                            `Too many attempts. Please try again in ${seconds} seconds.`
+                        );
                     }
 
                     // A used multi-device voucher is joined through a signed

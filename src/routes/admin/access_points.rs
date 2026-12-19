@@ -23,7 +23,6 @@ struct AccessPoint {
     name: String,
     ip: String,
     location: String,
-    enabled: bool,
     created_at: u64,
 }
 
@@ -33,8 +32,6 @@ struct CreateAccessPointPayload {
     ip: String,
     #[serde(default)]
     location: String,
-    #[serde(default = "default_enabled")]
-    enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -44,7 +41,6 @@ struct UpdateAccessPointPayload {
     ip: String,
     #[serde(default)]
     location: String,
-    enabled: bool,
 }
 
 #[derive(Deserialize)]
@@ -266,10 +262,6 @@ mod access_point_discovery_tests {
     }
 }
 
-fn default_enabled() -> bool {
-    true
-}
-
 fn json_response(res: &mut Response, status: u16, value: serde_json::Value) {
     res.status = status;
     res.body = value.to_string().into_bytes();
@@ -394,6 +386,50 @@ pub fn handle_access_points(server: &mut Server) {
         }
     });
 
+
+    server.post("/api/admin/access-points/check", |req, res| {
+        if let Err((status, body)) = parse_admin_payload(req) {
+            res.status = status;
+            res.body = body;
+            res.content_type = "application/json".to_string();
+            return;
+        }
+
+        let access_points = match list_records() {
+            Ok(records) => records,
+            Err(error) => {
+                json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
+                return;
+            }
+        };
+
+        let statuses: Vec<serde_json::Value> = access_points
+            .iter()
+            .map(|access_point| {
+                let online = access_point.ip.parse::<Ipv4Addr>().is_ok_and(|ip| {
+                    ping_host(ip)
+                        || [80, 443, 8080, 8443, 22]
+                            .into_iter()
+                            .any(|port| tcp_port_open(ip, port))
+                });
+                serde_json::json!({
+                    "ap_id": access_point.ap_id,
+                    "online": online
+                })
+            })
+            .collect();
+
+        json_response(
+            res,
+            200,
+            serde_json::json!({
+                "ok": true,
+                "checked_at": current_timestamp(),
+                "statuses": statuses
+            }),
+        );
+    });
+
     server.post("/api/admin/access-points/scan", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;
@@ -450,7 +486,6 @@ pub fn handle_access_points(server: &mut Server) {
             name: name.to_string(),
             ip: ip.to_string(),
             location: location.to_string(),
-            enabled: payload.enabled,
             created_at: current_timestamp(),
         };
         let serialized = match serde_json::to_string(&record) {
@@ -571,7 +606,6 @@ pub fn handle_access_points(server: &mut Server) {
         record.name = name.to_string();
         record.ip = ip.to_string();
         record.location = location.to_string();
-        record.enabled = payload.enabled;
         let serialized = match serde_json::to_string(&record) {
             Ok(value) => value,
             Err(error) => {

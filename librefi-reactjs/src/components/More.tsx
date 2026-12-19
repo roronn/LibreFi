@@ -27,13 +27,7 @@ import {
 import type { UserType } from "../types/user";
 import type { RateType } from "../types/rates";
 import { formatSeconds } from "#lib/utils";
-
-export function toggleTheme() {
-    const theme = window.localStorage.getItem("theme") || "light";
-    const n = theme === "light" ? "dark" : "light";
-    document.documentElement.classList = n as string;
-    window.localStorage.setItem("theme", n);
-}
+import { toggleTheme } from "#lib/theme";
 
 export function Price({ children }: { children: ReactElement }) {
     const [rates, setRates] = useState<RateType[] | null>();

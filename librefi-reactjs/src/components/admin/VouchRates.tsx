@@ -62,7 +62,7 @@ function AdminVouchRates() {
     const [selectedVouchers, setSelectedVouchers] = useState<VoucherT[]>([]);
     const [downloading, setDownloading] = useState(false);
 
-    const [_, setLocation] = useLocation();
+    const [, setLocation] = useLocation();
 
     async function getVouchers() {
         const res = await fetch(

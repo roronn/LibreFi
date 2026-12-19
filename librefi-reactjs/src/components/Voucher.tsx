@@ -185,10 +185,11 @@ function Voucher({
                             const seconds = joinError.retryAfterSeconds || 7;
                             setCooldownSeconds(seconds);
                             throw new Error(
-                                `Too many attempts. Please try again in ${seconds} seconds.`
+                                `Too many attempts. Please try again in ${seconds} seconds.`,
+                                { cause: joinError }
                             );
                         }
-                        throw new Error(serverErrorMessage);
+                        throw new Error(serverErrorMessage, { cause: joinError });
                     }
                 }
 

@@ -379,7 +379,7 @@ const toast = {
   loading,
   custom,
   configure,
-  Toaster: null as any,
+  Toaster: null as unknown as React.ComponentType<ToasterProps>,
 }
 
 export function getOffsetStyle(

@@ -16,7 +16,7 @@ interface UsersT {
 }
 
 function AdminUsers() {
-    const [_, setLocation] = useLocation();
+    const [, setLocation] = useLocation();
     const [users, setUsers] = useState<UsersT[] | null>();
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);

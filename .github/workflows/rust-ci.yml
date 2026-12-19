@@ -1,5 +1,7 @@
 name: Rust build and tests
 
+# Frontend lint runs independently so its result does not skip build and test jobs.
+
 on:
   workflow_dispatch:
   push:

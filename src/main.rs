@@ -155,6 +155,21 @@ fn main() {
         eprintln!("Failed to restore customer disconnect state: {}", error);
     }
 
+    #[cfg(not(windows))]
+    if let Ok(sessions) = utils::db::list_customer_sessions() {
+        for (session_id, _) in sessions {
+            if let Err(error) =
+                utils::customer_identity::refresh_customer_session_authorization(&session_id)
+            {
+                crate::debug_eprintln!(
+                    "Could not restore captive-portal authorization for customer session {}: {}",
+                    session_id,
+                    error
+                );
+            }
+        }
+    }
+
     start_weekly_cleanup_scheduler();
     utils::wifi_monitor::start();
     utils::usb_backup::start_scheduler();

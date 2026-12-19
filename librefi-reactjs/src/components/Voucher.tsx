@@ -263,7 +263,7 @@ function Voucher({
                                 )}
 
                                 <p className="mt-2">
-                                    Keep this voucher. You can use it to recover your session if you get disconnected.
+                                    This voucher is saved for session recovery. You can recover your session if you get disconnected.
                                 </p>
                             </div>
                         )}

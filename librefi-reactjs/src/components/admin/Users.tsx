@@ -2,7 +2,7 @@ import { adminQuery, formatSeconds } from "#lib/utils";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { Button } from "../ui/button";
 import { Trash2, Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocation } from "wouter";
 
 interface UsersT {
@@ -22,7 +22,7 @@ function AdminUsers() {
     const [totalPages, setTotalPages] = useState(1);
     const [deletingId, setDeletingId] = useState<string | null>(null);
 
-    async function getUsers() {
+    const getUsers = useCallback(async () => {
         const res = await fetch("/api/admin/users?payload=" + encodeURIComponent(adminQuery({ id: 1, page })));
         if (res.ok) {
             const json = await res.json();
@@ -31,9 +31,9 @@ function AdminUsers() {
         } else {
             setLocation("/");
         }
-    }
+    }, [page, setLocation]);
 
-    useEffect(() => { void getUsers(); }, [page]);
+    useEffect(() => { void getUsers(); }, [getUsers]);
 
     async function deleteUser(user: UsersT) {
         if (!window.confirm(`Permanently delete ${user.name.trim() || user.mac}? This revokes the customer's browser/device access and releases any vendo reservation.`)) return;

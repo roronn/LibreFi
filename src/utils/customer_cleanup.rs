@@ -396,6 +396,11 @@ mod tests {
 
         let legacy_session = stale_session("Legacy recovery customer");
         let old_session = stale_session("Old voucher customer");
+        let retained_session = Session::new(
+            "Recovery customer with old sales data".to_string(),
+            "127.0.0.1".to_string(),
+            now,
+        );
         let legacy_voucher = Voucher {
             code: "legacy1".to_string(),
             price: 25.0,
@@ -422,6 +427,19 @@ mod tests {
             redeemed_at: Some(1),
             voucher_reference: None,
         };
+        let retained_voucher = Voucher {
+            code: "retain1".to_string(),
+            price: 15.0,
+            time: 2400,
+            used: true,
+            max_devices: 2,
+            customer_id: Some("customer-retained".to_string()),
+            pdf_download_count: 4,
+            created_at: Some(1),
+            session_id: Some("retained-session".to_string()),
+            redeemed_at: Some(1),
+            voucher_reference: Some("VCH-RETAINED".to_string()),
+        };
 
         {
             let txn = db.begin_write().unwrap();
@@ -429,11 +447,13 @@ mod tests {
                 let mut sessions = txn.open_table(SESSIONS_TABLE).unwrap();
                 sessions.insert("legacy-session", serde_json::to_string(&legacy_session).unwrap().as_str()).unwrap();
                 sessions.insert("old-session", serde_json::to_string(&old_session).unwrap().as_str()).unwrap();
+                sessions.insert("retained-session", serde_json::to_string(&retained_session).unwrap().as_str()).unwrap();
             }
             {
                 let mut vouchers = txn.open_table(VOUCHERS_TABLE).unwrap();
                 vouchers.insert("legacy1", serde_json::to_string(&legacy_voucher).unwrap().as_str()).unwrap();
                 vouchers.insert("old001", serde_json::to_string(&old_voucher).unwrap().as_str()).unwrap();
+                vouchers.insert("retain1", serde_json::to_string(&retained_voucher).unwrap().as_str()).unwrap();
             }
             txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
             txn.open_table(DEVICE_SESSIONS_TABLE).unwrap();
@@ -447,6 +467,7 @@ mod tests {
             .expect("cleanup should complete against isolated database");
         assert_eq!(result.deleted_sessions, 1);
         assert_eq!(result.deleted_used_vouchers, 1);
+        assert_eq!(result.sanitized_used_voucher_sales, 1);
 
         {
             let txn = db.begin_read().unwrap();
@@ -462,6 +483,20 @@ mod tests {
             assert_eq!(retained.session_id.as_deref(), Some("legacy-session"));
             assert_eq!(retained.redeemed_at, None);
             assert!(vouchers.get("old001").unwrap().is_none());
+            let sanitized: Voucher = serde_json::from_str(
+                vouchers.get("retain1").unwrap().unwrap().value(),
+            ).unwrap();
+            assert_eq!(sanitized.price, 0.0);
+            assert_eq!(sanitized.time, 0);
+            assert_eq!(sanitized.created_at, None);
+            assert_eq!(sanitized.pdf_download_count, 0);
+            assert_eq!(sanitized.code, "retain1");
+            assert!(sanitized.used);
+            assert_eq!(sanitized.max_devices, 2);
+            assert_eq!(sanitized.customer_id.as_deref(), Some("customer-retained"));
+            assert_eq!(sanitized.session_id.as_deref(), Some("retained-session"));
+            assert_eq!(sanitized.redeemed_at, Some(1));
+            assert_eq!(sanitized.voucher_reference.as_deref(), Some("VCH-RETAINED"));
         }
 
         drop(db);

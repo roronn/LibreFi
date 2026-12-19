@@ -68,7 +68,24 @@ pub fn customer_identity(server: &mut Server) {
             }
             Err(error) => {
                 crate::debug_println!("Customer challenge request rejected: {}", error);
-                json_error(401, "Customer identity could not be verified", response);
+                if error.starts_with("Too many device-join attempts.") {
+                    let retry_after_seconds = error
+                        .split("Try again in ")
+                        .nth(1)
+                        .and_then(|value| value.split_whitespace().next())
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .unwrap_or(7);
+                    response.status = 429;
+                    response.body = serde_json::json!({
+                        "error": error,
+                        "retry_after_seconds": retry_after_seconds
+                    })
+                    .to_string()
+                    .into_bytes();
+                    response.content_type = "application/json".to_string();
+                } else {
+                    json_error(401, "Customer identity could not be verified", response);
+                }
             }
         }
     });

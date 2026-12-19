@@ -138,10 +138,14 @@ fn enforce_join_rate_limit(client_ip: Option<&str>) -> Result<(), String> {
                 } else { (0, 0) }
             }).unwrap_or((0, 0))
     };
-    if count >= 10 && now.saturating_sub(last_at) < 60 {
-        return Err("Too many device-join attempts. Try again in 60 seconds.".to_string());
+    let elapsed = now.saturating_sub(last_at);
+    if count >= 10 && elapsed < 7 {
+        let remaining = 7_u64.saturating_sub(elapsed).max(1);
+        return Err(format!(
+            "Too many device-join attempts. Try again in {remaining} seconds."
+        ));
     }
-    let next_count = if now.saturating_sub(last_at) >= 60 { 1 } else { count.saturating_add(1) };
+    let next_count = if elapsed >= 7 { 1 } else { count.saturating_add(1) };
     {
         let mut config = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
         config.insert(key.as_str(), format!("{next_count}:{now}").as_str())

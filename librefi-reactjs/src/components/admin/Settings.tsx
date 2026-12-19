@@ -14,7 +14,21 @@ export default function AdminSettings() {
         ssid_2g: "", key_2g: "", disabled_2g: false, supports_2g: true,
         ssid_5g: "", key_5g: "", disabled_5g: false, supports_5g: false
     });
-    const [installationNetwork, setInstallationNetwork] = useState<any>(null);
+    const [installationNetwork, setInstallationNetwork] = useState<{
+        available?: boolean;
+        message?: string;
+        customer_interface?: string;
+        device?: string;
+        gateway?: string;
+        netmask?: string;
+        dns_port?: number;
+        dhcp_start?: number;
+        dhcp_limit?: number;
+        dhcp_dns?: string;
+        upstream_dns?: string[];
+        luci_url?: string;
+        apply_status?: { status: string; message: string; updated_at: number };
+    } | null>(null);
     const [loadingNetwork, setLoadingNetwork] = useState(false);
     const [wifiGraceSeconds, setWifiGraceSeconds] = useState(420);
     const [wifiDetectionIntervalSeconds, setWifiDetectionIntervalSeconds] = useState(15);
@@ -23,7 +37,7 @@ export default function AdminSettings() {
     const [creditValidityEnabled, setCreditValidityEnabled] = useState(false);
     const [creditValidityMultiplier, setCreditValidityMultiplier] = useState(1.5);
     const [loadingCreditValidity, setLoadingCreditValidity] = useState(false);
-    const [coreVlanStatus, setCoreVlanStatus] = useState<any>(null);
+    const [coreVlanStatus, setCoreVlanStatus] = useState<{ configured?: boolean; interfaces?: Record<string, { device?: string; up?: boolean }> } | null>(null);
     const [mwanStatus, setMwanStatus] = useState<{ installed: boolean; service_enabled: boolean; running: boolean; routing_rules_present: boolean; interfaces_status: string; message: string } | null>(null);
     const [openWrtInterfaces, setOpenWrtInterfaces] = useState<{ name: string; proto?: string; device?: string; l3_device?: string; up: boolean; available: boolean; status: string }[]>([]);
     const [wanInterfacesLoading, setWanInterfacesLoading] = useState(false);

@@ -10,7 +10,7 @@ import {
     DialogDescription
 } from "../components/ui/dialog";
 import { toast } from "./ui/toast";
-import { joinCustomerSession } from "#lib/customerIdentity";
+import { CustomerIdentityHttpError, joinCustomerSession } from "#lib/customerIdentity";
 
 function Voucher({
     onRedeemed,
@@ -32,6 +32,15 @@ function Voucher({
     const [lastVoucher, setLastVoucher] = useState("");
     const [, setRecoveryStatus] = useState<boolean | null>(null);
     const [isCheckingRecovery, setIsCheckingRecovery] = useState(false);
+    const [cooldownSeconds, setCooldownSeconds] = useState(0);
+
+    useEffect(() => {
+        if (cooldownSeconds <= 0) return;
+        const timer = window.setTimeout(() => {
+            setCooldownSeconds(current => Math.max(0, current - 1));
+        }, 1000);
+        return () => window.clearTimeout(timer);
+    }, [cooldownSeconds]);
 
     function handleOpenChange(nextOpen: boolean) {
         if (open === undefined) setInternalOpen(nextOpen);
@@ -132,7 +141,17 @@ function Voucher({
                         setCode("");
                         closeDialog();
                         return;
-                    } catch {
+                    } catch (joinError) {
+                        if (
+                            joinError instanceof CustomerIdentityHttpError &&
+                            joinError.status === 429
+                        ) {
+                            const seconds = joinError.retryAfterSeconds || 7;
+                            setCooldownSeconds(seconds);
+                            throw new Error(
+                                `Too many attempts. Please try again in ${seconds} seconds.`
+                            );
+                        }
                         throw new Error(serverErrorMessage);
                     }
                 }
@@ -213,6 +232,12 @@ function Voucher({
                             </div>
                         )}
 
+                        {cooldownSeconds > 0 && (
+                            <p role="status" className="text-sm text-amber-600">
+                                Too many attempts. Try again in {cooldownSeconds} seconds.
+                            </p>
+                        )}
+
                         <Input
                             onChange={(e) => setCode(e.target.value.replace(/\s/g, ""))}
                             value={code}
@@ -222,7 +247,7 @@ function Voucher({
                         />
 
                         <Button
-                            disabled={isRedeeming || !code.trim()}
+                            disabled={isRedeeming || cooldownSeconds > 0 || !code.trim()}
                             onClick={handleRedeem}
                             className="w-full cursor-pointer hover:bg-primary/80"
                         >

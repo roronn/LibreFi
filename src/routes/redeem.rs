@@ -297,6 +297,9 @@ pub fn redeem(server: &mut Server) {
             device_mac.as_deref(),
         ) {
             Ok((session_id, session, credited, new_browser_token)) => {
+                if let Err(error) = crate::utils::customer_identity::refresh_customer_session_authorization(&session_id) {
+                    crate::debug_eprintln!("Could not refresh customer device internet authorization after voucher operation: {error}");
+                }
                 // Read the committed voucher record so its persistent, non-redeemable
                 // audit reference is available. Never include the actual code in logs.
                 let voucher_details = (|| {

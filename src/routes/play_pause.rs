@@ -154,9 +154,10 @@ pub fn play_pause(server: &mut Server) {
             }
         }
 
-        // Release every reservation owned by this session if it has expired.
+        // Close the acceptor on expiry but keep the reservation assigned
+        // until the vendo drains and acknowledges all durable pending payments.
         if session.remaining_seconds == 0 {
-            let matching_vendo_ids = {
+            let matching_reservations = {
                 let reservations = match write_txn.open_table(VENDO_RESERVATIONS_TABLE) {
                     Ok(table) => table,
                     Err(_) => {
@@ -169,7 +170,7 @@ pub fn play_pause(server: &mut Server) {
 
                 match reservations.iter() {
                     Ok(entries) => {
-                        let mut ids = Vec::new();
+                        let mut updates = Vec::new();
                         for entry in entries {
                             let (key, value) = match entry {
                                 Ok(entry) => entry,
@@ -180,7 +181,7 @@ pub fn play_pause(server: &mut Server) {
                                     return;
                                 }
                             };
-                            let reservation: VendoReservation =
+                            let mut reservation: VendoReservation =
                                 match serde_json::from_str(value.value()) {
                                     Ok(value) => value,
                                     Err(_) => {
@@ -191,10 +192,11 @@ pub fn play_pause(server: &mut Server) {
                                     }
                                 };
                             if reservation.session_id == session_id {
-                                ids.push(key.value().to_string());
+                                reservation.closing = true;
+                                updates.push((key.value().to_string(), reservation));
                             }
                         }
-                        ids
+                        updates
                     }
                     Err(_) => {
                         res.status = 500;
@@ -214,10 +216,19 @@ pub fn play_pause(server: &mut Server) {
                     return;
                 }
             };
-            for vendo_id in &matching_vendo_ids {
-                if reservations.remove(vendo_id.as_str()).is_err() {
+            for (vendo_id, reservation) in matching_reservations {
+                let encoded = match serde_json::to_string(&reservation) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        res.status = 500;
+                        res.body = b"{\"error\":\"Could not encode reservation\"}".to_vec();
+                        res.content_type = "application/json".to_string();
+                        return;
+                    }
+                };
+                if reservations.insert(vendo_id.as_str(), encoded.as_str()).is_err() {
                     res.status = 500;
-                    res.body = b"{\"error\":\"Could not release reservation\"}".to_vec();
+                    res.body = b"{\"error\":\"Could not close reservation\"}".to_vec();
                     res.content_type = "application/json".to_string();
                     return;
                 }

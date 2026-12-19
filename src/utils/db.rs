@@ -2513,86 +2513,86 @@ fn credit_session_for_payment_in_transaction(
 
     let (result_id, mut result_session, new_browser_token) =
         if session.expired_at.is_some() && !has_vendo_reservation {
-        let new_session_id = generate_secure_id()?;
-        let browser_token = generate_browser_token()?;
-        let token_hash = hash_recovery_token(&browser_token);
+            let new_session_id = generate_secure_id()?;
+            let browser_token = generate_browser_token()?;
+            let token_hash = hash_recovery_token(&browser_token);
 
-        let mut new_session = Session::new(session.name.clone(), session.ip.clone(), now);
-        new_session.customer_id = session.customer_id.clone();
-        ensure_customer_for_session(&write_txn, &new_session_id, &mut new_session, now)?;
-        new_session.add_credit(seconds, now, credit_validity_enabled());
+            let mut new_session = Session::new(session.name.clone(), session.ip.clone(), now);
+            new_session.customer_id = session.customer_id.clone();
+            ensure_customer_for_session(&write_txn, &new_session_id, &mut new_session, now)?;
+            new_session.add_credit(seconds, now, credit_validity_enabled());
 
-        let old_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
-        let new_json = serde_json::to_string(&new_session).map_err(|e| e.to_string())?;
+            let old_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
+            let new_json = serde_json::to_string(&new_session).map_err(|e| e.to_string())?;
 
-        {
-            let mut sessions = write_txn
-                .open_table(SESSIONS_TABLE)
-                .map_err(|e| e.to_string())?;
-
-            if sessions
-                .get(new_session_id.as_str())
-                .map_err(|e| e.to_string())?
-                .is_some()
             {
-                return Err("Generated session ID already exists".to_string());
+                let mut sessions = write_txn
+                    .open_table(SESSIONS_TABLE)
+                    .map_err(|e| e.to_string())?;
+
+                if sessions
+                    .get(new_session_id.as_str())
+                    .map_err(|e| e.to_string())?
+                    .is_some()
+                {
+                    return Err("Generated session ID already exists".to_string());
+                }
+
+                sessions
+                    .insert(session_id, old_json.as_str())
+                    .map_err(|e| e.to_string())?;
+
+                sessions
+                    .insert(new_session_id.as_str(), new_json.as_str())
+                    .map_err(|e| e.to_string())?;
             }
 
-            sessions
-                .insert(session_id, old_json.as_str())
-                .map_err(|e| e.to_string())?;
+            if let Some(mac) = mac {
+                let mut devices = write_txn
+                    .open_table(DEVICE_SESSIONS_TABLE)
+                    .map_err(|e| e.to_string())?;
 
-            sessions
-                .insert(new_session_id.as_str(), new_json.as_str())
-                .map_err(|e| e.to_string())?;
-        }
-
-        if let Some(mac) = mac {
-            let mut devices = write_txn
-                .open_table(DEVICE_SESSIONS_TABLE)
-                .map_err(|e| e.to_string())?;
-
-            devices
-                .insert(mac, new_session_id.as_str())
-                .map_err(|e| e.to_string())?;
-        }
-
-        {
-            let mut tokens = write_txn
-                .open_table(BROWSER_TOKENS_TABLE)
-                .map_err(|e| e.to_string())?;
-
-            if tokens
-                .get(token_hash.as_str())
-                .map_err(|e| e.to_string())?
-                .is_some()
-            {
-                return Err("Generated browser token already exists".to_string());
+                devices
+                    .insert(mac, new_session_id.as_str())
+                    .map_err(|e| e.to_string())?;
             }
 
-            tokens
-                .insert(token_hash.as_str(), new_session_id.as_str())
-                .map_err(|e| e.to_string())?;
-        }
+            {
+                let mut tokens = write_txn
+                    .open_table(BROWSER_TOKENS_TABLE)
+                    .map_err(|e| e.to_string())?;
 
-        (new_session_id, new_session, Some(browser_token))
-    } else {
-        session.add_credit(seconds, now, credit_validity_enabled());
+                if tokens
+                    .get(token_hash.as_str())
+                    .map_err(|e| e.to_string())?
+                    .is_some()
+                {
+                    return Err("Generated browser token already exists".to_string());
+                }
 
-        let session_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
+                tokens
+                    .insert(token_hash.as_str(), new_session_id.as_str())
+                    .map_err(|e| e.to_string())?;
+            }
 
-        {
-            let mut sessions = write_txn
-                .open_table(SESSIONS_TABLE)
-                .map_err(|e| e.to_string())?;
+            (new_session_id, new_session, Some(browser_token))
+        } else {
+            session.add_credit(seconds, now, credit_validity_enabled());
 
-            sessions
-                .insert(session_id, session_json.as_str())
-                .map_err(|e| e.to_string())?;
-        }
+            let session_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
 
-        (session_id.to_string(), session, None)
-    };
+            {
+                let mut sessions = write_txn
+                    .open_table(SESSIONS_TABLE)
+                    .map_err(|e| e.to_string())?;
+
+                sessions
+                    .insert(session_id, session_json.as_str())
+                    .map_err(|e| e.to_string())?;
+            }
+
+            (session_id.to_string(), session, None)
+        };
 
     // Coin payments must use the coin-generated recovery voucher. If the
     // session currently points to a redeemed retail voucher, issue a coin
@@ -4588,7 +4588,11 @@ mod session_logic_tests {
         let credited = credit_vendo_payment_for_session(&expired_session_id, 60, event.clone())
             .expect("A durable pending payment must still be credited while closing");
         match credited {
-            VendoPaymentResult::Credited { session_id, session, .. } => {
+            VendoPaymentResult::Credited {
+                session_id,
+                session,
+                ..
+            } => {
                 assert_eq!(session_id, expired_session_id);
                 assert_eq!(session.remaining_seconds, 60);
                 assert!(session.expired_at.is_none());
@@ -4600,7 +4604,10 @@ mod session_logic_tests {
             .expect("Retrying the same pending payment must be safe");
         assert!(matches!(duplicate, VendoPaymentResult::Duplicate { .. }));
         assert_eq!(
-            get_session(&expired_session_id).unwrap().unwrap().remaining_seconds,
+            get_session(&expired_session_id)
+                .unwrap()
+                .unwrap()
+                .remaining_seconds,
             60,
             "A retried payment must not credit the customer twice"
         );

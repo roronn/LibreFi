@@ -138,10 +138,14 @@ fn enforce_join_rate_limit(client_ip: Option<&str>) -> Result<(), String> {
                 } else { (0, 0) }
             }).unwrap_or((0, 0))
     };
-    if count >= 10 && now.saturating_sub(last_at) < 60 {
-        return Err("Too many device-join attempts. Try again in 60 seconds.".to_string());
+    let elapsed = now.saturating_sub(last_at);
+    if count >= 10 && elapsed < 7 {
+        let remaining = 7_u64.saturating_sub(elapsed).max(1);
+        return Err(format!(
+            "Too many device-join attempts. Try again in {remaining} seconds."
+        ));
     }
-    let next_count = if now.saturating_sub(last_at) >= 60 { 1 } else { count.saturating_add(1) };
+    let next_count = if elapsed >= 7 { 1 } else { count.saturating_add(1) };
     {
         let mut config = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
         config.insert(key.as_str(), format!("{next_count}:{now}").as_str())
@@ -263,8 +267,24 @@ pub fn issue_customer_challenge(
         let voucher_json = vouchers.get(code.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()).ok_or_else(|| "Voucher not found".to_string())?;
         drop(vouchers);
         let voucher: Voucher = serde_json::from_str(&voucher_json).map_err(|e| e.to_string())?;
-        if !voucher.used || voucher.max_devices <= 1 { return Err("Voucher does not allow additional devices".to_string()); }
+        if !voucher.used { return Err("Voucher is not available for device recovery".to_string()); }
         let session_id = voucher.session_id.ok_or_else(|| "Voucher session not found".to_string())?;
+
+        // A single-device voucher may only be used with the device identity
+        // that was registered when its session was first established. It must
+        // never enroll a new key through the voucher-join path.
+        if voucher.max_devices <= 1 {
+            let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?;
+            let record_json = keys.get(key_hash.as_str()).map_err(|e| e.to_string())?
+                .map(|value| value.value().to_string())
+                .ok_or_else(|| "Original customer device identity is not registered".to_string())?;
+            drop(keys);
+            let record: CustomerDeviceKey = serde_json::from_str(&record_json).map_err(|e| e.to_string())?;
+            if record.session_id != session_id || record.revoked_at.is_some() {
+                return Err("Original customer device identity could not be verified".to_string());
+            }
+        }
+
         let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?;
         let session_json = sessions.get(session_id.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()).ok_or_else(|| "Customer session not found".to_string())?;
         drop(sessions);
@@ -496,7 +516,7 @@ pub fn complete_customer_challenge(
         drop(vouchers);
         let Some(voucher_json) = voucher_json else { write_txn.commit().map_err(|e| e.to_string())?; return Err("Voucher not found".to_string()); };
         let voucher: Voucher = serde_json::from_str(&voucher_json).map_err(|e| e.to_string())?;
-        if !voucher.used || voucher.session_id.as_deref() != Some(challenge.session_id.as_str()) || voucher.max_devices <= 1 || challenge.voucher_code_hash.as_deref() != Some(hash_recovery_token(&code).as_str()) {
+        if !voucher.used || voucher.session_id.as_deref() != Some(challenge.session_id.as_str()) || challenge.voucher_code_hash.as_deref() != Some(hash_recovery_token(&code).as_str()) {
             write_txn.commit().map_err(|e| e.to_string())?; return Err("Voucher cannot authorize this device".to_string());
         }
         let session_json = { let sessions = write_txn.open_table(SESSIONS_TABLE).map_err(|e| e.to_string())?; sessions.get(challenge.session_id.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()) };
@@ -504,6 +524,10 @@ pub fn complete_customer_challenge(
         let session: crate::utils::db::Session = serde_json::from_str(&session_json).map_err(|e| e.to_string())?;
         if session.recovery_voucher_code.as_deref() != Some(code.as_str()) { write_txn.commit().map_err(|e| e.to_string())?; return Err("Voucher is no longer the current session credential".to_string()); }
         let existing_json = { let keys = write_txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).map_err(|e| e.to_string())?; keys.get(key_hash.as_str()).map_err(|e| e.to_string())?.map(|v| v.value().to_string()) };
+        if voucher.max_devices <= 1 && existing_json.is_none() {
+            write_txn.commit().map_err(|e| e.to_string())?;
+            return Err("Original customer device identity could not be verified".to_string());
+        }
         if let Some(existing_json) = existing_json {
             let mut existing: CustomerDeviceKey = serde_json::from_str(&existing_json).map_err(|e| e.to_string())?;
             if existing.session_id != challenge.session_id || existing.revoked_at.is_some() { write_txn.commit().map_err(|e| e.to_string())?; return Err("Customer key is already assigned or revoked".to_string()); }
@@ -978,6 +1002,83 @@ mod tests {
             .filter(|(_, registered_session, _, _)| registered_session == &session_id)
             .count();
         assert_eq!(registered_for_session, 2);
+    }
+
+    #[test]
+    fn single_device_voucher_join_only_accepts_its_registered_device_key() {
+        use crate::utils::db::{
+            Session, VOUCHERS_TABLE, Voucher, create_session_without_device, generate_browser_token,
+            generate_secure_id, init_test_db_once,
+        };
+
+        init_test_db_once();
+        let session_id = generate_secure_id().unwrap();
+        let browser_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mut session = Session::new(
+            "Single-device recovery test".to_string(),
+            "192.168.1.30".to_string(),
+            current_timestamp(),
+        );
+        session.remaining_seconds = 600;
+        session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(&session_id, &session, &browser_token).unwrap();
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 10.0,
+            time: 600,
+            used: true,
+            max_devices: 1,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(current_timestamp()),
+            session_id: Some(session_id.clone()),
+            redeemed_at: Some(current_timestamp()),
+            voucher_reference: None,
+        };
+        let encoded = serde_json::to_string(&voucher).unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(VOUCHERS_TABLE).unwrap()
+                .insert(voucher_code.as_str(), encoded.as_str()).unwrap();
+            txn.commit().unwrap();
+        }
+
+        let signing_key = SigningKey::from_bytes(&[41u8; 32]);
+        let public_key = encode_hex(signing_key.verifying_key().as_bytes());
+        let (register_id, register_challenge, _) = issue_customer_challenge(
+            "register", &public_key, Some(&browser_token), None, Some("127.0.0.1")
+        ).unwrap();
+        let register_signature = encode_hex(
+            &signing_key.sign(&signature_message("register", &register_id, &register_challenge)).to_bytes()
+        );
+        complete_customer_challenge(
+            "register", &register_id, &public_key, &register_signature,
+            Some(&browser_token), None, Some("127.0.0.1")
+        ).unwrap();
+
+        // The original registered identity can obtain a fresh browser token
+        // without depending on the AP's neighbor/MAC lookup.
+        let (join_id, join_challenge, _) = issue_customer_challenge(
+            "join", &public_key, None, Some(&voucher_code), Some("127.0.0.1")
+        ).unwrap();
+        let join_signature = encode_hex(
+            &signing_key.sign(&signature_message("join", &join_id, &join_challenge)).to_bytes()
+        );
+        let recovered = complete_customer_challenge(
+            "join", &join_id, &public_key, &join_signature,
+            None, Some(&voucher_code), Some("192.168.1.31")
+        ).unwrap();
+        assert!(recovered.browser_token.is_some());
+        assert_eq!(recovered.session_id, session_id);
+
+        // A different, unregistered key cannot claim the single-device voucher.
+        let other_key = SigningKey::from_bytes(&[42u8; 32]);
+        let other_public_key = encode_hex(other_key.verifying_key().as_bytes());
+        assert!(issue_customer_challenge(
+            "join", &other_public_key, None, Some(&voucher_code), Some("127.0.0.1")
+        ).is_err());
     }
 
     #[test]

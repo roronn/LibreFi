@@ -375,7 +375,7 @@ mod tests {
             BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
             VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, Session,
         };
-        use redb::Database;
+        use redb::{Database, ReadableDatabase};
         use std::time::{SystemTime, UNIX_EPOCH};
 
         let unique = SystemTime::now()

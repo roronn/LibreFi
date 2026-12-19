@@ -2498,15 +2498,17 @@ fn credit_session_for_payment_in_transaction(
         let reservations = write_txn
             .open_table(VENDO_RESERVATIONS_TABLE)
             .map_err(|error| error.to_string())?;
-        reservations
-            .iter()
-            .map_err(|error| error.to_string())?
-            .any(|entry| {
-                entry
-                    .ok()
-                    .and_then(|(_, value)| serde_json::from_str::<VendoReservation>(value.value()).ok())
-                    .is_some_and(|reservation| reservation.session_id == session_id)
-            })
+        let mut found = false;
+        for entry in reservations.iter().map_err(|error| error.to_string())? {
+            let (_, value) = entry.map_err(|error| error.to_string())?;
+            let reservation: VendoReservation =
+                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            if reservation.session_id == session_id {
+                found = true;
+                break;
+            }
+        }
+        found
     };
 
     let (result_id, mut result_session, new_browser_token) =

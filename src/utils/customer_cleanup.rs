@@ -362,8 +362,9 @@ fn cleanup_stale_customer_sessions_with_db(
 #[cfg(test)]
 mod tests {
     use super::{
-        customer_device_key_is_stale, strip_expired_voucher_sales_details,
-        voucher_protects_recovery_session,
+        cleanup_stale_customer_sessions_with_db, customer_device_key_is_stale,
+        strip_expired_voucher_sales_details, voucher_protects_recovery_session,
+        CUSTOMER_DEVICE_KEYS_TABLE, USED_SESSION_RETENTION_SECONDS,
     };
     use crate::utils::db::Voucher;
     use std::collections::HashSet;

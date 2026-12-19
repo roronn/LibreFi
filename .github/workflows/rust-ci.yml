@@ -39,7 +39,7 @@ on:
       - multivendo_monitoring
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-ci-${{ github.ref }}
@@ -61,7 +61,20 @@ jobs:
           rustup default nightly
           rustup component add rustfmt --toolchain nightly
 
-      - name: Check all Rust formatting
+      - name: Apply and commit Rust formatting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- '*.rs'
+            git commit -m "Apply Rust formatting"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Verify all Rust formatting
         run: cargo fmt --all -- --check
 
       - name: Set up Node.js

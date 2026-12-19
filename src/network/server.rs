@@ -339,19 +339,7 @@ fn handle_request(
     if is_cpd && has_access {
         handled_cpd = true;
 
-        if path.contains("hotspot-detect.html") || path.contains("success.html") {
-            res.status = 200;
-            res.body =
-                b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".to_vec();
-            res.content_type = "text/html".to_string();
-        } else if path.contains("success.txt") {
-            res.status = 200;
-            res.body = b"success\n".to_vec();
-            res.content_type = "text/plain".to_string();
-        } else {
-            res.status = 204;
-            res.body.clear();
-        }
+        set_authorized_captive_probe_response(path, &mut res);
     } else if is_cpd && !has_access {
         handled_cpd = true;
         res.status = 302;
@@ -397,6 +385,68 @@ fn handle_request(
     res
 }
 
+
+/// Return the response expected by each platform's captive-portal connectivity probe.
+fn set_authorized_captive_probe_response(path: &str, res: &mut Response) {
+    if path.contains("hotspot-detect.html") || path.contains("success.html") {
+        res.status = 200;
+        res.body =
+            b"<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>".to_vec();
+        res.content_type = "text/html".to_string();
+    } else if path.contains("success.txt") {
+        res.status = 200;
+        res.body = b"success\n".to_vec();
+        res.content_type = "text/plain".to_string();
+    } else if path.contains("connecttest.txt") {
+        // Windows NCSI expects HTTP 200 with this exact response body.
+        // Returning 204 makes Windows report "No internet" despite working access.
+        res.status = 200;
+        res.body = b"Microsoft Connect Test".to_vec();
+        res.content_type = "text/plain".to_string();
+    } else {
+        // Apple and Android connectivity probes commonly expect a 204 response.
+        res.status = 204;
+        res.body.clear();
+    }
+}
+
+#[cfg(test)]
+mod captive_probe_tests {
+    use super::{Response, set_authorized_captive_probe_response};
+
+    fn response_for(path: &str) -> Response {
+        let mut response = Response {
+            status: 404,
+            body: Vec::new(),
+            content_type: "text/plain".to_string(),
+            headers: std::collections::HashMap::new(),
+        };
+        set_authorized_captive_probe_response(path, &mut response);
+        response
+    }
+
+    #[test]
+    fn windows_connect_test_returns_expected_200_response() {
+        let response = response_for("/connecttest.txt");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"Microsoft Connect Test");
+        assert_eq!(response.content_type, "text/plain");
+    }
+
+    #[test]
+    fn success_txt_probe_returns_success_body() {
+        let response = response_for("/success.txt");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"success\n");
+    }
+
+    #[test]
+    fn other_authorized_probes_keep_no_content_response() {
+        let response = response_for("/generate_204");
+        assert_eq!(response.status, 204);
+        assert!(response.body.is_empty());
+    }
+}
 
 /// Returns Some(true/false) when the client IP belongs to a current customer
 /// session. None means no current session uses this IP, allowing legacy fallback.

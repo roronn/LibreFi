@@ -128,12 +128,14 @@ async function getOrCreateKeyPair(): Promise<CustomerKeyPair | null> {
     }
 }
 
-class CustomerIdentityHttpError extends Error {
+export class CustomerIdentityHttpError extends Error {
     readonly status: number;
+    readonly retryAfterSeconds: number;
 
-    constructor(status: number) {
+    constructor(status: number, retryAfterSeconds = 0) {
         super(`Customer identity request failed (${status})`);
         this.status = status;
+        this.retryAfterSeconds = retryAfterSeconds;
     }
 }
 
@@ -145,7 +147,16 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     });
 
     if (!response.ok) {
-        throw new CustomerIdentityHttpError(response.status);
+        let retryAfterSeconds = 0;
+        try {
+            const errorData = await response.json() as { retry_after_seconds?: unknown };
+            if (typeof errorData.retry_after_seconds === "number") {
+                retryAfterSeconds = Math.max(1, Math.ceil(errorData.retry_after_seconds));
+            }
+        } catch {
+            // Preserve the HTTP status when the server does not return JSON.
+        }
+        throw new CustomerIdentityHttpError(response.status, retryAfterSeconds);
     }
 
     return response.json() as Promise<T>;

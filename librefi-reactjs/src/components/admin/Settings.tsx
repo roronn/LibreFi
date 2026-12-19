@@ -610,8 +610,8 @@ export default function AdminSettings() {
                             {(["lan", "wan", "wan2"] as const).map(name => (
                                 <div key={name} className="rounded bg-muted p-2">
                                     <p className="font-medium">{name.toUpperCase()}</p>
-                                    <p className="text-xs text-foreground/60">{coreVlanStatus.interfaces[name]?.device || "Not active"}</p>
-                                    <p className="text-xs">{coreVlanStatus.interfaces[name]?.up ? "Up" : "Down"}</p>
+                                    <p className="text-xs text-foreground/60">{coreVlanStatus.interfaces?.[name]?.device || "Not active"}</p>
+                                    <p className="text-xs">{coreVlanStatus.interfaces?.[name]?.up ? "Up" : "Down"}</p>
                                 </div>
                             ))}
                         </div>

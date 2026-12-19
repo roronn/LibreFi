@@ -1,3 +1,7 @@
+**Documentation status:** This file is a legacy API reference and does not describe the current `multivendo_monitoring` API surface. The current branch uses `/api/...` routes and includes customer-device identity, voucher recovery, Vendo WebSocket/payment, network configuration, and monitoring endpoints that are not fully represented below. Do not use the endpoint examples or schemas in this file as an implementation contract. For current behavior, verify the route registrations and handlers under `src/routes/` and the matching frontend calls under `librefi-reactjs/src/`.
+
+---
+
 # openfi API Routes
 
 ## Public Routes

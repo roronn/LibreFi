@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Coins, Activity } from "lucide-react";
 import { adminQuery } from "#lib/utils";
 import { useLocation } from "wouter";
@@ -13,7 +13,7 @@ export default function AdminDashboard() {
     const [, setLocation] = useLocation();
     const [data, setData] = useState<DashboardData | null>(null);
 
-    async function getDashboard() {
+    const getDashboard = useCallback(async () => {
         try {
             const response = await fetch(
                 "/api/admin/dashboard?payload=" + encodeURIComponent(adminQuery({ id: 1 })),
@@ -27,13 +27,13 @@ export default function AdminDashboard() {
         } catch {
             // Keep the last successful dashboard snapshot during brief network interruptions.
         }
-    }
+    }, [setLocation]);
 
     useEffect(() => {
-        getDashboard();
-        const timer = window.setInterval(getDashboard, 30000);
+        void getDashboard();
+        const timer = window.setInterval(() => void getDashboard(), 30000);
         return () => window.clearInterval(timer);
-    }, []);
+    }, [getDashboard]);
 
     return (
         <div className="p-4 pt-0 pb-24 grid grid-cols-1 md:grid-cols-2 gap-4">

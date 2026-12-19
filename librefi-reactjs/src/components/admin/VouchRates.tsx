@@ -1,5 +1,5 @@
 ﻿import { adminQuery, formatSeconds } from "#lib/utils";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
     Table,
     TableBody,
@@ -62,9 +62,9 @@ function AdminVouchRates() {
     const [selectedVouchers, setSelectedVouchers] = useState<VoucherT[]>([]);
     const [downloading, setDownloading] = useState(false);
 
-    const [_, setLocation] = useLocation();
+    const [, setLocation] = useLocation();
 
-    async function getVouchers() {
+    const getVouchers = useCallback(async () => {
         const res = await fetch(
             "/api/admin/vouchers?payload=" + encodeURIComponent(adminQuery({ page: voucherPage }))
         );
@@ -82,7 +82,7 @@ function AdminVouchRates() {
         } else {
             setLocation("/");
         }
-    }
+    }, [voucherPage, setLocation]);
 
     async function getRates() {
         const res = await fetch("/api/rates");
@@ -93,8 +93,8 @@ function AdminVouchRates() {
     }
 
     useEffect(() => {
-        getVouchers();
-    }, [voucherPage]);
+        void getVouchers();
+    }, [getVouchers]);
 
     useEffect(() => {
         getRates();

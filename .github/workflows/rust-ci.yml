@@ -1,5 +1,9 @@
 name: Rust build and tests
 
+# Frontend lint runs independently so its result does not skip build and test jobs.
+# Run full CI after generated frontend assets are committed.
+# Re-run against the payment-drain regression fix.
+
 on:
   workflow_dispatch:
   push:
@@ -42,7 +46,7 @@ on:
       - multivendo_monitoring_v8
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: rust-ci-${{ github.ref }}
@@ -64,8 +68,21 @@ jobs:
           rustup default nightly
           rustup component add rustfmt --toolchain nightly
 
-      - name: Check Rust formatting
-        run: rustfmt --check src/routes/init.rs src/routes/admin/multi_wan.rs src/utils/mwan3_runtime.rs src/utils/mwan3_config.rs src/utils/mwan3_apply.rs
+      - name: Apply and commit Rust formatting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo fmt --all
+          if ! git diff --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- '*.rs'
+            git commit -m "Apply Rust formatting"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Verify all Rust formatting
+        run: cargo fmt --all -- --check
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -74,11 +91,13 @@ jobs:
           cache: npm
           cache-dependency-path: librefi-reactjs/package-lock.json
 
+      - name: Install frontend dependencies
+        working-directory: librefi-reactjs
+        run: npm ci
+
       - name: Build Admin frontend
         working-directory: librefi-reactjs
-        run: |
-          npm ci
-          npm run build
+        run: npm run build
 
       - name: Compile application
         run: cargo check --locked
@@ -89,10 +108,10 @@ jobs:
       - name: Build OpenWrt x86-64 release binary
         run: cargo build --release --locked --target x86_64-unknown-linux-musl
 
-      - name: Run unit tests
+      - name: Run Rust unit tests
         run: cargo test --locked --bin librefi -- --test-threads=1
 
-      - name: Compile all test targets
+      - name: Compile all Rust test targets
         run: cargo test --locked --no-run
 
       - name: Verify OpenWrt binary
@@ -105,6 +124,29 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/librefi
           if-no-files-found: error
           retention-days: 30
+
+  frontend-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+          cache-dependency-path: librefi-reactjs/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: librefi-reactjs
+        run: npm ci
+
+      - name: Lint Admin frontend
+        working-directory: librefi-reactjs
+        run: npm run lint
 
   api-integration-tests:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}

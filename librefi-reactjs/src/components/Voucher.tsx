@@ -70,8 +70,29 @@ function Voucher({
                 headers: {
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify({ code: savedVoucher })
+                body: JSON.stringify({
+                    code: savedVoucher,
+                    browser_token: localStorage.getItem("librefi_browser_token")
+                })
             });
+
+            if (res.status === 429) {
+                let retryAfterSeconds = 7;
+                try {
+                    const errorData = await res.json() as {
+                        retry_after_seconds?: number;
+                    };
+                    if (typeof errorData.retry_after_seconds === "number") {
+                        retryAfterSeconds = Math.max(1, Math.ceil(errorData.retry_after_seconds));
+                    }
+                } catch {
+                    // Use the backend's documented default cooldown when the
+                    // response does not contain a readable retry interval.
+                }
+
+                if (!cancelled) setCooldownSeconds(retryAfterSeconds);
+                return;
+            }
 
             if (!res.ok) return;
 
@@ -164,10 +185,11 @@ function Voucher({
                             const seconds = joinError.retryAfterSeconds || 7;
                             setCooldownSeconds(seconds);
                             throw new Error(
-                                `Too many attempts. Please try again in ${seconds} seconds.`
+                                `Too many attempts. Please try again in ${seconds} seconds.`,
+                                { cause: joinError }
                             );
                         }
-                        throw new Error(serverErrorMessage);
+                        throw new Error(serverErrorMessage, { cause: joinError });
                     }
                 }
 
@@ -242,7 +264,7 @@ function Voucher({
                                 )}
 
                                 <p className="mt-2">
-                                    Keep this voucher. You can use it to recover your session if you get disconnected.
+                                    This voucher is saved for session recovery. You can recover your session if you get disconnected.
                                 </p>
                             </div>
                         )}

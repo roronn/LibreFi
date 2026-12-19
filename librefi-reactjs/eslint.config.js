@@ -12,11 +12,25 @@ export default defineConfig([
     extends: [
       js.configs.recommended,
       tseslint.configs.recommended,
-      reactHooks.configs.flat.recommended,
       reactRefresh.configs.vite,
     ],
     languageOptions: {
       globals: globals.browser,
+    },
+    plugins: {
+      'react-hooks': reactHooks,
+    },
+    rules: {
+      // This project does not enable the React Compiler. Keep standard Hooks checks.
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
+    },
+  },
+  {
+    files: ['src/components/ui/toast.tsx', 'src/components/ui/combobox.tsx'],
+    // These modules intentionally export component APIs alongside helpers.
+    rules: {
+      'react-refresh/only-export-components': 'off',
     },
   },
 ])

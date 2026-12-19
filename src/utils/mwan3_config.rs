@@ -1,4 +1,4 @@
-use crate::utils::multi_wan::{validate_multi_wan_config, MultiWanConfig};
+use crate::utils::multi_wan::{MultiWanConfig, validate_multi_wan_config};
 use std::fmt::Write;
 
 /// Render a complete IPv4 mwan3 UCI configuration.

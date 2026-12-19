@@ -1,7 +1,8 @@
 use crate::network::server::{Response, Server};
 use crate::utils::db::{
-    CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session, VOUCHERS_TABLE, Voucher,
-    current_timestamp, get_db, redeem_voucher_for_customer_session,
+    BROWSER_TOKENS_TABLE, CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session,
+    VOUCHERS_TABLE, Voucher, current_timestamp, get_db, hash_recovery_token,
+    redeem_voucher_for_customer_session,
 };
 use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
@@ -35,7 +36,9 @@ fn json_retry_error(status: u16, message: &str, retry_after_seconds: u64, res: &
     res.body = serde_json::json!({
         "error": message,
         "retry_after_seconds": retry_after_seconds
-    }).to_string().into_bytes();
+    })
+    .to_string()
+    .into_bytes();
     res.content_type = "application/json".to_string();
 }
 
@@ -132,7 +135,9 @@ pub fn redeem(server: &mut Server) {
         let (mut status_count, status_last_fail) = get_fail_count(&status_client_key);
         let status_now = current_timestamp();
         if status_count >= 10 && status_now.saturating_sub(status_last_fail) < 7 {
-            let remaining = 7_u64.saturating_sub(status_now.saturating_sub(status_last_fail)).max(1);
+            let remaining = 7_u64
+                .saturating_sub(status_now.saturating_sub(status_last_fail))
+                .max(1);
             json_retry_error(
                 429,
                 &format!("Too many recovery checks. Try again in {remaining} seconds."),
@@ -172,23 +177,40 @@ pub fn redeem(server: &mut Server) {
                 return Ok("invalid");
             };
 
-            // Recovery status is only shown on the original device association.
-            // The MAC is resolved server-side from the client's LAN IP, never
-            // accepted from browser-provided data.
-            let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) else {
-                return Ok("device_unverified");
-            };
-            let normalized_mac = mac.trim().to_ascii_lowercase();
-            let associated_session = {
+            // Prefer the browser token issued after registered-device
+            // authentication. The token is hashed before lookup and is never
+            // stored or logged in plaintext.
+            let device_verified = if let Some(token) = body.browser_token.as_deref() {
+                let token = token.trim();
+                if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Ok("device_mismatch");
+                }
+                let token_hash = hash_recovery_token(token);
+                let tokens = read_txn
+                    .open_table(BROWSER_TOKENS_TABLE)
+                    .map_err(|e| e.to_string())?;
+                let token_session = tokens
+                    .get(token_hash.as_str())
+                    .map_err(|e| e.to_string())?
+                    .map(|value| value.value().to_string());
+                token_session.as_deref() == Some(session_id.as_str())
+            } else {
+                // Compatibility fallback for older clients that do not yet
+                // retain a browser token. MAC is resolved server-side only.
+                let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) else {
+                    return Ok("device_unverified");
+                };
+                let normalized_mac = mac.trim().to_ascii_lowercase();
                 let devices = read_txn
                     .open_table(DEVICE_SESSIONS_TABLE)
                     .map_err(|e| e.to_string())?;
-                devices
+                let associated_session = devices
                     .get(normalized_mac.as_str())
                     .map_err(|e| e.to_string())?
-                    .map(|value| value.value().to_string())
+                    .map(|value| value.value().to_string());
+                associated_session.as_deref() == Some(session_id.as_str())
             };
-            if associated_session.as_deref() != Some(session_id.as_str()) {
+            if !device_verified {
                 return Ok("device_mismatch");
             }
 

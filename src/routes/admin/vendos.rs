@@ -1,10 +1,9 @@
 use crate::network::server::Server;
 use crate::utils::db::{
-    VendoCoinSettings, delete_vendo, get_vendo_auth_verifier, get_vendo_coin_settings,
-    list_vendos, register_vendo, rename_vendo,
-    revoke_vendo_credential, rotate_vendo_credential, set_vendo_coin_settings,
-    set_vendo_coin_value_per_pulse, set_vendo_enabled, set_vendo_network_identity,
-    suggest_vendo_static_ip_in_range, VendoIpRange,
+    VendoCoinSettings, VendoIpRange, delete_vendo, get_vendo_auth_verifier,
+    get_vendo_coin_settings, list_vendos, register_vendo, rename_vendo, revoke_vendo_credential,
+    rotate_vendo_credential, set_vendo_coin_settings, set_vendo_coin_value_per_pulse,
+    set_vendo_enabled, set_vendo_network_identity, suggest_vendo_static_ip_in_range,
 };
 use serde::{Deserialize, Serialize};
 
@@ -115,7 +114,6 @@ fn json_response(
 }
 
 pub fn handle_vendos(server: &mut Server) {
-
     // Read-only local LLDP and host-interface discovery. No remote clients are scanned.
     server.get("/api/admin/switch/local", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
@@ -125,7 +123,11 @@ pub fn handle_vendos(server: &mut Server) {
             return;
         }
         match crate::utils::db::get_switch_port_labels() {
-            Ok(labels) => json_response(res, 200, crate::utils::switch_monitor::local_snapshot(&labels)),
+            Ok(labels) => json_response(
+                res,
+                200,
+                crate::utils::switch_monitor::local_snapshot(&labels),
+            ),
             Err(error) => json_response(res, 500, serde_json::json!({"ok": false, "error": error})),
         }
     });
@@ -241,8 +243,12 @@ pub fn handle_vendos(server: &mut Server) {
 
         let network_status = crate::utils::vendo_network::network_status();
         let openwrt_dhcp_range = match (
-            network_status.get("dhcp_range_start").and_then(serde_json::Value::as_str),
-            network_status.get("dhcp_range_end").and_then(serde_json::Value::as_str),
+            network_status
+                .get("dhcp_range_start")
+                .and_then(serde_json::Value::as_str),
+            network_status
+                .get("dhcp_range_end")
+                .and_then(serde_json::Value::as_str),
         ) {
             (Some(start_ip), Some(end_ip)) => Some(VendoIpRange {
                 start_ip: start_ip.to_string(),
@@ -260,11 +266,15 @@ pub fn handle_vendos(server: &mut Server) {
             },
             None => None,
         };
-        json_response(res, 200, serde_json::json!({
-            "ok": true,
-            "vendos": output,
-            "suggested_static_ip": suggested_static_ip
-        }));
+        json_response(
+            res,
+            200,
+            serde_json::json!({
+                "ok": true,
+                "vendos": output,
+                "suggested_static_ip": suggested_static_ip
+            }),
+        );
     });
 
     // Permanently remove a vendo registration. Historical payment records are retained.
@@ -437,8 +447,12 @@ pub fn handle_vendos(server: &mut Server) {
 
         let network_status = crate::utils::vendo_network::network_status();
         let openwrt_dhcp_range = match (
-            network_status.get("dhcp_range_start").and_then(serde_json::Value::as_str),
-            network_status.get("dhcp_range_end").and_then(serde_json::Value::as_str),
+            network_status
+                .get("dhcp_range_start")
+                .and_then(serde_json::Value::as_str),
+            network_status
+                .get("dhcp_range_end")
+                .and_then(serde_json::Value::as_str),
         ) {
             (Some(start_ip), Some(end_ip)) => Some(VendoIpRange {
                 start_ip: start_ip.to_string(),
@@ -467,7 +481,11 @@ pub fn handle_vendos(server: &mut Server) {
             }
             Err(error) => {
                 let status = if error == "Vendo not found" { 404 } else { 400 };
-                json_response(res, status, serde_json::json!({"ok": false, "error": error}));
+                json_response(
+                    res,
+                    status,
+                    serde_json::json!({"ok": false, "error": error}),
+                );
             }
         }
     });

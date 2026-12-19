@@ -128,10 +128,10 @@ function User() {
                     return;
                 }
             }
-        } catch (error) {
+        } catch {
             setStatus("Disconnected");
         }
-    }, []);
+    }, [user]);
 
     useEffect(() => {
         init();
@@ -211,7 +211,7 @@ function User() {
 
             if (user) await testConnection();
         })();
-    }, [user]);
+    }, [user, testConnection]);
 
     async function handlePlayPause() {
         const playPauseRequest = async () => {

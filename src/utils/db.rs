@@ -924,7 +924,15 @@ fn create_session_internal(
     }
 
     write_txn.commit().map_err(|e| e.to_string())?;
-    crate::utils::system_logs::log_event("Info", "Customer sessions", "Session created", "session_store", "Success", "Customer session and recovery association created", Some(&format!("session_id={session_id}")));
+    crate::utils::system_logs::log_event(
+        "Info",
+        "Customer sessions",
+        "Session created",
+        "session_store",
+        "Success",
+        "Customer session and recovery association created",
+        Some(&format!("session_id={session_id}")),
+    );
     Ok(())
 }
 
@@ -1434,7 +1442,19 @@ pub fn set_vendo_enabled(vendo_id: &str, enabled: bool) -> Result<Vendo, String>
     drop(vendos);
 
     write_txn.commit().map_err(|e| e.to_string())?;
-    crate::utils::system_logs::log_event("Info", "Vendo monitoring", if enabled { "Vendo enabled" } else { "Vendo disabled" }, "vendo_config", "Success", "Vendo availability setting changed", Some(&format!("vendo_id={vendo_id}")));
+    crate::utils::system_logs::log_event(
+        "Info",
+        "Vendo monitoring",
+        if enabled {
+            "Vendo enabled"
+        } else {
+            "Vendo disabled"
+        },
+        "vendo_config",
+        "Success",
+        "Vendo availability setting changed",
+        Some(&format!("vendo_id={vendo_id}")),
+    );
 
     Ok(vendo)
 }
@@ -1487,9 +1507,13 @@ impl Default for VendoIpRange {
 }
 
 fn validate_vendo_ip_range(range: &VendoIpRange) -> Result<(u32, u32), String> {
-    let start: std::net::Ipv4Addr = range.start_ip.parse()
+    let start: std::net::Ipv4Addr = range
+        .start_ip
+        .parse()
         .map_err(|_| "Vendo IP range start must be a valid IPv4 address".to_string())?;
-    let end: std::net::Ipv4Addr = range.end_ip.parse()
+    let end: std::net::Ipv4Addr = range
+        .end_ip
+        .parse()
         .map_err(|_| "Vendo IP range end must be a valid IPv4 address".to_string())?;
     let start_octets = start.octets();
     let end_octets = end.octets();
@@ -1502,17 +1526,25 @@ fn validate_vendo_ip_range(range: &VendoIpRange) -> Result<(u32, u32), String> {
         return Err("Vendo IP range start must not be greater than its end".to_string());
     }
     if start_octets[3] < 2 || end_octets[3] > 254 {
-        return Err("Vendo IP range cannot include the gateway, network, or broadcast address".to_string());
+        return Err(
+            "Vendo IP range cannot include the gateway, network, or broadcast address".to_string(),
+        );
     }
     Ok((start_num, end_num))
 }
 
 pub fn get_vendo_ip_range() -> Result<VendoIpRange, String> {
     let txn = get_db().begin_read().map_err(|error| error.to_string())?;
-    let table = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
-    let start = table.get("vendo_ip_range_start").map_err(|error| error.to_string())?
+    let table = txn
+        .open_table(CONFIG_TABLE)
+        .map_err(|error| error.to_string())?;
+    let start = table
+        .get("vendo_ip_range_start")
+        .map_err(|error| error.to_string())?
         .map(|value| value.value().to_string());
-    let end = table.get("vendo_ip_range_end").map_err(|error| error.to_string())?
+    let end = table
+        .get("vendo_ip_range_end")
+        .map_err(|error| error.to_string())?
         .map(|value| value.value().to_string());
     match (start, end) {
         (Some(start_ip), Some(end_ip)) => {
@@ -1529,9 +1561,15 @@ pub fn set_vendo_ip_range(range: VendoIpRange) -> Result<VendoIpRange, String> {
     validate_vendo_ip_range(&range)?;
     let txn = get_db().begin_write().map_err(|error| error.to_string())?;
     {
-        let mut table = txn.open_table(CONFIG_TABLE).map_err(|error| error.to_string())?;
-        table.insert("vendo_ip_range_start", range.start_ip.as_str()).map_err(|error| error.to_string())?;
-        table.insert("vendo_ip_range_end", range.end_ip.as_str()).map_err(|error| error.to_string())?;
+        let mut table = txn
+            .open_table(CONFIG_TABLE)
+            .map_err(|error| error.to_string())?;
+        table
+            .insert("vendo_ip_range_start", range.start_ip.as_str())
+            .map_err(|error| error.to_string())?;
+        table
+            .insert("vendo_ip_range_end", range.end_ip.as_str())
+            .map_err(|error| error.to_string())?;
     }
     txn.commit().map_err(|error| error.to_string())?;
     Ok(range)
@@ -1540,11 +1578,14 @@ pub fn set_vendo_ip_range(range: VendoIpRange) -> Result<VendoIpRange, String> {
 pub fn suggest_vendo_static_ip_in_range(range: &VendoIpRange) -> Result<Option<String>, String> {
     let (start, end) = validate_vendo_ip_range(range)?;
     let txn = get_db().begin_read().map_err(|error| error.to_string())?;
-    let table = txn.open_table(VENDOS_TABLE).map_err(|error| error.to_string())?;
+    let table = txn
+        .open_table(VENDOS_TABLE)
+        .map_err(|error| error.to_string())?;
     let mut used = std::collections::HashSet::new();
     for entry in table.iter().map_err(|error| error.to_string())? {
         let (_, value) = entry.map_err(|error| error.to_string())?;
-        let vendo: Vendo = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        let vendo: Vendo =
+            serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
         if let Some(ip) = vendo.static_ip {
             used.insert(ip);
         }
@@ -1566,46 +1607,72 @@ pub fn set_vendo_network_identity(
     static_ip: Option<&str>,
     openwrt_dhcp_range: Option<&VendoIpRange>,
 ) -> Result<Vendo, String> {
-    let normalized_mac = match physical_mac.map(str::trim).filter(|value| !value.is_empty()) {
+    let normalized_mac = match physical_mac
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         Some(value) => {
             let parts: Vec<&str> = value.split(':').collect();
-            if parts.len() != 6 || parts.iter().any(|part| {
-                part.len() != 2 || !part.chars().all(|character| character.is_ascii_hexdigit())
-            }) {
-                return Err("Enter the physical Vendo MAC address in AA:BB:CC:DD:EE:FF format".to_string());
+            if parts.len() != 6
+                || parts.iter().any(|part| {
+                    part.len() != 2 || !part.chars().all(|character| character.is_ascii_hexdigit())
+                })
+            {
+                return Err(
+                    "Enter the physical Vendo MAC address in AA:BB:CC:DD:EE:FF format".to_string(),
+                );
             }
-            Some(parts.iter().map(|part| part.to_ascii_lowercase()).collect::<Vec<_>>().join(":"))
+            Some(
+                parts
+                    .iter()
+                    .map(|part| part.to_ascii_lowercase())
+                    .collect::<Vec<_>>()
+                    .join(":"),
+            )
         }
         None => None,
     };
     let normalized_ip = match static_ip.map(str::trim).filter(|value| !value.is_empty()) {
         Some(value) => {
-            let parsed: std::net::Ipv4Addr = value.parse()
+            let parsed: std::net::Ipv4Addr = value
+                .parse()
                 .map_err(|_| "Enter a valid IPv4 address for the Vendo".to_string())?;
             if parsed.is_unspecified() || parsed.is_broadcast() || parsed.is_multicast() {
-                return Err("The Vendo IP address cannot be unspecified, broadcast, or multicast".to_string());
+                return Err(
+                    "The Vendo IP address cannot be unspecified, broadcast, or multicast"
+                        .to_string(),
+                );
             }
             Some(parsed.to_string())
         }
         None => None,
     };
     if normalized_mac.is_some() != normalized_ip.is_some() {
-        return Err("A physical MAC address and static IP address must be assigned together".to_string());
+        return Err(
+            "A physical MAC address and static IP address must be assigned together".to_string(),
+        );
     }
     if let Some(ip) = normalized_ip.as_deref() {
         let range = openwrt_dhcp_range.ok_or_else(|| {
             "The Vendo DHCP range is not detected in OpenWrt. Configure the Vendo DHCP scope before assigning an IP.".to_string()
         })?;
         let (start, end) = validate_vendo_ip_range(range)?;
-        let address: std::net::Ipv4Addr = ip.parse().map_err(|_| "Invalid Vendo IP address".to_string())?;
+        let address: std::net::Ipv4Addr = ip
+            .parse()
+            .map_err(|_| "Invalid Vendo IP address".to_string())?;
         let numeric = u32::from(address);
         if numeric < start || numeric > end {
-            return Err(format!("Vendo IP must be within the OpenWrt DHCP range {}–{}", range.start_ip, range.end_ip));
+            return Err(format!(
+                "Vendo IP must be within the OpenWrt DHCP range {}–{}",
+                range.start_ip, range.end_ip
+            ));
         }
     }
 
     let write_txn = get_db().begin_write().map_err(|error| error.to_string())?;
-    let mut vendos = write_txn.open_table(VENDOS_TABLE).map_err(|error| error.to_string())?;
+    let mut vendos = write_txn
+        .open_table(VENDOS_TABLE)
+        .map_err(|error| error.to_string())?;
     let mut target: Vendo = match vendos.get(vendo_id).map_err(|error| error.to_string())? {
         Some(value) => serde_json::from_str(value.value()).map_err(|error| error.to_string())?,
         None => return Err("Vendo not found".to_string()),
@@ -1616,9 +1683,12 @@ pub fn set_vendo_network_identity(
         if key.value() == vendo_id {
             continue;
         }
-        let other: Vendo = serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        let other: Vendo =
+            serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
         if normalized_mac.is_some() && other.physical_mac.as_deref() == normalized_mac.as_deref() {
-            return Err("That physical MAC address is already assigned to another Vendo".to_string());
+            return Err(
+                "That physical MAC address is already assigned to another Vendo".to_string(),
+            );
         }
         if normalized_ip.is_some() && other.static_ip.as_deref() == normalized_ip.as_deref() {
             return Err("That static IP address is already assigned to another Vendo".to_string());
@@ -1628,7 +1698,9 @@ pub fn set_vendo_network_identity(
     target.physical_mac = normalized_mac;
     target.static_ip = normalized_ip;
     let json = serde_json::to_string(&target).map_err(|error| error.to_string())?;
-    vendos.insert(vendo_id, json.as_str()).map_err(|error| error.to_string())?;
+    vendos
+        .insert(vendo_id, json.as_str())
+        .map_err(|error| error.to_string())?;
     drop(vendos);
     write_txn.commit().map_err(|error| error.to_string())?;
     Ok(target)
@@ -1830,8 +1902,8 @@ pub fn list_customer_sessions() -> Result<Vec<(String, Session)>, String> {
         .map_err(|error| error.to_string())?
         .map(|entry| {
             let (key, value) = entry.map_err(|error| error.to_string())?;
-            let session =
-                serde_json::from_str::<Session>(value.value()).map_err(|error| error.to_string())?;
+            let session = serde_json::from_str::<Session>(value.value())
+                .map_err(|error| error.to_string())?;
             Ok((key.value().to_string(), session))
         })
         .collect()
@@ -2210,9 +2282,11 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
             .map_err(|e| e.to_string())?;
     }
 
-    // Release reservations belonging to an expired session.
+    // Stop accepting new pulses when a session expires, but retain its
+    // reservation until the authenticated vendo acknowledges that its durable
+    // pending-payment queue has drained.
     if session.remaining_seconds == 0 {
-        let matching_vendo_ids = {
+        let matching_reservations = {
             let reservations = write_txn
                 .open_table(VENDO_RESERVATIONS_TABLE)
                 .map_err(|e| e.to_string())?;
@@ -2222,14 +2296,15 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
                 .map_err(|e| e.to_string())?
                 .map(|entry| {
                     let (key, value) = entry.map_err(|e| e.to_string())?;
-                    let reservation: VendoReservation =
+                    let mut reservation: VendoReservation =
                         serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
 
-                    Ok(if reservation.session_id == session_id {
-                        Some(key.value().to_string())
+                    if reservation.session_id == session_id {
+                        reservation.closing = true;
+                        Ok(Some((key.value().to_string(), reservation)))
                     } else {
-                        None
-                    })
+                        Ok(None)
+                    }
                 })
                 .collect::<Result<Vec<_>, String>>()?
                 .into_iter()
@@ -2241,9 +2316,10 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
             .open_table(VENDO_RESERVATIONS_TABLE)
             .map_err(|e| e.to_string())?;
 
-        for vendo_id in &matching_vendo_ids {
+        for (vendo_id, reservation) in matching_reservations {
+            let encoded = serde_json::to_string(&reservation).map_err(|e| e.to_string())?;
             reservations
-                .remove(vendo_id.as_str())
+                .insert(vendo_id.as_str(), encoded.as_str())
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -2281,10 +2357,24 @@ pub fn set_session_wifi_connected(session_id: &str, connected: bool) -> Result<(
     }
 
     write_txn.commit().map_err(|error| error.to_string())?;
-    let context = session.session_voucher_reference.as_deref()
+    let context = session
+        .session_voucher_reference
+        .as_deref()
         .map(|reference| format!("session_id={session_id}; voucher_ref={reference}"))
         .unwrap_or_else(|| format!("session_id={session_id}"));
-    crate::utils::system_logs::log_event("Info", "Customer sessions", if connected { "Session connected" } else { "Session disconnected" }, "session_store", "Success", "Customer Wi-Fi connection state changed", Some(&context));
+    crate::utils::system_logs::log_event(
+        "Info",
+        "Customer sessions",
+        if connected {
+            "Session connected"
+        } else {
+            "Session disconnected"
+        },
+        "session_store",
+        "Success",
+        "Customer Wi-Fi connection state changed",
+        Some(&context),
+    );
     Ok(())
 }
 
@@ -2400,87 +2490,109 @@ fn credit_session_for_payment_in_transaction(
     session.settle(now);
     ensure_customer_for_session(&write_txn, session_id, &mut session, now)?;
 
-    let (result_id, mut result_session, new_browser_token) = if session.expired_at.is_some() {
-        let new_session_id = generate_secure_id()?;
-        let browser_token = generate_browser_token()?;
-        let token_hash = hash_recovery_token(&browser_token);
-
-        let mut new_session = Session::new(session.name.clone(), session.ip.clone(), now);
-        new_session.customer_id = session.customer_id.clone();
-        ensure_customer_for_session(&write_txn, &new_session_id, &mut new_session, now)?;
-        new_session.add_credit(seconds, now, credit_validity_enabled());
-
-        let old_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
-        let new_json = serde_json::to_string(&new_session).map_err(|e| e.to_string())?;
-
-        {
-            let mut sessions = write_txn
-                .open_table(SESSIONS_TABLE)
-                .map_err(|e| e.to_string())?;
-
-            if sessions
-                .get(new_session_id.as_str())
-                .map_err(|e| e.to_string())?
-                .is_some()
-            {
-                return Err("Generated session ID already exists".to_string());
+    // If this expired session still owns a vendo reservation, it may have
+    // durable coin events waiting for acknowledgement. Keep the same session
+    // identity while crediting those events so the device's queued event and
+    // RESERVATION_DRAINED messages remain bound to the original reservation.
+    let has_vendo_reservation = {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        let mut found = false;
+        for entry in reservations.iter().map_err(|error| error.to_string())? {
+            let (_, value) = entry.map_err(|error| error.to_string())?;
+            let reservation: VendoReservation =
+                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            if reservation.session_id == session_id {
+                found = true;
+                break;
             }
-
-            sessions
-                .insert(session_id, old_json.as_str())
-                .map_err(|e| e.to_string())?;
-
-            sessions
-                .insert(new_session_id.as_str(), new_json.as_str())
-                .map_err(|e| e.to_string())?;
         }
-
-        if let Some(mac) = mac {
-            let mut devices = write_txn
-                .open_table(DEVICE_SESSIONS_TABLE)
-                .map_err(|e| e.to_string())?;
-
-            devices
-                .insert(mac, new_session_id.as_str())
-                .map_err(|e| e.to_string())?;
-        }
-
-        {
-            let mut tokens = write_txn
-                .open_table(BROWSER_TOKENS_TABLE)
-                .map_err(|e| e.to_string())?;
-
-            if tokens
-                .get(token_hash.as_str())
-                .map_err(|e| e.to_string())?
-                .is_some()
-            {
-                return Err("Generated browser token already exists".to_string());
-            }
-
-            tokens
-                .insert(token_hash.as_str(), new_session_id.as_str())
-                .map_err(|e| e.to_string())?;
-        }
-
-        (new_session_id, new_session, Some(browser_token))
-    } else {
-        session.add_credit(seconds, now, credit_validity_enabled());
-
-        let session_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
-
-        {
-            let mut sessions = write_txn
-                .open_table(SESSIONS_TABLE)
-                .map_err(|e| e.to_string())?;
-
-            sessions
-                .insert(session_id, session_json.as_str())
-                .map_err(|e| e.to_string())?;
-        }
-
-        (session_id.to_string(), session, None)
+        found
     };
+
+    let (result_id, mut result_session, new_browser_token) =
+        if session.expired_at.is_some() && !has_vendo_reservation {
+            let new_session_id = generate_secure_id()?;
+            let browser_token = generate_browser_token()?;
+            let token_hash = hash_recovery_token(&browser_token);
+
+            let mut new_session = Session::new(session.name.clone(), session.ip.clone(), now);
+            new_session.customer_id = session.customer_id.clone();
+            ensure_customer_for_session(&write_txn, &new_session_id, &mut new_session, now)?;
+            new_session.add_credit(seconds, now, credit_validity_enabled());
+
+            let old_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
+            let new_json = serde_json::to_string(&new_session).map_err(|e| e.to_string())?;
+
+            {
+                let mut sessions = write_txn
+                    .open_table(SESSIONS_TABLE)
+                    .map_err(|e| e.to_string())?;
+
+                if sessions
+                    .get(new_session_id.as_str())
+                    .map_err(|e| e.to_string())?
+                    .is_some()
+                {
+                    return Err("Generated session ID already exists".to_string());
+                }
+
+                sessions
+                    .insert(session_id, old_json.as_str())
+                    .map_err(|e| e.to_string())?;
+
+                sessions
+                    .insert(new_session_id.as_str(), new_json.as_str())
+                    .map_err(|e| e.to_string())?;
+            }
+
+            if let Some(mac) = mac {
+                let mut devices = write_txn
+                    .open_table(DEVICE_SESSIONS_TABLE)
+                    .map_err(|e| e.to_string())?;
+
+                devices
+                    .insert(mac, new_session_id.as_str())
+                    .map_err(|e| e.to_string())?;
+            }
+
+            {
+                let mut tokens = write_txn
+                    .open_table(BROWSER_TOKENS_TABLE)
+                    .map_err(|e| e.to_string())?;
+
+                if tokens
+                    .get(token_hash.as_str())
+                    .map_err(|e| e.to_string())?
+                    .is_some()
+                {
+                    return Err("Generated browser token already exists".to_string());
+                }
+
+                tokens
+                    .insert(token_hash.as_str(), new_session_id.as_str())
+                    .map_err(|e| e.to_string())?;
+            }
+
+            (new_session_id, new_session, Some(browser_token))
+        } else {
+            session.add_credit(seconds, now, credit_validity_enabled());
+
+            let session_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;
+
+            {
+                let mut sessions = write_txn
+                    .open_table(SESSIONS_TABLE)
+                    .map_err(|e| e.to_string())?;
+
+                sessions
+                    .insert(session_id, session_json.as_str())
+                    .map_err(|e| e.to_string())?;
+            }
+
+            (session_id.to_string(), session, None)
+        };
 
     // Coin payments must use the coin-generated recovery voucher. If the
     // session currently points to a redeemed retail voucher, issue a coin
@@ -2856,9 +2968,21 @@ fn credit_vendo_payment_internal(
     // the payment flow or the session expires.
     write_txn.commit().map_err(|e| e.to_string())?;
     crate::utils::system_logs::log_event(
-        "Info", "Coin payments", "Payment credited", "vendo_payment", "Success",
+        "Info",
+        "Coin payments",
+        "Payment credited",
+        "vendo_payment",
+        "Success",
         "Coin payment was received and credited to a customer session",
-        Some(&format!("vendo_id={}; transaction_id={}; amount={}; sequence={}; session_id={}; credited_seconds={}", event.vendo_id, event.event_id, event.amount, event.sequence, credited_session_id, seconds)),
+        Some(&format!(
+            "vendo_id={}; transaction_id={}; amount={}; sequence={}; session_id={}; credited_seconds={}",
+            event.vendo_id,
+            event.event_id,
+            event.amount,
+            event.sequence,
+            credited_session_id,
+            seconds
+        )),
     );
 
     Ok(VendoPaymentResult::Credited {
@@ -3047,7 +3171,10 @@ pub fn redeem_voucher_for_customer_session(
         // Multi-device vouchers are recovered through their registered Ed25519
         // device keys. Do not let the legacy MAC recovery path revoke every key.
         if voucher.max_devices > 1 {
-            return Err("Reconnect using a registered device identity for this multi-device voucher".to_string());
+            return Err(
+                "Reconnect using a registered device identity for this multi-device voucher"
+                    .to_string(),
+            );
         }
         if voucher.voucher_reference.is_none() {
             voucher.voucher_reference = Some(format!("VCHREF-{}", &generate_secure_id()?[..16]));
@@ -3159,11 +3286,14 @@ pub fn redeem_voucher_for_customer_session(
                 .map_err(|error| error.to_string())?;
         }
 
-
         let voucher_json = serde_json::to_string(&voucher).map_err(|error| error.to_string())?;
         {
-            let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).map_err(|error| error.to_string())?;
-            vouchers.insert(code, voucher_json.as_str()).map_err(|error| error.to_string())?;
+            let mut vouchers = write_txn
+                .open_table(VOUCHERS_TABLE)
+                .map_err(|error| error.to_string())?;
+            vouchers
+                .insert(code, voucher_json.as_str())
+                .map_err(|error| error.to_string())?;
         }
         write_txn.commit().map_err(|error| error.to_string())?;
         return Ok((session_id, session, false, Some(new_browser_token)));
@@ -3381,14 +3511,20 @@ mod session_logic_tests {
     fn vendo_ip_range_accepts_default_pool_and_rejects_outside_subnet() {
         let default_range = VendoIpRange::default();
         assert!(validate_vendo_ip_range(&default_range).is_ok());
-        assert!(validate_vendo_ip_range(&VendoIpRange {
-            start_ip: "10.41.0.10".into(),
-            end_ip: "10.41.0.20".into(),
-        }).is_err());
-        assert!(validate_vendo_ip_range(&VendoIpRange {
-            start_ip: "10.40.0.1".into(),
-            end_ip: "10.40.0.20".into(),
-        }).is_err());
+        assert!(
+            validate_vendo_ip_range(&VendoIpRange {
+                start_ip: "10.41.0.10".into(),
+                end_ip: "10.41.0.20".into(),
+            })
+            .is_err()
+        );
+        assert!(
+            validate_vendo_ip_range(&VendoIpRange {
+                start_ip: "10.40.0.1".into(),
+                end_ip: "10.40.0.20".into(),
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -4404,11 +4540,11 @@ mod session_logic_tests {
     }
 
     #[test]
-    fn expired_session_releases_vendo_reservation() {
+    fn expired_session_drains_pending_vendo_payment_before_releasing_reservation() {
         init_test_db_once();
 
         let now = current_timestamp();
-        let (vendo, _) = register_vendo("Expired Reservation Cleanup Test").unwrap();
+        let (vendo, _) = register_vendo("Expired Reservation Drain Test").unwrap();
         let generation = crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
 
         let expired_session_id = generate_secure_id().unwrap();
@@ -4428,23 +4564,66 @@ mod session_logic_tests {
         .unwrap();
 
         reserve_vendo_for_customer_session(&vendo.vendo_id, &expired_session_id).unwrap();
-        assert!(
-            get_vendo_reservation_for_vendo(&vendo.vendo_id)
-                .unwrap()
-                .is_some(),
-            "The reservation must exist before the session expires"
-        );
 
         let settled = settle_and_get_session(&expired_session_id, now + 2)
             .unwrap()
             .expect("Expired session should still be retrievable");
         assert_eq!(settled.remaining_seconds, 0);
         assert!(settled.expired_at.is_some());
+
+        let closing_reservation = get_vendo_reservation_for_vendo(&vendo.vendo_id)
+            .unwrap()
+            .expect("Expired session reservation must remain until drain acknowledgement");
+        assert_eq!(closing_reservation.session_id, expired_session_id);
+        assert!(closing_reservation.closing);
+
+        let event = VendoPaymentEvent {
+            vendo_id: vendo.vendo_id.clone(),
+            event_id: format!("expiry-drain-{}", generate_secure_id().unwrap()),
+            sequence: 1,
+            amount: 1,
+            pulse_count: 1,
+            device_timestamp: now + 2,
+        };
+        let credited = credit_vendo_payment_for_session(&expired_session_id, 60, event.clone())
+            .expect("A durable pending payment must still be credited while closing");
+        match credited {
+            VendoPaymentResult::Credited {
+                session_id,
+                session,
+                ..
+            } => {
+                assert_eq!(session_id, expired_session_id);
+                assert_eq!(session.remaining_seconds, 60);
+                assert!(session.expired_at.is_none());
+            }
+            VendoPaymentResult::Duplicate { .. } => panic!("First payment must be credited"),
+        }
+
+        let duplicate = credit_vendo_payment_for_session(&expired_session_id, 60, event)
+            .expect("Retrying the same pending payment must be safe");
+        assert!(matches!(duplicate, VendoPaymentResult::Duplicate { .. }));
+        assert_eq!(
+            get_session(&expired_session_id)
+                .unwrap()
+                .unwrap()
+                .remaining_seconds,
+            60,
+            "A retried payment must not credit the customer twice"
+        );
+
+        assert!(
+            get_vendo_reservation_for_vendo(&vendo.vendo_id)
+                .unwrap()
+                .is_some(),
+            "The reservation must remain until the vendo confirms its queue is empty"
+        );
+        assert!(complete_vendo_reservation_drain(&vendo.vendo_id, &expired_session_id).unwrap());
         assert!(
             get_vendo_reservation_for_vendo(&vendo.vendo_id)
                 .unwrap()
                 .is_none(),
-            "Session expiry must release its vendo reservation"
+            "The reservation is released only after the drain acknowledgement"
         );
 
         let replacement_session_id = generate_secure_id().unwrap();
@@ -4464,12 +4643,7 @@ mod session_logic_tests {
         .unwrap();
 
         reserve_vendo_for_customer_session(&vendo.vendo_id, &replacement_session_id)
-            .expect("A different customer must be able to reserve the vendo after expiry");
-
-        let new_reservation = get_vendo_reservation_for_vendo(&vendo.vendo_id)
-            .unwrap()
-            .expect("Replacement reservation must be stored");
-        assert_eq!(new_reservation.session_id, replacement_session_id);
+            .expect("A different customer must be able to reserve the vendo after drain");
 
         assert!(release_vendo_reservation_for_session(&replacement_session_id).unwrap());
         assert!(crate::routes::ws::state::unregister_vendo_connection(
@@ -4602,13 +4776,15 @@ mod database_permission_tests {
     }
 }
 
-
 /// User-defined labels for physical interfaces on the LibreFi host. Labels are
 /// descriptive metadata only; they do not alter network configuration.
 pub fn get_switch_port_labels() -> Result<std::collections::BTreeMap<String, String>, String> {
     let txn = get_db().begin_read().map_err(|e| e.to_string())?;
     let table = txn.open_table(CONFIG_TABLE).map_err(|e| e.to_string())?;
-    match table.get("switch_local_interface_labels").map_err(|e| e.to_string())? {
+    match table
+        .get("switch_local_interface_labels")
+        .map_err(|e| e.to_string())?
+    {
         Some(value) => serde_json::from_str(value.value()).map_err(|e| e.to_string()),
         None => Ok(std::collections::BTreeMap::new()),
     }
@@ -4617,15 +4793,20 @@ pub fn get_switch_port_labels() -> Result<std::collections::BTreeMap<String, Str
 pub fn set_switch_port_label(interface: &str, label: Option<&str>) -> Result<(), String> {
     let mut labels = get_switch_port_labels()?;
     match label {
-        Some(value) if !value.trim().is_empty() => { labels.insert(interface.to_string(), value.trim().to_string()); }
-        _ => { labels.remove(interface); }
+        Some(value) if !value.trim().is_empty() => {
+            labels.insert(interface.to_string(), value.trim().to_string());
+        }
+        _ => {
+            labels.remove(interface);
+        }
     }
     let encoded = serde_json::to_string(&labels).map_err(|e| e.to_string())?;
     let txn = get_db().begin_write().map_err(|e| e.to_string())?;
     {
         let mut table = txn.open_table(CONFIG_TABLE).map_err(|e| e.to_string())?;
-        table.insert("switch_local_interface_labels", encoded.as_str()).map_err(|e| e.to_string())?;
+        table
+            .insert("switch_local_interface_labels", encoded.as_str())
+            .map_err(|e| e.to_string())?;
     }
     txn.commit().map_err(|e| e.to_string())
 }
-

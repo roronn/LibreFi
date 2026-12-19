@@ -238,7 +238,7 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                 } else if (data.type === "timer") {
                     // Ignore backend timer to prefer local smooth timer.
                 } else if (data.type === "coin") {
-                    let amount = data.value || 0;
+                    const amount = data.value || 0;
                     let seconds = data.time || 0;
 
                     if (

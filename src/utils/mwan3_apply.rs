@@ -1,4 +1,4 @@
-use crate::utils::multi_wan::{validate_multi_wan_config, MultiWanConfig};
+use crate::utils::multi_wan::{MultiWanConfig, validate_multi_wan_config};
 use crate::utils::mwan3_config::render_mwan3_config;
 use std::fs;
 use std::path::Path;

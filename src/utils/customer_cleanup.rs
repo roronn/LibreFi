@@ -2,8 +2,8 @@ use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, Customer, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
     Session, VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, VendoReservation, Voucher, get_db,
 };
+use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
 use redb::ReadableTable;
-
 pub const USED_SESSION_RETENTION_SECONDS: u64 = 4 * 30 * 24 * 60 * 60;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -12,6 +12,7 @@ pub struct CustomerCleanupResult {
     pub deleted_used_vouchers: usize,
     pub deleted_browser_tokens: usize,
     pub deleted_device_links: usize,
+    pub deleted_customer_device_keys: usize,
     pub deleted_customers: usize,
     pub deleted_reservations: usize,
 }
@@ -20,6 +21,16 @@ pub struct CustomerCleanupResult {
 /// A voucher is deleted only when its own redemption timestamp is at least 120
 /// days old and its linked session is stale, missing, or no longer linked.
 /// Active connected non-paused sessions and unused vouchers are protected.
+fn customer_device_key_is_stale(record_json: &str, stale_ids: &std::collections::HashSet<String>) -> Result<bool, String> {
+    let record: serde_json::Value =
+        serde_json::from_str(record_json).map_err(|error| error.to_string())?;
+    let session_id = record
+        .get("session_id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "Customer device key has no valid session_id".to_string())?;
+    Ok(stale_ids.contains(session_id))
+}
+
 pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult, String> {
     let cutoff = now.saturating_sub(USED_SESSION_RETENTION_SECONDS);
     let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
@@ -176,6 +187,29 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
             .collect::<Vec<_>>()
     };
 
+    // Public-key identity records are separate from legacy MAC links.
+    // Remove them only with their stale session so active/recoverable devices
+    // keep their registered identity and can still authenticate.
+    let customer_device_key_hashes = {
+        let keys = write_txn
+            .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        keys.iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                Ok(if customer_device_key_is_stale(value.value(), &stale_ids)? {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
     let customer_keys = {
         let customers = write_txn
             .open_table(CUSTOMERS_TABLE)
@@ -255,6 +289,14 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
         }
     }
     {
+        let mut keys = write_txn
+            .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        for key in &customer_device_key_hashes {
+            keys.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
         let mut customers = write_txn
             .open_table(CUSTOMERS_TABLE)
             .map_err(|e| e.to_string())?;
@@ -280,7 +322,30 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
         deleted_used_vouchers: voucher_keys.len(),
         deleted_browser_tokens: browser_token_keys.len(),
         deleted_device_links: device_keys.len(),
+        deleted_customer_device_keys: customer_device_key_hashes.len(),
         deleted_customers: customer_keys.len(),
         deleted_reservations: reservation_keys.len(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::customer_device_key_is_stale;
+    use std::collections::HashSet;
+
+    #[test]
+    fn customer_device_keys_are_removed_only_for_stale_sessions() {
+        let stale = HashSet::from(["stale-session".to_string()]);
+        let stale_record = r#"{"session_id":"stale-session","revoked_at":null}"#;
+        let active_record = r#"{"session_id":"active-session","revoked_at":null}"#;
+
+        assert!(customer_device_key_is_stale(stale_record, &stale).unwrap());
+        assert!(!customer_device_key_is_stale(active_record, &stale).unwrap());
+    }
+
+    #[test]
+    fn malformed_customer_device_key_record_aborts_cleanup_selection() {
+        let stale = HashSet::from(["stale-session".to_string()]);
+        assert!(customer_device_key_is_stale(r#"{"revoked_at":null}"#, &stale).is_err());
+    }
 }

@@ -363,7 +363,7 @@ function User() {
                                 if (!nextOpen) setVendoOfflineNotice(false);
                             }}
                             vendoOfflineNotice={vendoOfflineNotice}
-                            onRedeemed={async (browserToken, redeemedCode) => {
+                            onRedeemed={async (browserToken, redeemedCode, preserveCustomerKey) => {
                                 if (
                                     browserToken &&
                                     /^[0-9a-fA-F]{64}$/.test(browserToken)
@@ -372,12 +372,15 @@ function User() {
                                         "librefi_browser_token",
                                         browserToken
                                     );
-                                    // Recovery or expired-session replacement revokes
-                                    // the old key. Remove it so init can enroll a fresh key.
-                                    try {
-                                        await clearStoredCustomerKey();
-                                    } catch {
-                                        // Browser-token authentication remains the fallback.
+                                    // A successful multi-device join has just registered
+                                    // this key with the shared session, so keep it. Normal
+                                    // redemption/recovery may replace the previous identity.
+                                    if (!preserveCustomerKey) {
+                                        try {
+                                            await clearStoredCustomerKey();
+                                        } catch {
+                                            // Browser-token authentication remains the fallback.
+                                        }
                                     }
                                 }
 

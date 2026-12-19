@@ -19,7 +19,7 @@ function Voucher({
     onOpenChange,
     vendoOfflineNotice = false
 }: {
-    onRedeemed: (browserToken?: string, redeemedCode?: string) => void | Promise<void>;
+    onRedeemed: (browserToken?: string, redeemedCode?: string, preserveCustomerKey?: boolean) => void | Promise<void>;
     children: ReactElement;
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
@@ -128,7 +128,7 @@ function Voucher({
                     // primary path for unused vouchers and legacy recovery.
                     try {
                         const joinedBrowserToken = await joinCustomerSession(normalizedCode);
-                        await onRedeemed(joinedBrowserToken, normalizedCode);
+                        await onRedeemed(joinedBrowserToken, normalizedCode, true);
                         setCode("");
                         closeDialog();
                         return;

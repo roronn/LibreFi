@@ -17,6 +17,9 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    plugins: {
+      'react-hooks': reactHooks,
+    },
     rules: {
       // This project does not enable the React Compiler. Keep standard Hooks checks.
       'react-hooks/rules-of-hooks': 'error',

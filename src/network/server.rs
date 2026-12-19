@@ -434,7 +434,7 @@ mod captive_probe_tests {
     }
 
     #[test]
-    fn_success_txt_probe_returns_success_body() {
+    fn success_txt_probe_returns_success_body() {
         let response = response_for("/success.txt");
         assert_eq!(response.status, 200);
         assert_eq!(response.body, b"success\n");

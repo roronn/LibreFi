@@ -19,7 +19,7 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "#components/ui/popover"
-import { toggleTheme } from "#components/More";
+import { toggleTheme } from "#lib/theme";
 
 function AdminLayout({ children }: { children: React.ReactNode }) {
     const [location] = useLocation();

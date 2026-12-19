@@ -31,6 +31,16 @@ fn strip_expired_voucher_sales_details(voucher: &mut Voucher) {
     voucher.pdf_download_count = 0;
 }
 
+/// Legacy used vouchers without a redemption timestamp are conservatively
+/// treated as recovery-protected. Do not infer their age from created_at:
+/// older databases may not have reliable redemption metadata.
+fn voucher_protects_recovery_session(voucher: &Voucher, cutoff: u64) -> bool {
+    voucher.used
+        && voucher
+            .redeemed_at
+            .is_none_or(|redeemed_at| redeemed_at > cutoff)
+}
+
 fn customer_device_key_is_stale(record_json: &str, stale_ids: &std::collections::HashSet<String>) -> Result<bool, String> {
     let record: serde_json::Value =
         serde_json::from_str(record_json).map_err(|error| error.to_string())?;
@@ -58,11 +68,7 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
                 let (_key, value) = entry.map_err(|e| e.to_string())?;
                 let voucher: Voucher =
                     serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                let still_recoverable = voucher.used
-                    && voucher
-                        .redeemed_at
-                        .is_none_or(|redeemed_at| redeemed_at > cutoff);
-                Ok(if still_recoverable {
+                Ok(if voucher_protects_recovery_session(&voucher, cutoff) {
                     voucher.session_id.clone()
                 } else {
                     None
@@ -397,5 +403,50 @@ mod tests {
     fn malformed_customer_device_key_record_aborts_cleanup_selection() {
         let stale = HashSet::from(["stale-session".to_string()]);
         assert!(customer_device_key_is_stale(r#"{"revoked_at":null}"#, &stale).is_err());
+    }
+
+    #[test]
+    fn legacy_used_voucher_without_redemption_timestamp_protects_recovery() {
+        let voucher: Voucher = serde_json::from_str(
+            r#"{
+                "code":"abc123",
+                "price":25.0,
+                "time":3600,
+                "used":true,
+                "max_devices":1,
+                "customer_id":"customer-1",
+                "pdf_download_count":0,
+                "created_at":1700000000,
+                "session_id":"session-1",
+                "redeemed_at":null,
+                "voucher_reference":null
+            }"#
+        ).unwrap();
+
+        assert!(voucher_protects_recovery_session(&voucher, 2_000_000_000));
+    }
+
+    #[test]
+    fn recent_used_voucher_protects_recovery_but_old_dated_voucher_does_not() {
+        let mut voucher: Voucher = serde_json::from_str(
+            r#"{
+                "code":"abc123",
+                "price":25.0,
+                "time":3600,
+                "used":true,
+                "max_devices":1,
+                "customer_id":"customer-1",
+                "pdf_download_count":0,
+                "created_at":1700000000,
+                "session_id":"session-1",
+                "redeemed_at":1900000000,
+                "voucher_reference":null
+            }"#
+        ).unwrap();
+
+        assert!(voucher_protects_recovery_session(&voucher, 1_900_000_001));
+        assert!(!voucher_protects_recovery_session(&voucher, 1_900_000_000));
+        voucher.used = false;
+        assert!(!voucher_protects_recovery_session(&voucher, 1_900_000_000));
     }
 }

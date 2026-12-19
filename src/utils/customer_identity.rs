@@ -479,6 +479,9 @@ pub fn complete_customer_challenge(
             return Err("Customer key is already assigned or revoked".to_string());
         }
         write_txn.commit().map_err(|error| error.to_string())?;
+        if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
+            crate::debug_eprintln!("Could not authorize registered customer devices: {error}");
+        }
 
         return Ok(CustomerAuthResult {
             session_id: challenge.session_id,
@@ -521,6 +524,9 @@ pub fn complete_customer_challenge(
         let mut tokens=write_txn.open_table(BROWSER_TOKENS_TABLE).map_err(|e|e.to_string())?;
         tokens.insert(token_hash.as_str(),challenge.session_id.as_str()).map_err(|e|e.to_string())?; drop(tokens);
         write_txn.commit().map_err(|e|e.to_string())?;
+        if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
+            crate::debug_eprintln!("Could not authorize joined customer devices: {error}");
+        }
         return Ok(CustomerAuthResult { session_id:challenge.session_id, browser_token:Some(browser_token) });
     }
 
@@ -570,11 +576,94 @@ pub fn complete_customer_challenge(
     drop(tokens);
 
     write_txn.commit().map_err(|error| error.to_string())?;
+    if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
+        crate::debug_eprintln!("Could not authorize authenticated customer devices: {error}");
+    }
 
     Ok(CustomerAuthResult {
         session_id: challenge.session_id,
         browser_token: Some(browser_token),
     })
+}
+
+/// Reconcile every registered device for one customer session with the
+/// captive-portal allowlist. Device identity is authoritative here; the
+/// legacy USERS_TABLE is not populated by the multi-device voucher flow.
+pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let _ = session_id;
+        return Ok(());
+    }
+
+    #[cfg(not(windows))]
+    {
+        let db = get_db();
+        let read_txn = db.begin_read().map_err(|error| error.to_string())?;
+        let session_json = {
+            let sessions = read_txn
+                .open_table(SESSIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            sessions
+                .get(session_id)
+                .map_err(|error| error.to_string())?
+                .map(|value| value.value().to_string())
+                .ok_or_else(|| "Customer session not found".to_string())?
+        };
+        let mut session: crate::utils::db::Session =
+            serde_json::from_str(&session_json).map_err(|error| error.to_string())?;
+        session.settle(current_timestamp());
+        let active = !session.paused && session.remaining_seconds > 0 && session.expired_at.is_none();
+        let timeout = session.remaining_seconds;
+
+        let mut macs = {
+            let keys = read_txn
+                .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .map_err(|error| error.to_string())?;
+            keys.iter()
+                .map_err(|error| error.to_string())?
+                .map(|entry| {
+                    let (_, value) = entry.map_err(|error| error.to_string())?;
+                    let record: CustomerDeviceKey =
+                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                    Ok(if record.session_id == session_id && record.revoked_at.is_none() {
+                        record.last_mac
+                    } else {
+                        None
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()?
+                .into_iter()
+                .flatten()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        drop(read_txn);
+
+        for mac in std::mem::take(&mut macs) {
+            let normalized = mac.trim().replace('-', ":").to_ascii_lowercase();
+            let parts: Vec<&str> = normalized.split(':').collect();
+            if parts.len() != 6 || !parts.iter().all(|part| {
+                part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) {
+                continue;
+            }
+
+            let delete = format!(
+                "nft delete element inet librefi allowed_macs {{ {} }}",
+                normalized
+            );
+            crate::utils::setup_captive_portal::run_sh_cmd(&delete, true)?;
+
+            if active {
+                let add = format!(
+                    "nft add element inet librefi allowed_macs {{ {} timeout {}s }}",
+                    normalized, timeout
+                );
+                crate::utils::setup_captive_portal::run_sh_cmd(&add, false)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Returns active device addresses for gateway-side traffic monitoring.

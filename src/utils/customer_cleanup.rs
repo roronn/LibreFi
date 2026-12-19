@@ -354,7 +354,10 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
 
 #[cfg(test)]
 mod tests {
-    use super::{customer_device_key_is_stale, strip_expired_voucher_sales_details};
+    use super::{
+        customer_device_key_is_stale, strip_expired_voucher_sales_details,
+        voucher_protects_recovery_session,
+    };
     use crate::utils::db::Voucher;
     use std::collections::HashSet;
 

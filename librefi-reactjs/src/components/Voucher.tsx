@@ -244,6 +244,12 @@ function Voucher({
                     </DialogHeader>
 
                     <div className="flex flex-col gap-3">
+                        {lastVoucher && (
+                            <p className="text-sm text-muted-foreground">
+                                This voucher is saved for session recovery. You can recover your session if you get disconnected.
+                            </p>
+                        )}
+
                         {cooldownSeconds > 0 && (
                             <p role="status" className="text-sm text-amber-600">
                                 Too many attempts. Try again in {cooldownSeconds} seconds.

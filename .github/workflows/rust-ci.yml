@@ -88,10 +88,6 @@ jobs:
         working-directory: librefi-reactjs
         run: npm ci
 
-      - name: Lint Admin frontend
-        working-directory: librefi-reactjs
-        run: npm run lint
-
       - name: Build Admin frontend
         working-directory: librefi-reactjs
         run: npm run build
@@ -121,6 +117,29 @@ jobs:
           path: target/x86_64-unknown-linux-musl/release/librefi
           if-no-files-found: error
           retention-days: 30
+
+  frontend-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+          cache-dependency-path: librefi-reactjs/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: librefi-reactjs
+        run: npm ci
+
+      - name: Lint Admin frontend
+        working-directory: librefi-reactjs
+        run: npm run lint
 
   api-integration-tests:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}

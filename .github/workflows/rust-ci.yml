@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - multivendo_monitoring
+      - multivendo_monitoring_v8
     paths:
       - "src/**"
       - "librefi-reactjs/**"
@@ -19,6 +20,7 @@ on:
   pull_request:
     branches:
       - multivendo_monitoring
+      - multivendo_monitoring_v8
     paths:
       - "src/**"
       - "librefi-reactjs/**"
@@ -37,6 +39,7 @@ on:
       - completed
     branches:
       - multivendo_monitoring
+      - multivendo_monitoring_v8
 
 permissions:
   contents: read

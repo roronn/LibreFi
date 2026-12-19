@@ -61,8 +61,8 @@ jobs:
           rustup default nightly
           rustup component add rustfmt --toolchain nightly
 
-      - name: Check Rust formatting
-        run: rustfmt --check src/routes/init.rs src/routes/admin/multi_wan.rs src/utils/mwan3_runtime.rs src/utils/mwan3_config.rs src/utils/mwan3_apply.rs
+      - name: Check all Rust formatting
+        run: cargo fmt --all -- --check
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -71,11 +71,17 @@ jobs:
           cache: npm
           cache-dependency-path: librefi-reactjs/package-lock.json
 
+      - name: Install frontend dependencies
+        working-directory: librefi-reactjs
+        run: npm ci
+
+      - name: Lint Admin frontend
+        working-directory: librefi-reactjs
+        run: npm run lint
+
       - name: Build Admin frontend
         working-directory: librefi-reactjs
-        run: |
-          npm ci
-          npm run build
+        run: npm run build
 
       - name: Compile application
         run: cargo check --locked
@@ -86,10 +92,10 @@ jobs:
       - name: Build OpenWrt x86-64 release binary
         run: cargo build --release --locked --target x86_64-unknown-linux-musl
 
-      - name: Run unit tests
+      - name: Run Rust unit tests
         run: cargo test --locked --bin librefi -- --test-threads=1
 
-      - name: Compile all test targets
+      - name: Compile all Rust test targets
         run: cargo test --locked --no-run
 
       - name: Verify OpenWrt binary

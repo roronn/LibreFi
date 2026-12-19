@@ -395,7 +395,7 @@ fn set_authorized_captive_probe_response(path: &str, res: &mut Response) {
         res.content_type = "text/html".to_string();
     } else if path.contains("success.txt") {
         res.status = 200;
-        res.body = b"success\\n".to_vec();
+        res.body = b"success\n".to_vec();
         res.content_type = "text/plain".to_string();
     } else if path.contains("connecttest.txt") {
         // Windows NCSI expects HTTP 200 with this exact response body.
@@ -437,7 +437,7 @@ mod captive_probe_tests {
     fn_success_txt_probe_returns_success_body() {
         let response = response_for("/success.txt");
         assert_eq!(response.status, 200);
-        assert_eq!(response.body, b"success\\n");
+        assert_eq!(response.body, b"success\n");
     }
 
     #[test]

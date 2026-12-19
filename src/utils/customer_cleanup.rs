@@ -10,6 +10,7 @@ pub const USED_SESSION_RETENTION_SECONDS: u64 = 4 * 30 * 24 * 60 * 60;
 pub struct CustomerCleanupResult {
     pub deleted_sessions: usize,
     pub deleted_used_vouchers: usize,
+    pub sanitized_used_voucher_sales: usize,
     pub deleted_browser_tokens: usize,
     pub deleted_device_links: usize,
     pub deleted_customer_device_keys: usize,
@@ -21,6 +22,15 @@ pub struct CustomerCleanupResult {
 /// A voucher is deleted only when its own redemption timestamp is at least 120
 /// days old and its linked session is stale, missing, or no longer linked.
 /// Active connected non-paused sessions and unused vouchers are protected.
+/// Remove financial/reporting fields from an old used voucher while retaining
+/// the code-to-session association required by device recovery.
+fn strip_expired_voucher_sales_details(voucher: &mut Voucher) {
+    voucher.price = 0.0;
+    voucher.time = 0;
+    voucher.created_at = None;
+    voucher.pdf_download_count = 0;
+}
+
 fn customer_device_key_is_stale(record_json: &str, stale_ids: &std::collections::HashSet<String>) -> Result<bool, String> {
     let record: serde_json::Value =
         serde_json::from_str(record_json).map_err(|error| error.to_string())?;
@@ -107,42 +117,44 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
             .collect::<Result<std::collections::HashSet<_>, String>>()?
     };
 
-    let voucher_keys = {
+    let (voucher_keys, voucher_sales_updates) = {
         let vouchers = write_txn
             .open_table(VOUCHERS_TABLE)
             .map_err(|e| e.to_string())?;
-        vouchers
-            .iter()
-            .map_err(|e| e.to_string())?
-            .map(|entry| {
-                let (key, value) = entry.map_err(|e| e.to_string())?;
-                let voucher: Voucher =
-                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                let linked_to_stale_session = voucher
-                    .session_id
-                    .as_ref()
-                    .is_some_and(|session_id| stale_ids.contains(session_id));
-                let linked_session_missing = voucher
-                    .session_id
-                    .as_ref()
-                    .is_some_and(|session_id| !existing_session_ids.contains(session_id));
-                let old_redemption = voucher.used
-                    && voucher
-                        .redeemed_at
-                        .is_some_and(|redeemed_at| redeemed_at <= cutoff);
-                let session_no_longer_needed = linked_to_stale_session
-                    || linked_session_missing
-                    || voucher.session_id.is_none();
-                Ok(if old_redemption && session_no_longer_needed {
-                    Some(key.value().to_string())
-                } else {
-                    None
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
+        let mut delete_keys = Vec::new();
+        let mut sales_updates = Vec::new();
+        for entry in vouchers.iter().map_err(|e| e.to_string())? {
+            let (key, value) = entry.map_err(|e| e.to_string())?;
+            let mut voucher: Voucher =
+                serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+            let linked_to_stale_session = voucher
+                .session_id
+                .as_ref()
+                .is_some_and(|session_id| stale_ids.contains(session_id));
+            let linked_session_missing = voucher
+                .session_id
+                .as_ref()
+                .is_some_and(|session_id| !existing_session_ids.contains(session_id));
+            let old_redemption = voucher.used
+                && voucher
+                    .redeemed_at
+                    .is_some_and(|redeemed_at| redeemed_at <= cutoff);
+            let session_no_longer_needed = linked_to_stale_session
+                || linked_session_missing
+                || voucher.session_id.is_none();
+
+            if old_redemption && session_no_longer_needed {
+                delete_keys.push(key.value().to_string());
+            } else if old_redemption {
+                // Keep only the minimum fields needed to authenticate recovery.
+                // The sales endpoint uses price and redeemed_at; zeroing the
+                // price removes this old redemption from all financial reports.
+                strip_expired_voucher_sales_details(&mut voucher);
+                let updated = serde_json::to_string(&voucher).map_err(|e| e.to_string())?;
+                sales_updates.push((key.value().to_string(), updated));
+            }
+        }
+        (delete_keys, sales_updates)
     };
 
     let browser_token_keys = {
@@ -268,6 +280,11 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
         let mut vouchers = write_txn
             .open_table(VOUCHERS_TABLE)
             .map_err(|e| e.to_string())?;
+        for (key, json) in &voucher_sales_updates {
+            vouchers
+                .insert(key.as_str(), json.as_str())
+                .map_err(|e| e.to_string())?;
+        }
         for key in &voucher_keys {
             vouchers.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
@@ -320,6 +337,7 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
     Ok(CustomerCleanupResult {
         deleted_sessions: stale_session_ids.len(),
         deleted_used_vouchers: voucher_keys.len(),
+        sanitized_used_voucher_sales: voucher_sales_updates.len(),
         deleted_browser_tokens: browser_token_keys.len(),
         deleted_device_links: device_keys.len(),
         deleted_customer_device_keys: customer_device_key_hashes.len(),
@@ -330,8 +348,40 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
 
 #[cfg(test)]
 mod tests {
-    use super::customer_device_key_is_stale;
+    use super::{customer_device_key_is_stale, strip_expired_voucher_sales_details};
+    use crate::utils::db::Voucher;
     use std::collections::HashSet;
+
+    #[test]
+    fn expired_voucher_sales_fields_are_removed_without_breaking_recovery() {
+        let mut voucher = Voucher {
+            code: "abc123".to_string(),
+            price: 25.0,
+            time: 3600,
+            used: true,
+            max_devices: 2,
+            customer_id: Some("customer-1".to_string()),
+            pdf_download_count: 3,
+            created_at: Some(1_700_000_000),
+            session_id: Some("session-1".to_string()),
+            redeemed_at: Some(1_700_000_100),
+            voucher_reference: Some("VCHREF-123".to_string()),
+        };
+
+        strip_expired_voucher_sales_details(&mut voucher);
+
+        assert_eq!(voucher.price, 0.0);
+        assert_eq!(voucher.time, 0);
+        assert_eq!(voucher.created_at, None);
+        assert_eq!(voucher.pdf_download_count, 0);
+        assert_eq!(voucher.code, "abc123");
+        assert!(voucher.used);
+        assert_eq!(voucher.max_devices, 2);
+        assert_eq!(voucher.customer_id.as_deref(), Some("customer-1"));
+        assert_eq!(voucher.session_id.as_deref(), Some("session-1"));
+        assert_eq!(voucher.redeemed_at, Some(1_700_000_100));
+        assert_eq!(voucher.voucher_reference.as_deref(), Some("VCHREF-123"));
+    }
 
     #[test]
     fn customer_device_keys_are_removed_only_for_stale_sessions() {

@@ -1,3 +1,7 @@
+**Branch compatibility notice:** The MIPS deployment instructions, API route table, and component inventory in this frontend README are legacy examples. The current `multivendo_monitoring` deployment target is OpenWrt 25.12.x on x86-64 EFI mini PC; follow [`../docs/OPENWRT_X86_64_MINIPC_INSTALL.md`](../docs/OPENWRT_X86_64_MINIPC_INSTALL.md). The current API contract is implemented by the Rust route handlers under `../src/routes/`; the table below is not a complete or authoritative route list.
+
+---
+
 # LibreFi — Frontend (React + Vite)
 
 The LibreFi frontend is a React + TypeScript + Vite SPA that serves as both the **user-facing captive portal** and the **admin control panel** for the LibreFi hotspot backend.

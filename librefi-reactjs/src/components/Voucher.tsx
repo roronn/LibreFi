@@ -73,7 +73,21 @@ function Voucher({
                 body: JSON.stringify({ code: savedVoucher })
             });
 
-            if (!res.ok) return;
+            if (!res.ok) {
+                if (res.status === 429) {
+                    let retryAfterSeconds = 7;
+                    try {
+                        const errorData = await res.json() as { retry_after_seconds?: number };
+                        if (typeof errorData.retry_after_seconds === "number") {
+                            retryAfterSeconds = Math.max(1, Math.ceil(errorData.retry_after_seconds));
+                        }
+                    } catch {
+                        // Use the server's documented seven-second default.
+                    }
+                    if (!cancelled) setCooldownSeconds(retryAfterSeconds);
+                }
+                return;
+            }
 
             const json = await res.json();
             const status = typeof json.status === "string" ? json.status : null;
@@ -231,20 +245,9 @@ function Voucher({
 
                     <div className="flex flex-col gap-3">
                         {lastVoucher && (
-                            <div className="rounded-md border p-3 text-sm">
-                                <p className="font-medium">Your last voucher</p>
-                                <p className="mt-1 break-all font-mono text-lg">{lastVoucher}</p>
-
-                                {isCheckingRecovery && (
-                                    <p className="mt-2 text-muted-foreground">
-                                        Checking voucher recovery...
-                                    </p>
-                                )}
-
-                                <p className="mt-2">
-                                    Keep this voucher. You can use it to recover your session if you get disconnected.
-                                </p>
-                            </div>
+                            <p className="text-sm text-muted-foreground">
+                                This voucher is saved for session recovery. You can recover your session if you get disconnected.
+                            </p>
                         )}
 
                         {cooldownSeconds > 0 && (

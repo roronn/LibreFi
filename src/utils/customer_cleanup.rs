@@ -3,6 +3,7 @@ use crate::utils::db::{
     Session, VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, VendoReservation, Voucher, get_db,
 };
 use redb::ReadableTable;
+use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
 
 pub const USED_SESSION_RETENTION_SECONDS: u64 = 4 * 30 * 24 * 60 * 60;
 
@@ -12,6 +13,7 @@ pub struct CustomerCleanupResult {
     pub deleted_used_vouchers: usize,
     pub deleted_browser_tokens: usize,
     pub deleted_device_links: usize,
+    pub deleted_customer_device_keys: usize,
     pub deleted_customers: usize,
     pub deleted_reservations: usize,
 }
@@ -176,6 +178,34 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
             .collect::<Vec<_>>()
     };
 
+    // Remove registered public-key identities only when their owning
+    // session is stale. Active and recovery-protected sessions retain keys.
+    let customer_device_key_hashes = {
+        let devices = write_txn
+            .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        devices
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|e| e.to_string())?;
+                let record: serde_json::Value =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                let session_id = record
+                    .get("session_id")
+                    .and_then(serde_json::Value::as_str);
+                Ok(if session_id.is_some_and(|id| stale_ids.contains(id)) {
+                    Some(key.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
     let customer_keys = {
         let customers = write_txn
             .open_table(CUSTOMERS_TABLE)
@@ -255,6 +285,14 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
         }
     }
     {
+        let mut devices = write_txn
+            .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        for key in &customer_device_key_hashes {
+            devices.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
         let mut customers = write_txn
             .open_table(CUSTOMERS_TABLE)
             .map_err(|e| e.to_string())?;
@@ -280,6 +318,7 @@ pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult
         deleted_used_vouchers: voucher_keys.len(),
         deleted_browser_tokens: browser_token_keys.len(),
         deleted_device_links: device_keys.len(),
+        deleted_customer_device_keys: customer_device_key_hashes.len(),
         deleted_customers: customer_keys.len(),
         deleted_reservations: reservation_keys.len(),
     })

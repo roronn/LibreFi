@@ -70,7 +70,10 @@ function Voucher({
                 headers: {
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify({ code: savedVoucher })
+                body: JSON.stringify({
+                    code: savedVoucher,
+                    browser_token: localStorage.getItem("librefi_browser_token")
+                })
             });
 
             if (res.status === 429) {

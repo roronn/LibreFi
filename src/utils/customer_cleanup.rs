@@ -52,8 +52,15 @@ fn customer_device_key_is_stale(record_json: &str, stale_ids: &std::collections:
 }
 
 pub fn cleanup_stale_customer_sessions(now: u64) -> Result<CustomerCleanupResult, String> {
+    cleanup_stale_customer_sessions_with_db(get_db(), now)
+}
+
+fn cleanup_stale_customer_sessions_with_db(
+    db: &redb::Database,
+    now: u64,
+) -> Result<CustomerCleanupResult, String> {
     let cutoff = now.saturating_sub(USED_SESSION_RETENTION_SECONDS);
-    let write_txn = get_db().begin_write().map_err(|e| e.to_string())?;
+    let write_txn = db.begin_write().map_err(|e| e.to_string())?;
 
     // A recently redeemed (or legacy undated) recovery voucher protects its
     // linked session even if the session's accounting timestamp is old.
@@ -360,6 +367,105 @@ mod tests {
     };
     use crate::utils::db::Voucher;
     use std::collections::HashSet;
+
+    #[test]
+    fn database_cleanup_preserves_legacy_recovery_and_removes_old_stale_voucher() {
+        use crate::utils::db::{
+            BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
+            VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, Session,
+        };
+        use redb::Database;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("librefi-customer-cleanup-{unique}.redb"));
+        let db = Database::create(&path).expect("create isolated cleanup database");
+
+        let now = USED_SESSION_RETENTION_SECONDS * 2 + 100;
+        let stale_session = |name: &str| {
+            let mut session = Session::new(name.to_string(), "127.0.0.1".to_string(), 1);
+            session.last_accounted_at = 1;
+            session.paused = true;
+            session.wifi_connected = false;
+            session
+        };
+
+        let legacy_session = stale_session("Legacy recovery customer");
+        let old_session = stale_session("Old voucher customer");
+        let legacy_voucher = Voucher {
+            code: "legacy1".to_string(),
+            price: 25.0,
+            time: 3600,
+            used: true,
+            max_devices: 1,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(1),
+            session_id: Some("legacy-session".to_string()),
+            redeemed_at: None,
+            voucher_reference: None,
+        };
+        let old_voucher = Voucher {
+            code: "old001".to_string(),
+            price: 10.0,
+            time: 1800,
+            used: true,
+            max_devices: 1,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(1),
+            session_id: Some("old-session".to_string()),
+            redeemed_at: Some(1),
+            voucher_reference: None,
+        };
+
+        {
+            let txn = db.begin_write().unwrap();
+            {
+                let mut sessions = txn.open_table(SESSIONS_TABLE).unwrap();
+                sessions.insert("legacy-session", serde_json::to_string(&legacy_session).unwrap().as_str()).unwrap();
+                sessions.insert("old-session", serde_json::to_string(&old_session).unwrap().as_str()).unwrap();
+            }
+            {
+                let mut vouchers = txn.open_table(VOUCHERS_TABLE).unwrap();
+                vouchers.insert("legacy1", serde_json::to_string(&legacy_voucher).unwrap().as_str()).unwrap();
+                vouchers.insert("old001", serde_json::to_string(&old_voucher).unwrap().as_str()).unwrap();
+            }
+            txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
+            txn.open_table(DEVICE_SESSIONS_TABLE).unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            txn.open_table(CUSTOMERS_TABLE).unwrap();
+            txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
+            txn.commit().unwrap();
+        }
+
+        let result = cleanup_stale_customer_sessions_with_db(&db, now)
+            .expect("cleanup should complete against isolated database");
+        assert_eq!(result.deleted_sessions, 1);
+        assert_eq!(result.deleted_used_vouchers, 1);
+
+        {
+            let txn = db.begin_read().unwrap();
+            let sessions = txn.open_table(SESSIONS_TABLE).unwrap();
+            assert!(sessions.get("legacy-session").unwrap().is_some());
+            assert!(sessions.get("old-session").unwrap().is_none());
+
+            let vouchers = txn.open_table(VOUCHERS_TABLE).unwrap();
+            let retained: Voucher = serde_json::from_str(
+                vouchers.get("legacy1").unwrap().unwrap().value(),
+            ).unwrap();
+            assert!(retained.used);
+            assert_eq!(retained.session_id.as_deref(), Some("legacy-session"));
+            assert_eq!(retained.redeemed_at, None);
+            assert!(vouchers.get("old001").unwrap().is_none());
+        }
+
+        drop(db);
+        std::fs::remove_file(path).expect("remove isolated cleanup database");
+    }
 
     #[test]
     fn expired_voucher_sales_fields_are_removed_without_breaking_recovery() {

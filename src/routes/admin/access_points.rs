@@ -386,7 +386,6 @@ pub fn handle_access_points(server: &mut Server) {
         }
     });
 
-
     server.post("/api/admin/access-points/check", |req, res| {
         if let Err((status, body)) = parse_admin_payload(req) {
             res.status = status;

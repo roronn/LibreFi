@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Switch } from "../ui/switch";
 import { toast } from "../ui/toast";
 import { Loader2, Pencil, Plus, Radar, RefreshCw, Trash2, X } from "lucide-react";
 
@@ -11,7 +10,6 @@ type AccessPoint = {
     name: string;
     ip: string;
     location: string;
-    enabled: boolean;
     created_at: number;
 };
 
@@ -23,7 +21,7 @@ type DiscoveredDevice = {
     ssh_available: boolean;
 };
 
-const emptyForm = { name: "", ip: "", location: "", enabled: true };
+const emptyForm = { name: "", ip: "", location: "" };
 
 export default function AdminAccessPoints() {
     const [accessPoints, setAccessPoints] = useState<AccessPoint[]>([]);
@@ -33,6 +31,9 @@ export default function AdminAccessPoints() {
     const [saving, setSaving] = useState(false);
     const [busyId, setBusyId] = useState("");
     const [scanning, setScanning] = useState(false);
+    const [checkingStatuses, setCheckingStatuses] = useState(false);
+    const [apStatuses, setApStatuses] = useState<Record<string, boolean>>({});
+    const [statusCheckedAt, setStatusCheckedAt] = useState("");
     const [discovered, setDiscovered] = useState<DiscoveredDevice[]>([]);
     const [scanNote, setScanNote] = useState("");
 
@@ -91,7 +92,6 @@ export default function AdminAccessPoints() {
             name: `Access point ${device.ip}`,
             ip: device.ip,
             location: "",
-            enabled: true,
         });
         window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -130,8 +130,33 @@ export default function AdminAccessPoints() {
             name: accessPoint.name,
             ip: accessPoint.ip,
             location: accessPoint.location,
-            enabled: accessPoint.enabled,
         });
+    }
+
+
+    async function refreshStatuses() {
+        setCheckingStatuses(true);
+        try {
+            const response = await fetch("/api/admin/access-points/check", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: adminPayload({}),
+            });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.error || `Status check failed (HTTP ${response.status})`);
+            const nextStatuses: Record<string, boolean> = {};
+            for (const result of data.statuses || []) nextStatuses[result.ap_id] = Boolean(result.online);
+            setApStatuses(nextStatuses);
+            setStatusCheckedAt(new Date().toLocaleTimeString());
+            toast.success("Access point statuses refreshed", { position: "top-center" });
+        } catch (error) {
+            toast.error("Could not refresh access point statuses", {
+                position: "top-center",
+                description: error instanceof Error ? error.message : "Network error.",
+            });
+        } finally {
+            setCheckingStatuses(false);
+        }
     }
 
     async function deleteAccessPoint(accessPoint: AccessPoint) {
@@ -179,10 +204,6 @@ export default function AdminAccessPoints() {
                     <div className="space-y-1.5">
                         <Label>Location (optional)</Label>
                         <Input value={form.location} maxLength={128} placeholder="e.g. Second floor" onChange={event => setForm({ ...form, location: event.target.value })} />
-                    </div>
-                    <div className="flex items-center gap-3 pt-5">
-                        <Switch checked={form.enabled} onCheckedChange={enabled => setForm({ ...form, enabled })} />
-                        <Label>Enabled in AP inventory</Label>
                     </div>
                 </div>
                 <div className="flex flex-wrap justify-end gap-2">
@@ -249,10 +270,11 @@ export default function AdminAccessPoints() {
                 <div className="flex items-center justify-between gap-3">
                     <div>
                         <h2 className="text-lg font-semibold">Registered access points</h2>
-                        <p className="text-sm text-foreground/60">AP records are stored persistently in LibreFi's database.</p>
+                        <p className="text-sm text-foreground/60">AP records are stored persistently. Refresh status checks each registered AP's network reachability; no background checks run.</p>
                     </div>
-                    <Button variant="outline" size="icon" onClick={() => void loadAccessPoints()} disabled={loading} aria-label="Refresh access points">
-                        {loading ? <Loader2 className="animate-spin" size={16} /> : <RefreshCw size={16} />}
+                    <Button variant="outline" onClick={() => void refreshStatuses()} disabled={loading || checkingStatuses || accessPoints.length === 0}>
+                        {checkingStatuses ? <Loader2 className="mr-2 animate-spin" size={15} /> : <RefreshCw className="mr-2" size={15} />}
+                        {checkingStatuses ? "Checking..." : "Refresh status"}
                     </Button>
                 </div>
 
@@ -270,8 +292,8 @@ export default function AdminAccessPoints() {
                                         <p className="font-mono text-sm text-foreground/70">{accessPoint.ip}</p>
                                         {accessPoint.location && <p className="text-xs text-foreground/50">{accessPoint.location}</p>}
                                     </div>
-                                    <span className={accessPoint.enabled ? "rounded-full bg-emerald-500/10 px-2 py-1 text-xs text-emerald-600" : "rounded-full bg-foreground/5 px-2 py-1 text-xs text-foreground/60"}>
-                                        {accessPoint.enabled ? "Enabled" : "Disabled"}
+                                    <span className={apStatuses[accessPoint.ap_id] === undefined ? "rounded-full bg-foreground/5 px-2 py-1 text-xs text-foreground/60" : apStatuses[accessPoint.ap_id] ? "rounded-full bg-emerald-500/10 px-2 py-1 text-xs text-emerald-600" : "rounded-full bg-red-500/10 px-2 py-1 text-xs text-red-600"}>
+                                        {apStatuses[accessPoint.ap_id] === undefined ? "Not checked" : apStatuses[accessPoint.ap_id] ? "Online" : "Offline"}
                                     </span>
                                 </div>
                                 <div className="flex flex-wrap gap-2 border-t border-border pt-3">
@@ -287,6 +309,7 @@ export default function AdminAccessPoints() {
                         ))}
                     </div>
                 )}
+                {statusCheckedAt && <p className="text-xs text-foreground/50">Last checked: {statusCheckedAt}</p>}
             </section>
         </div>
     );

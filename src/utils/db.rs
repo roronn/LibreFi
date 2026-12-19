@@ -2282,9 +2282,11 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
             .map_err(|e| e.to_string())?;
     }
 
-    // Release reservations belonging to an expired session.
+    // Stop accepting new pulses when a session expires, but retain its
+    // reservation until the authenticated vendo acknowledges that its durable
+    // pending-payment queue has drained.
     if session.remaining_seconds == 0 {
-        let matching_vendo_ids = {
+        let matching_reservations = {
             let reservations = write_txn
                 .open_table(VENDO_RESERVATIONS_TABLE)
                 .map_err(|e| e.to_string())?;
@@ -2294,14 +2296,15 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
                 .map_err(|e| e.to_string())?
                 .map(|entry| {
                     let (key, value) = entry.map_err(|e| e.to_string())?;
-                    let reservation: VendoReservation =
+                    let mut reservation: VendoReservation =
                         serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
 
-                    Ok(if reservation.session_id == session_id {
-                        Some(key.value().to_string())
+                    if reservation.session_id == session_id {
+                        reservation.closing = true;
+                        Ok(Some((key.value().to_string(), reservation)))
                     } else {
-                        None
-                    })
+                        Ok(None)
+                    }
                 })
                 .collect::<Result<Vec<_>, String>>()?
                 .into_iter()
@@ -2313,9 +2316,10 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
             .open_table(VENDO_RESERVATIONS_TABLE)
             .map_err(|e| e.to_string())?;
 
-        for vendo_id in &matching_vendo_ids {
+        for (vendo_id, reservation) in matching_reservations {
+            let encoded = serde_json::to_string(&reservation).map_err(|e| e.to_string())?;
             reservations
-                .remove(vendo_id.as_str())
+                .insert(vendo_id.as_str(), encoded.as_str())
                 .map_err(|e| e.to_string())?;
         }
     }
@@ -2486,7 +2490,27 @@ fn credit_session_for_payment_in_transaction(
     session.settle(now);
     ensure_customer_for_session(&write_txn, session_id, &mut session, now)?;
 
-    let (result_id, mut result_session, new_browser_token) = if session.expired_at.is_some() {
+    // If this expired session still owns a vendo reservation, it may have
+    // durable coin events waiting for acknowledgement. Keep the same session
+    // identity while crediting those events so the device's queued event and
+    // RESERVATION_DRAINED messages remain bound to the original reservation.
+    let has_vendo_reservation = {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        reservations
+            .iter()
+            .map_err(|error| error.to_string())?
+            .any(|entry| {
+                entry
+                    .ok()
+                    .and_then(|(_, value)| serde_json::from_str::<VendoReservation>(value.value()).ok())
+                    .is_some_and(|reservation| reservation.session_id == session_id)
+            })
+    };
+
+    let (result_id, mut result_session, new_browser_token) =
+        if session.expired_at.is_some() && !has_vendo_reservation {
         let new_session_id = generate_secure_id()?;
         let browser_token = generate_browser_token()?;
         let token_hash = hash_recovery_token(&browser_token);
@@ -4514,11 +4538,11 @@ mod session_logic_tests {
     }
 
     #[test]
-    fn expired_session_releases_vendo_reservation() {
+    fn expired_session_drains_pending_vendo_payment_before_releasing_reservation() {
         init_test_db_once();
 
         let now = current_timestamp();
-        let (vendo, _) = register_vendo("Expired Reservation Cleanup Test").unwrap();
+        let (vendo, _) = register_vendo("Expired Reservation Drain Test").unwrap();
         let generation = crate::routes::ws::state::register_vendo_connection(&vendo.vendo_id);
 
         let expired_session_id = generate_secure_id().unwrap();
@@ -4538,23 +4562,59 @@ mod session_logic_tests {
         .unwrap();
 
         reserve_vendo_for_customer_session(&vendo.vendo_id, &expired_session_id).unwrap();
-        assert!(
-            get_vendo_reservation_for_vendo(&vendo.vendo_id)
-                .unwrap()
-                .is_some(),
-            "The reservation must exist before the session expires"
-        );
 
         let settled = settle_and_get_session(&expired_session_id, now + 2)
             .unwrap()
             .expect("Expired session should still be retrievable");
         assert_eq!(settled.remaining_seconds, 0);
         assert!(settled.expired_at.is_some());
+
+        let closing_reservation = get_vendo_reservation_for_vendo(&vendo.vendo_id)
+            .unwrap()
+            .expect("Expired session reservation must remain until drain acknowledgement");
+        assert_eq!(closing_reservation.session_id, expired_session_id);
+        assert!(closing_reservation.closing);
+
+        let event = VendoPaymentEvent {
+            vendo_id: vendo.vendo_id.clone(),
+            event_id: format!("expiry-drain-{}", generate_secure_id().unwrap()),
+            sequence: 1,
+            amount: 1,
+            pulse_count: 1,
+            device_timestamp: now + 2,
+        };
+        let credited = credit_vendo_payment_for_session(&expired_session_id, 60, event.clone())
+            .expect("A durable pending payment must still be credited while closing");
+        match credited {
+            VendoPaymentResult::Credited { session_id, session, .. } => {
+                assert_eq!(session_id, expired_session_id);
+                assert_eq!(session.remaining_seconds, 60);
+                assert!(session.expired_at.is_none());
+            }
+            VendoPaymentResult::Duplicate { .. } => panic!("First payment must be credited"),
+        }
+
+        let duplicate = credit_vendo_payment_for_session(&expired_session_id, 60, event)
+            .expect("Retrying the same pending payment must be safe");
+        assert!(matches!(duplicate, VendoPaymentResult::Duplicate { .. }));
+        assert_eq!(
+            get_session(&expired_session_id).unwrap().unwrap().remaining_seconds,
+            60,
+            "A retried payment must not credit the customer twice"
+        );
+
+        assert!(
+            get_vendo_reservation_for_vendo(&vendo.vendo_id)
+                .unwrap()
+                .is_some(),
+            "The reservation must remain until the vendo confirms its queue is empty"
+        );
+        assert!(complete_vendo_reservation_drain(&vendo.vendo_id, &expired_session_id).unwrap());
         assert!(
             get_vendo_reservation_for_vendo(&vendo.vendo_id)
                 .unwrap()
                 .is_none(),
-            "Session expiry must release its vendo reservation"
+            "The reservation is released only after the drain acknowledgement"
         );
 
         let replacement_session_id = generate_secure_id().unwrap();
@@ -4574,12 +4634,7 @@ mod session_logic_tests {
         .unwrap();
 
         reserve_vendo_for_customer_session(&vendo.vendo_id, &replacement_session_id)
-            .expect("A different customer must be able to reserve the vendo after expiry");
-
-        let new_reservation = get_vendo_reservation_for_vendo(&vendo.vendo_id)
-            .unwrap()
-            .expect("Replacement reservation must be stored");
-        assert_eq!(new_reservation.session_id, replacement_session_id);
+            .expect("A different customer must be able to reserve the vendo after drain");
 
         assert!(release_vendo_reservation_for_session(&replacement_session_id).unwrap());
         assert!(crate::routes::ws::state::unregister_vendo_connection(

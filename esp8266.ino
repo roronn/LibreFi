@@ -25,7 +25,7 @@
 // ==================== DEVICE CONFIGURATION ====================
 // Copy the vendo ID and one-time credential from Admin > Registered vendos.
 // Never reuse another vendo's credential.
-const char *WIFI_SSID = "LibreFi2.4G";
+const char *WIFI_SSID = "Netsnoop PisoWifi 2.4GHz";
 const char *WIFI_PASS = "";
 const char *WS_HOST = "10.40.0.1";
 const uint16_t WS_PORT = 80;

@@ -22,6 +22,7 @@ type Vendo = {
 
 type CredentialNotice = {
     vendoName: string;
+    vendoId: string;
     credential: string;
 };
 
@@ -151,6 +152,7 @@ export default function AdminVendos() {
             }
             setCredentialNotice({
                 vendoName: data.vendo.name,
+                vendoId: data.vendo.vendo_id,
                 credential: data.credential,
             });
             setName("");
@@ -198,6 +200,7 @@ export default function AdminVendos() {
             if (action === "rotate") {
                 setCredentialNotice({
                     vendoName: vendo.name,
+                    vendoId: vendo.vendo_id,
                     credential: data.credential,
                 });
                 toast.success("Credential rotated", {
@@ -318,15 +321,14 @@ export default function AdminVendos() {
         }
     }
 
-    async function copyCredential() {
-        if (!credentialNotice) return;
+    async function copyText(value: string, label: string) {
         try {
-            await navigator.clipboard.writeText(credentialNotice.credential);
-            toast.success("Credential copied", { position: "top-center" });
+            await navigator.clipboard.writeText(value);
+            toast.success(`${label} copied`, { position: "top-center" });
         } catch {
             toast.error("Clipboard unavailable", {
                 position: "top-center",
-                description: "Select the credential field and copy it manually.",
+                description: `Select the ${label.toLowerCase()} and copy it manually.`,
             });
         }
     }
@@ -416,21 +418,38 @@ export default function AdminVendos() {
             {credentialNotice && (
                 <section className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-5 flex flex-col gap-3">
                     <div>
-                        <h2 className="font-semibold text-emerald-600">Save this credential — {credentialNotice.vendoName}</h2>
+                        <h2 className="font-semibold text-emerald-600">Save the device credential — {credentialNotice.vendoName}</h2>
                         <p className="text-sm text-foreground/60">
-                            This is the only time the full credential will be shown. Store it securely in the device configuration.
+                            Save both values in the device configuration. The full device credential is shown only once after registration or rotation; it cannot be retrieved later.
                         </p>
                     </div>
-                    <div className="flex flex-col gap-2 sm:flex-row">
-                        <Input
-                            readOnly
-                            value={credentialNotice.credential}
-                            className="font-mono text-xs"
-                            onFocus={(event) => event.currentTarget.select()}
-                        />
-                        <Button variant="outline" onClick={copyCredential}>
-                            <Copy className="mr-2" size={16} /> Copy
-                        </Button>
+                    <div className="space-y-1.5">
+                        <Label>Vendo ID</Label>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                            <Input
+                                readOnly
+                                value={credentialNotice.vendoId}
+                                className="font-mono text-xs"
+                                onFocus={(event) => event.currentTarget.select()}
+                            />
+                            <Button variant="outline" onClick={() => void copyText(credentialNotice.vendoId, "Vendo ID")}>
+                                <Copy className="mr-2" size={16} /> Copy ID
+                            </Button>
+                        </div>
+                    </div>
+                    <div className="space-y-1.5">
+                        <Label>Device Credential (one-time)</Label>
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                            <Input
+                                readOnly
+                                value={credentialNotice.credential}
+                                className="font-mono text-xs"
+                                onFocus={(event) => event.currentTarget.select()}
+                            />
+                            <Button variant="outline" onClick={() => void copyText(credentialNotice.credential, "Device credential")}>
+                                <Copy className="mr-2" size={16} /> Copy credential
+                            </Button>
+                        </div>
                     </div>
                     <div className="flex justify-end">
                         <Button variant="outline" onClick={() => setCredentialNotice(null)}>Close</Button>
@@ -462,7 +481,18 @@ export default function AdminVendos() {
                                 <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                                     <div className="min-w-0">
                                         <h3 className="font-semibold break-words">{vendo.name}</h3>
-                                        <p className="font-mono text-xs text-foreground/50 break-all">{vendo.vendo_id}</p>
+                                        <div className="mt-1 flex flex-col gap-1 sm:flex-row sm:items-center">
+                                            <p className="text-xs text-foreground/60">Vendo ID:</p>
+                                            <p className="font-mono text-xs text-foreground/70 break-all">{vendo.vendo_id}</p>
+                                            <Button
+                                                size="sm"
+                                                variant="ghost"
+                                                className="h-7 self-start px-2"
+                                                onClick={() => void copyText(vendo.vendo_id, "Vendo ID")}
+                                            >
+                                                <Copy className="mr-1" size={13} /> Copy ID
+                                            </Button>
+                                        </div>
                                         <p className="mt-2 text-sm text-foreground/70">
                                             ₱{vendo.coin_value_per_pulse} per pulse · {vendo.pulse_debounce_ms} ms debounce · {vendo.pulse_batch_delay_ms} ms batching
                                         </p>

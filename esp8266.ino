@@ -27,7 +27,7 @@
 // Never reuse another vendo's credential.
 const char *WIFI_SSID = "LibreFi2.4G";
 const char *WIFI_PASS = "";
-const char *WS_HOST = "10.0.0.1";
+const char *WS_HOST = "10.40.0.1";
 const uint16_t WS_PORT = 80;
 const char *WS_PATH = "/ws/vendo";
 const char *VENDO_ID = "PASTE_VENDO_ID_HERE";

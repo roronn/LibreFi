@@ -2242,11 +2242,12 @@ pub fn replace_device_session_if_inactive(
         previous_session.settle(now);
         // Only the recorded disconnect timestamp can keep a zero-credit
         // session in its recovery grace period. wifi_connected may be stale.
-        let within_disconnect_grace = previous_session
-            .disconnected_at
-            .is_some_and(|disconnected_at| {
-                now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
-            });
+        let within_disconnect_grace =
+            previous_session
+                .disconnected_at
+                .is_some_and(|disconnected_at| {
+                    now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
+                });
         if previous_session.remaining_seconds > 0 || within_disconnect_grace {
             return Ok(false);
         }

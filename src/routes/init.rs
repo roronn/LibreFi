@@ -90,12 +90,13 @@ fn handle_init(
                             return;
                         }
                     };
-                    let within_disconnect_grace = device_session
-                        .disconnected_at
-                        .is_some_and(|disconnected_at| {
-                            now.saturating_sub(disconnected_at)
-                                < crate::utils::db::configured_wifi_grace_seconds()
-                        });
+                    let within_disconnect_grace =
+                        device_session
+                            .disconnected_at
+                            .is_some_and(|disconnected_at| {
+                                now.saturating_sub(disconnected_at)
+                                    < crate::utils::db::configured_wifi_grace_seconds()
+                            });
                     let device_session_active =
                         device_session.wifi_connected || within_disconnect_grace;
 
@@ -178,14 +179,12 @@ fn handle_init(
 
                 // A stale wifi_connected flag must not keep a zero-credit
                 // session locked to its old device mapping indefinitely.
-                let within_disconnect_grace = session
-                    .disconnected_at
-                    .is_some_and(|disconnected_at| {
+                let within_disconnect_grace =
+                    session.disconnected_at.is_some_and(|disconnected_at| {
                         now.saturating_sub(disconnected_at)
                             < crate::utils::db::configured_wifi_grace_seconds()
                     });
-                let session_active =
-                    session.wifi_connected || within_disconnect_grace;
+                let session_active = session.wifi_connected || within_disconnect_grace;
 
                 if session.expired_at.is_some() || session.remaining_seconds == 0 {
                     if within_disconnect_grace {

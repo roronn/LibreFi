@@ -91,6 +91,7 @@ String deviceTag;
 
 volatile uint32_t pulseBuffer = 0;
 volatile uint32_t diagnosticPulseCount = 0; // Permanent GPIO4 troubleshooting counter.
+int lastCoinPinDiagnosticState = -1; // -1 forces a reading at each acceptor opening.
 volatile uint32_t lastAcceptedPulseMs = 0;
 uint32_t uncommittedPulseCount = 0;
 WebSocketsClient webSocket;
@@ -472,6 +473,7 @@ void openAcceptorForLease(uint32_t leaseMs) {
   if (!acceptorEnabled) Serial.println("[ACCEPTOR] OPEN");
   acceptorEnabled = true;
   sessionActive = true;
+  lastCoinPinDiagnosticState = -1;
   digitalWrite(SLOT_PIN, HIGH); // Approved polarity: HIGH = accept/open.
 }
 
@@ -1006,6 +1008,16 @@ void loop() {
   if (detectedPulses > 0) {
     Serial.printf("[COIN] GPIO4 detected %lu pulse(s)\n",
                   (unsigned long)detectedPulses);
+  }
+
+  if (acceptorEnabled) {
+    const int coinPinState = digitalRead(COIN_PIN);
+    if (coinPinState != lastCoinPinDiagnosticState) {
+      Serial.printf("[DIAG] GPIO4=%s\\n", coinPinState == HIGH ? "HIGH" : "LOW");
+      lastCoinPinDiagnosticState = coinPinState;
+    }
+  } else {
+    lastCoinPinDiagnosticState = -1;
   }
 
   processPulseBatch();

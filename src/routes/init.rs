@@ -498,6 +498,58 @@ mod tests {
     }
 
     #[test]
+    fn inactive_mac_linked_session_can_start_a_fresh_session() {
+        init_test_db_once();
+
+        let mac = test_mac();
+        let original_token = generate_browser_token().unwrap();
+        let original_session = create_test_session(0, &original_token);
+        let now = current_timestamp();
+        let mut expired = crate::utils::db::get_session(&original_session)
+            .unwrap()
+            .unwrap();
+        expired.wifi_connected = false;
+        expired.disconnected_at = Some(
+            now.saturating_sub(crate::utils::db::configured_wifi_grace_seconds() + 1),
+        );
+        expired.last_accounted_at = expired.disconnected_at.unwrap();
+        expired.expired_at = Some(now.saturating_sub(1));
+
+        let db = crate::utils::db::get_db();
+        let txn = db.begin_write().unwrap();
+        {
+            let mut sessions = txn.open_table(crate::utils::db::SESSIONS_TABLE).unwrap();
+            let json = serde_json::to_string(&expired).unwrap();
+            sessions
+                .insert(original_session.as_str(), json.as_str())
+                .unwrap();
+        }
+        txn.commit().unwrap();
+        link_device_and_browser_to_session(&original_session, &mac, &original_token).unwrap();
+
+        let req = request("_=test");
+        let mut res = response();
+        handle_init(&req, &mut res, Some(mac.clone()));
+
+        assert_eq!(res.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        let new_session = body["session_id"].as_str().unwrap();
+        assert_ne!(new_session, original_session);
+        assert_eq!(
+            crate::utils::db::find_session_by_mac(&mac)
+                .unwrap()
+                .as_deref(),
+            Some(new_session)
+        );
+        assert_eq!(
+            find_session_by_browser_token(&original_token)
+                .unwrap()
+                .as_deref(),
+            Some(original_session.as_str())
+        );
+    }
+
+    #[test]
     fn expired_mac_linked_session_requires_voucher_recovery() {
         init_test_db_once();
 

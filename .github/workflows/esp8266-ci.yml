@@ -1,4 +1,4 @@
-name: ESP8266 firmware compile
+name: LibreFi vendo firmware compile
 
 on:
   push:
@@ -38,3 +38,33 @@ jobs:
           mkdir -p /tmp/LibreFiVendo
           cp esp8266.ino /tmp/LibreFiVendo/LibreFiVendo.ino
           arduino-cli compile --warnings all --fqbn esp8266:esp8266:generic /tmp/LibreFiVendo
+
+  compile-wt32-eth01:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 platform and libraries
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install ArduinoJson WebSockets
+
+      - name: Compile WT32-ETH01 firmware
+        run: |
+          mkdir -p /tmp/LibreFiVendo build/wt32-eth01
+          cp esp8266.ino /tmp/LibreFiVendo/LibreFiVendo.ino
+          arduino-cli compile --warnings all --fqbn esp32:esp32:wt32-eth01 --output-dir build/wt32-eth01 /tmp/LibreFiVendo
+
+      - name: Upload WT32-ETH01 firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: LibreFi-WT32-ETH01-firmware
+          path: build/wt32-eth01/*.bin
+          if-no-files-found: error
+          retention-days: 14

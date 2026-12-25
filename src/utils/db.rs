@@ -2236,21 +2236,22 @@ pub fn replace_device_session_if_inactive(
             else {
                 return Ok(false);
             };
-            serde_json::from_str::<Session>(value.value())
-                .map_err(|error| error.to_string())?
+            serde_json::from_str::<Session>(value.value()).map_err(|error| error.to_string())?
         };
 
         previous_session.settle(now);
         let within_disconnect_grace = previous_session.wifi_connected
-            || previous_session.disconnected_at.is_some_and(|disconnected_at| {
-                now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
-            });
+            || previous_session
+                .disconnected_at
+                .is_some_and(|disconnected_at| {
+                    now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
+                });
         if previous_session.remaining_seconds > 0 || within_disconnect_grace {
             return Ok(false);
         }
 
-        let encoded = serde_json::to_string(&previous_session)
-            .map_err(|error| error.to_string())?;
+        let encoded =
+            serde_json::to_string(&previous_session).map_err(|error| error.to_string())?;
         let mut sessions = write_txn
             .open_table(SESSIONS_TABLE)
             .map_err(|error| error.to_string())?;

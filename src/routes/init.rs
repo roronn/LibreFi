@@ -509,9 +509,8 @@ mod tests {
             .unwrap()
             .unwrap();
         expired.wifi_connected = false;
-        expired.disconnected_at = Some(
-            now.saturating_sub(crate::utils::db::configured_wifi_grace_seconds() + 1),
-        );
+        expired.disconnected_at =
+            Some(now.saturating_sub(crate::utils::db::configured_wifi_grace_seconds() + 1));
         expired.last_accounted_at = expired.disconnected_at.unwrap();
         expired.expired_at = Some(now.saturating_sub(1));
 

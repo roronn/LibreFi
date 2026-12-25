@@ -55,13 +55,43 @@ jobs:
           arduino-cli core install esp32:esp32
           arduino-cli lib install ArduinoJson WebSockets
 
-      - name: Compile WT32-ETH01 firmware
+      - name: Prepare WT32 sketch
         run: |
           mkdir -p /tmp/LibreFiVendo build/wt32-eth01
           cp esp8266.ino /tmp/LibreFiVendo/LibreFiVendo.ino
+
+      - name: Configure WT32 vendo credentials
+        if: github.event_name != 'pull_request'
+        env:
+          VENDO_ID: ${{ secrets.LIBREFI_VENDO_ID }}
+          VENDO_CREDENTIAL: ${{ secrets.LIBREFI_VENDO_CREDENTIAL }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          sketch = Path("esp8266.ino").read_text()
+          vendo_id = os.environ.get("VENDO_ID", "")
+          credential = os.environ.get("VENDO_CREDENTIAL", "")
+          if not vendo_id or not credential:
+              raise SystemExit("Missing Actions secrets: LIBREFI_VENDO_ID and/or LIBREFI_VENDO_CREDENTIAL.")
+          sketch = sketch.replace(
+              '"PASTE_VENDO_ID_HERE"', json.dumps(vendo_id), 1
+          ).replace(
+              '"PASTE_ONE_TIME_VENDO_CREDENTIAL_HERE"', json.dumps(credential), 1
+          )
+          if "PASTE_VENDO_ID_HERE" in sketch or "PASTE_ONE_TIME_VENDO_CREDENTIAL_HERE" in sketch:
+              raise SystemExit("Credential placeholders were not replaced.")
+          Path("/tmp/LibreFiVendo/LibreFiVendo.ino").write_text(sketch)
+          PY
+
+      - name: Compile WT32-ETH01 firmware
+        run: |
           arduino-cli compile --warnings all --fqbn esp32:esp32:wt32-eth01 --output-dir build/wt32-eth01 /tmp/LibreFiVendo
 
       - name: Upload WT32-ETH01 firmware
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: LibreFi-WT32-ETH01-firmware

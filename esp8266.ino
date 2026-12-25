@@ -90,7 +90,7 @@ bool ledState = false;
 String deviceTag;
 
 volatile uint32_t pulseBuffer = 0;
-volatile uint32_t diagnosticPulseCount = 0; // TEMP: remove after GPIO4 pulse test.
+volatile uint32_t diagnosticPulseCount = 0; // Permanent GPIO4 troubleshooting counter.
 volatile uint32_t lastAcceptedPulseMs = 0;
 uint32_t uncommittedPulseCount = 0;
 WebSocketsClient webSocket;
@@ -292,7 +292,7 @@ bool sha256Bytes(const uint8_t *input, size_t length, uint8_t output[32]) {
   br_sha256_out(&ctx, output);
   return true;
 #else
-  return mbedtls_sha256_ret(input, length, output, 0) == 0;
+  return mbedtls_sha256(input, length, output, 0) == 0;
 #endif
 }
 
@@ -481,7 +481,7 @@ void IRAM_ATTR onCoinInterrupt() {
   if ((uint32_t)(now - lastAcceptedPulseMs) < configuredDebounceMs) return;
   lastAcceptedPulseMs = now;
   if (pulseBuffer < UINT32_MAX) pulseBuffer++;
-  if (diagnosticPulseCount < UINT32_MAX) diagnosticPulseCount++; // TEMP diagnostic.
+  if (diagnosticPulseCount < UINT32_MAX) diagnosticPulseCount++; // Diagnostic only; payment count remains pulseBuffer.
 }
 
 void failClosed(const char *reason) {

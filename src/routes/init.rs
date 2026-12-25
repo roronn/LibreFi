@@ -90,17 +90,18 @@ fn handle_init(
                             return;
                         }
                     };
-                    let within_disconnect_grace = device_session.wifi_connected
-                        || device_session
-                            .disconnected_at
-                            .is_some_and(|disconnected_at| {
-                                now.saturating_sub(disconnected_at)
-                                    < crate::utils::db::configured_wifi_grace_seconds()
-                            });
+                    let within_disconnect_grace = device_session
+                        .disconnected_at
+                        .is_some_and(|disconnected_at| {
+                            now.saturating_sub(disconnected_at)
+                                < crate::utils::db::configured_wifi_grace_seconds()
+                        });
+                    let device_session_active =
+                        device_session.wifi_connected || within_disconnect_grace;
 
                     if device_session.remaining_seconds > 0
                         && device_session.expired_at.is_none()
-                        && within_disconnect_grace
+                        && device_session_active
                     {
                         let token = match generate_browser_token() {
                             Ok(token) => token,
@@ -175,11 +176,16 @@ fn handle_init(
                     }
                 };
 
-                let within_disconnect_grace = session.wifi_connected
-                    || session.disconnected_at.is_some_and(|disconnected_at| {
+                // A stale wifi_connected flag must not keep a zero-credit
+                // session locked to its old device mapping indefinitely.
+                let within_disconnect_grace = session
+                    .disconnected_at
+                    .is_some_and(|disconnected_at| {
                         now.saturating_sub(disconnected_at)
                             < crate::utils::db::configured_wifi_grace_seconds()
                     });
+                let session_active =
+                    session.wifi_connected || within_disconnect_grace;
 
                 if session.expired_at.is_some() || session.remaining_seconds == 0 {
                     if within_disconnect_grace {
@@ -230,7 +236,7 @@ fn handle_init(
                         }
                     }
                 } else {
-                    if !within_disconnect_grace {
+                    if !session_active {
                         json_error(
                             409,
                             "This session requires its original used voucher for recovery.",
@@ -508,7 +514,8 @@ mod tests {
         let mut expired = crate::utils::db::get_session(&original_session)
             .unwrap()
             .unwrap();
-        expired.wifi_connected = false;
+        // Simulate a stale connected flag left behind after the session ran out.
+        expired.wifi_connected = true;
         expired.disconnected_at =
             Some(now.saturating_sub(crate::utils::db::configured_wifi_grace_seconds() + 1));
         expired.last_accounted_at = expired.disconnected_at.unwrap();

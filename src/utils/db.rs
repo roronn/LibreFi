@@ -2245,10 +2245,7 @@ pub fn replace_device_session_if_inactive(
             || previous_session.disconnected_at.is_some_and(|disconnected_at| {
                 now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
             });
-        if previous_session.remaining_seconds > 0
-            || previous_session.expired_at.is_none()
-            || within_disconnect_grace
-        {
+        if previous_session.remaining_seconds > 0 || within_disconnect_grace {
             return Ok(false);
         }
 

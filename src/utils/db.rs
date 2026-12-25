@@ -2182,6 +2182,99 @@ fn valid_mac_address(mac: &str) -> bool {
             .all(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
+/// Reassign a device only after its previous session has no remaining credit
+/// and its Wi-Fi disconnect grace period has ended. The old session record is
+/// retained for voucher and sales history.
+pub fn replace_device_session_if_inactive(
+    mac: &str,
+    new_session_id: &str,
+    now: u64,
+) -> Result<bool, String> {
+    let normalized_mac = mac.trim().to_ascii_lowercase();
+    if !valid_mac_address(&normalized_mac) {
+        return Ok(false);
+    }
+
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+
+    {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        if sessions
+            .get(new_session_id)
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
+            return Err("New session not found".to_string());
+        }
+    }
+
+    let previous_session_id = {
+        let devices = write_txn
+            .open_table(DEVICE_SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        devices
+            .get(normalized_mac.as_str())
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+
+    if previous_session_id.as_deref() == Some(new_session_id) {
+        return Ok(true);
+    }
+
+    if let Some(previous_id) = previous_session_id {
+        let mut previous_session = {
+            let sessions = write_txn
+                .open_table(SESSIONS_TABLE)
+                .map_err(|error| error.to_string())?;
+            let Some(value) = sessions
+                .get(previous_id.as_str())
+                .map_err(|error| error.to_string())?
+            else {
+                return Ok(false);
+            };
+            serde_json::from_str::<Session>(value.value())
+                .map_err(|error| error.to_string())?
+        };
+
+        previous_session.settle(now);
+        let within_disconnect_grace = previous_session.wifi_connected
+            || previous_session.disconnected_at.is_some_and(|disconnected_at| {
+                now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
+            });
+        if previous_session.remaining_seconds > 0
+            || previous_session.expired_at.is_none()
+            || within_disconnect_grace
+        {
+            return Ok(false);
+        }
+
+        let encoded = serde_json::to_string(&previous_session)
+            .map_err(|error| error.to_string())?;
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .insert(previous_id.as_str(), encoded.as_str())
+            .map_err(|error| error.to_string())?;
+    }
+
+    {
+        let mut devices = write_txn
+            .open_table(DEVICE_SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        devices
+            .insert(normalized_mac.as_str(), new_session_id)
+            .map_err(|error| error.to_string())?;
+    }
+
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 pub fn find_session_by_browser_token(token: &str) -> Result<Option<String>, String> {
     let db = get_db();
     let read_txn = db.begin_read().map_err(|e| e.to_string())?;

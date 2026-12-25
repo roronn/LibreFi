@@ -90,6 +90,7 @@ bool ledState = false;
 String deviceTag;
 
 volatile uint32_t pulseBuffer = 0;
+volatile uint32_t diagnosticPulseCount = 0; // TEMP: remove after GPIO4 pulse test.
 volatile uint32_t lastAcceptedPulseMs = 0;
 uint32_t uncommittedPulseCount = 0;
 WebSocketsClient webSocket;
@@ -451,7 +452,9 @@ bool sendAuth(const uint8_t challenge[32]) {
 
 // -------------------- Acceptor and durable payment queue --------------------
 void closeAcceptorNow() {
+  const bool wasOpen = acceptorEnabled;
   acceptorEnabled = false;
+  if (wasOpen) Serial.println("[ACCEPTOR] CLOSED");
   digitalWrite(SLOT_PIN, LOW); // Approved polarity: LOW = inhibit/closed.
   sessionActive = false;
   forceBatch = true;
@@ -466,6 +469,7 @@ void openAcceptorForLease(uint32_t leaseMs) {
   }
   if (leaseMs > ACCEPTOR_LEASE_MAX_MS) leaseMs = ACCEPTOR_LEASE_MAX_MS;
   acceptorLeaseDeadline = millis() + leaseMs;
+  if (!acceptorEnabled) Serial.println("[ACCEPTOR] OPEN");
   acceptorEnabled = true;
   sessionActive = true;
   digitalWrite(SLOT_PIN, HIGH); // Approved polarity: HIGH = accept/open.
@@ -477,6 +481,7 @@ void IRAM_ATTR onCoinInterrupt() {
   if ((uint32_t)(now - lastAcceptedPulseMs) < configuredDebounceMs) return;
   lastAcceptedPulseMs = now;
   if (pulseBuffer < UINT32_MAX) pulseBuffer++;
+  if (diagnosticPulseCount < UINT32_MAX) diagnosticPulseCount++; // TEMP diagnostic.
 }
 
 void failClosed(const char *reason) {
@@ -541,6 +546,8 @@ void processPulseBatch() {
       return;
     }
     deviceState.queuedPulseCount += uncommittedPulseCount;
+    Serial.printf("[PAYMENT] Batch queued: %lu pulse(s)\n",
+                  (unsigned long)uncommittedPulseCount);
     uncommittedPulseCount = 0;
     forceBatch = false;
     if (!saveState()) return;
@@ -990,6 +997,16 @@ void loop() {
   manageNetwork();
 #endif
   webSocket.loop();
+
+  uint32_t detectedPulses = 0;
+  noInterrupts();
+  detectedPulses = diagnosticPulseCount;
+  diagnosticPulseCount = 0;
+  interrupts();
+  if (detectedPulses > 0) {
+    Serial.printf("[COIN] GPIO4 detected %lu pulse(s)\n",
+                  (unsigned long)detectedPulses);
+  }
 
   processPulseBatch();
 

@@ -181,39 +181,86 @@ fn handle_init(
                             < crate::utils::db::configured_wifi_grace_seconds()
                     });
 
-                if session.expired_at.is_some()
-                    || session.remaining_seconds == 0
-                    || !within_disconnect_grace
-                {
-                    json_error(
-                        409,
-                        "This session requires its original used voucher for recovery.",
-                        res,
-                    );
-                    return;
-                }
-
-                let token = match generate_browser_token() {
-                    Ok(token) => token,
-                    Err(_) => {
-                        json_error(500, "Could not generate browser recovery token", res);
+                if session.expired_at.is_some() || session.remaining_seconds == 0 {
+                    if within_disconnect_grace {
+                        json_error(
+                            409,
+                            "This session requires its original used voucher for recovery.",
+                            res,
+                        );
                         return;
                     }
-                };
-                let Some(mac) = device_mac.as_deref() else {
-                    json_error(409, "Device recognition is unavailable", res);
-                    return;
-                };
-                if link_device_and_browser_to_session(&id, mac, &token).is_err() {
-                    json_error(
-                        409,
-                        "Could not link this browser to the existing device session",
-                        res,
-                    );
-                    return;
-                }
 
-                (id, token)
+                    let Some(mac) = device_mac.as_deref() else {
+                        json_error(409, "Device recognition is unavailable", res);
+                        return;
+                    };
+                    let token = match generate_browser_token() {
+                        Ok(token) => token,
+                        Err(_) => {
+                            json_error(500, "Could not generate browser token", res);
+                            return;
+                        }
+                    };
+                    let new_id = match generate_secure_id() {
+                        Ok(id) => id,
+                        Err(_) => {
+                            json_error(500, "Could not generate session ID", res);
+                            return;
+                        }
+                    };
+                    let new_session = Session::new(String::new(), req.ip.clone(), now);
+                    if create_session_without_device(&new_id, &new_session, &token).is_err() {
+                        json_error(500, "Could not create a fresh customer session", res);
+                        return;
+                    }
+                    match crate::utils::db::replace_device_session_if_inactive(mac, &new_id, now) {
+                        Ok(true) => (new_id, token),
+                        Ok(false) => {
+                            json_error(
+                                409,
+                                "The previous device session is still active and cannot be replaced.",
+                                res,
+                            );
+                            return;
+                        }
+                        Err(_) => {
+                            json_error(500, "Could not release the expired device session", res);
+                            return;
+                        }
+                    }
+                } else {
+                    if !within_disconnect_grace {
+                        json_error(
+                            409,
+                            "This session requires its original used voucher for recovery.",
+                            res,
+                        );
+                        return;
+                    }
+
+                    let token = match generate_browser_token() {
+                        Ok(token) => token,
+                        Err(_) => {
+                            json_error(500, "Could not generate browser recovery token", res);
+                            return;
+                        }
+                    };
+                    let Some(mac) = device_mac.as_deref() else {
+                        json_error(409, "Device recognition is unavailable", res);
+                        return;
+                    };
+                    if link_device_and_browser_to_session(&id, mac, &token).is_err() {
+                        json_error(
+                            409,
+                            "Could not link this browser to the existing device session",
+                            res,
+                        );
+                        return;
+                    }
+
+                    (id, token)
+                }
             } else {
                 let token = match generate_browser_token() {
                     Ok(token) => token,

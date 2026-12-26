@@ -66,10 +66,11 @@ function User() {
         });
 
         if (res.status === 409) {
-            // The registered device has an older session that is outside the
-            // automatic reconnect window. The customer can use the original
-            // used voucher through the normal recovery flow.
+            // The previous session needs its saved recovery credential.
+            // Open the existing voucher/recovery dialog so the customer can
+            // enter the original retail voucher or coin recovery code.
             setStatus("Recovery required");
+            setVoucherOpen(true);
             return;
         }
 

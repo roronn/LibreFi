@@ -23,7 +23,7 @@ use crate::{
         },
         db::{
             VendoPaymentEvent, VendoPaymentResult, convert_amount_to_time,
-            credit_vendo_payment_for_session, get_vendo_auth_verifier,
+            credit_vendo_payment_for_session, get_session, get_vendo_auth_verifier,
             get_vendo_reservation_for_vendo,
         },
     },
@@ -329,14 +329,29 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                 if application["type"] == "STATUS" {
                     let status = match get_vendo_reservation_for_vendo(&vendo_id) {
                         Ok(Some(reservation)) => {
-                            let command = if reservation.closing {
-                                "COIN_ACCEPTOR_CLOSE"
-                            } else {
+                            // A reservation alone is not enough to accept payment.
+                            // The customer's Wi-Fi session must still be connected,
+                            // unpaused, and have usable time remaining. A temporary
+                            // disconnect keeps the reservation for recovery, but the
+                            // acceptor stays closed until the customer reconnects.
+                            let customer_can_pay = get_session(&reservation.session_id)
+                                .is_ok_and(|session| {
+                                    session.is_some_and(|session| {
+                                        session.wifi_connected
+                                            && !session.paused
+                                            && session.remaining_seconds > 0
+                                            && session.expired_at.is_none()
+                                    })
+                                });
+                            let should_open = !reservation.closing && customer_can_pay;
+                            let command = if should_open {
                                 "COIN_ACCEPTOR_OPEN"
+                            } else {
+                                "COIN_ACCEPTOR_CLOSE"
                             };
                             (
                                 command,
-                                if reservation.closing { 0_u64 } else { 3000_u64 },
+                                if should_open { 3000_u64 } else { 0_u64 },
                                 reservation.session_id,
                                 reservation.coin_value_per_pulse,
                                 reservation.pulse_debounce_ms,

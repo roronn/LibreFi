@@ -22,6 +22,12 @@ import {
 } from "#lib/customerIdentity";
 
 function User() {
+    // Android's captive-portal sign-in window runs in a WebView. Keep the
+    // customer session in the regular browser so its storage and WebSocket
+    // identity are consistent with later visits to 10.0.0.1.
+    const isAndroidWebView =
+        /Android/i.test(navigator.userAgent) && /\\bwv\\b/i.test(navigator.userAgent);
+
     const [user, setUser] = useState<UserType>();
     const [status, setStatus] = useState("--");
     const [voucherOpen, setVoucherOpen] = useState(false);
@@ -134,8 +140,8 @@ function User() {
     }, [user]);
 
     useEffect(() => {
-        init();
-    }, [init]);
+        if (!isAndroidWebView) init();
+    }, [init, isAndroidWebView]);
 
     useEffect(() => {
         const browserToken = user?.browser_token;
@@ -277,6 +283,38 @@ function User() {
         );
     }
 
+
+    if (isAndroidWebView) {
+        return (
+            <div
+                className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full px-6 py-8 text-center"
+                style={{ colorScheme: "light" }}
+            >
+                <main className="w-full max-w-sm space-y-5">
+                    <h1 className="text-2xl font-extrabold tracking-tight">
+                        <span className="text-yellow-400">//</span> NetSnꝍp PisoWifi
+                    </h1>
+                    <p className="text-base font-semibold">
+                        Open LibreFi in your phone browser
+                    </p>
+                    <p className="text-sm text-foreground/70">
+                        For a consistent session and countdown, continue in your
+                        regular browser instead of this Wi-Fi sign-in window.
+                    </p>
+                    <a
+                        href="intent://10.0.0.1/#Intent;scheme=http;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
+                        className="inline-flex h-12 w-full items-center justify-center rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground shadow-sm"
+                    >
+                        OPEN IN BROWSER
+                    </a>
+                    <p className="text-xs text-foreground/60">
+                        If Android does not open your browser, use the sign-in
+                        window menu and choose Open in browser.
+                    </p>
+                </main>
+            </div>
+        );
+    }
 
     return (
         <div

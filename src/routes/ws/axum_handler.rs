@@ -334,8 +334,8 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                             // unpaused, and have usable time remaining. A temporary
                             // disconnect keeps the reservation for recovery, but the
                             // acceptor stays closed until the customer reconnects.
-                            let customer_can_pay = get_session(&reservation.session_id)
-                                .is_ok_and(|session| {
+                            let customer_can_pay =
+                                get_session(&reservation.session_id).is_ok_and(|session| {
                                     session.is_some_and(|session| {
                                         session.wifi_connected
                                             && !session.paused

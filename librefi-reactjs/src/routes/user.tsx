@@ -26,7 +26,7 @@ function User() {
     // customer session in the regular browser so its storage and WebSocket
     // identity are consistent with later visits to 10.0.0.1.
     const isAndroidWebView =
-        /Android/i.test(navigator.userAgent) && /\\bwv\\b/i.test(navigator.userAgent);
+        /Android/i.test(navigator.userAgent) && /\bwv\b/i.test(navigator.userAgent);
 
     const [user, setUser] = useState<UserType>();
     const [status, setStatus] = useState("--");

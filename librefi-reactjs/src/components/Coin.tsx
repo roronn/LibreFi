@@ -188,7 +188,7 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                     if (paymentWindowStarted) return;
                     paymentWindowStarted = true;
                     void loadLastVoucher();
-                    setTimeLeft(29);
+                    setTimeLeft(30);
 
                     if (timerRef.current) clearInterval(timerRef.current);
                     timerRef.current = window.setInterval(() => {
@@ -234,7 +234,7 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                 }
 
                 if (data.type === "notify") {
-                    setTimeLeft(29);
+                    // Notifications do not restart or shorten the coin insertion window.
                 } else if (data.type === "timer") {
                     // Ignore backend timer to prefer local smooth timer.
                 } else if (data.type === "coin") {

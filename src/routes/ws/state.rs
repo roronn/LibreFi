@@ -23,6 +23,16 @@ pub fn register_customer_connection(
     (connection_id, first_connection)
 }
 
+/// Returns true while at least one customer coin-insertion WebSocket is open.
+/// The customer WebSocket is created only by clicking the Insert Coin control.
+pub fn has_customer_connection(session_id: &str) -> bool {
+    CUSTOMER_CONNECTIONS
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .is_some_and(|connections| !connections.is_empty())
+}
+
 /// Removes only the specified browser connection.
 pub fn unregister_customer_connection(session_id: &str, connection_id: u64) -> bool {
     let mut connections = CUSTOMER_CONNECTIONS.lock().unwrap();
@@ -173,6 +183,26 @@ pub fn with_vendo_online<T>(vendo_id: &str, operation: impl FnOnce() -> T) -> Op
 /// Returns a snapshot of currently connected vendo IDs.
 pub fn list_online_vendo_ids() -> Vec<String> {
     VENDO_CONNECTIONS.lock().unwrap().keys().cloned().collect()
+}
+
+#[cfg(test)]
+mod customer_connection_tests {
+    use super::*;
+
+    #[test]
+    fn customer_connection_presence_tracks_insert_coin_websocket() {
+        static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(1);
+        let session_id = format!("test-customer-coin-request-{}", NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed));
+        assert!(!has_customer_connection(&session_id));
+
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (connection_id, first) = register_customer_connection(&session_id, sender);
+        assert!(first);
+        assert!(has_customer_connection(&session_id));
+
+        assert!(unregister_customer_connection(&session_id, connection_id));
+        assert!(!has_customer_connection(&session_id));
+    }
 }
 
 #[cfg(test)]

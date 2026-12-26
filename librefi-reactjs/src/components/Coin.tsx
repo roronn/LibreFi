@@ -79,7 +79,10 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
             const response = await fetch("/api/voucher/recovery-status", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ code: savedVoucher })
+                body: JSON.stringify({
+                    code: savedVoucher,
+                    browser_token: localStorage.getItem("librefi_browser_token")
+                })
             });
 
             if (response.ok) {
@@ -247,6 +250,19 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                 } else if (data.type === "timer") {
                     // Ignore backend timer to prefer local smooth timer.
                 } else if (data.type === "coin") {
+                    // The backend issues a seven-character recovery code with
+                    // the first coin payment and reuses it for later payments.
+                    // Accept six-character legacy codes so existing sessions remain recoverable.
+                    if (
+                        typeof data.recovery_voucher === "string" &&
+                        /^[a-z0-9]{6,7}$/.test(data.recovery_voucher)
+                    ) {
+                        localStorage.setItem("librefi_last_voucher", data.recovery_voucher);
+                        setLastVoucher(data.recovery_voucher);
+                        setRecoveryStatus(false);
+                        setIsCheckingRecovery(false);
+                    }
+
                     // Reset the actual deadline as well as the display on every accepted payment.
                     countdownDeadlineRef.current = Date.now() + 30_000;
                     setTimeLeft(30);
@@ -375,7 +391,7 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
 
                         {lastVoucher && (
                             <div className="rounded-md border p-3 text-sm">
-                                <p className="font-medium">Your last voucher</p>
+                                <p className="font-medium">{lastVoucher.length === 7 ? "Your coin recovery code" : "Your last voucher"}</p>
                                 <p className="font-mono text-base">{lastVoucher}</p>
                                 {isCheckingRecovery ? (
                                     <p className="mt-2 text-muted-foreground">
@@ -383,11 +399,11 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                                     </p>
                                 ) : recoveryStatus === true ? (
                                     <p className="mt-2">
-                                        Your last voucher is still recoverable. Keep it safe! You can use this code to recover your session if you lose your connection or need to log in.
+                                        Your recovery code is saved. Keep it safe! You can use it to recover your remaining session time after the disconnect grace period.
                                     </p>
                                 ) : recoveryStatus === false ? (
                                     <p className="mt-2">
-                                        This voucher is saved. You can use it to recover your session after disconnecting and waiting seven minutes.
+                                        This recovery code is saved. You can use it to recover your remaining session time after disconnecting and waiting seven minutes.
                                     </p>
                                 ) : null}
                             </div>

@@ -168,29 +168,33 @@ function Voucher({
                         );
                     }
 
-                    // A used multi-device voucher is joined through a signed
-                    // device-key challenge. Ordinary redemption remains the
-                    // primary path for unused vouchers and legacy recovery.
-                    try {
-                        const joinedBrowserToken = await joinCustomerSession(normalizedCode);
-                        await onRedeemed(joinedBrowserToken, normalizedCode, true);
-                        setCode("");
-                        closeDialog();
-                        return;
-                    } catch (joinError) {
-                        if (
-                            joinError instanceof CustomerIdentityHttpError &&
-                            joinError.status === 429
-                        ) {
-                            const seconds = joinError.retryAfterSeconds || 7;
-                            setCooldownSeconds(seconds);
-                            throw new Error(
-                                `Too many attempts. Please try again in ${seconds} seconds.`,
-                                { cause: joinError }
-                            );
+                    // Only six-character retail vouchers can authorize a
+                    // multi-device join. Seven-character coin recovery codes
+                    // are single-device recovery credentials and use the
+                    // ordinary backend recovery path above.
+                    if (/^[a-z0-9]{6}$/.test(normalizedCode)) {
+                        try {
+                            const joinedBrowserToken = await joinCustomerSession(normalizedCode);
+                            await onRedeemed(joinedBrowserToken, normalizedCode, true);
+                            setCode("");
+                            closeDialog();
+                            return;
+                        } catch (joinError) {
+                            if (
+                                joinError instanceof CustomerIdentityHttpError &&
+                                joinError.status === 429
+                            ) {
+                                const seconds = joinError.retryAfterSeconds || 7;
+                                setCooldownSeconds(seconds);
+                                throw new Error(
+                                    `Too many attempts. Please try again in ${seconds} seconds.`,
+                                    { cause: joinError }
+                                );
+                            }
+                            throw new Error(serverErrorMessage, { cause: joinError });
                         }
-                        throw new Error(serverErrorMessage, { cause: joinError });
                     }
+                    throw new Error(serverErrorMessage);
                 }
 
                 const json = await res.json();
@@ -245,7 +249,7 @@ function Voucher({
                             <>
                                 <DialogTitle>Redeem Voucher</DialogTitle>
                                 <DialogDescription>
-                                    Enter your voucher and click redeem.
+                                    Enter your voucher or 7-character recovery code and click redeem.
                                 </DialogDescription>
                             </>
                         )}
@@ -254,7 +258,7 @@ function Voucher({
                     <div className="flex flex-col gap-3">
                         {lastVoucher && (
                             <div className="rounded-md border p-3 text-sm">
-                                <p className="font-medium">Your last voucher</p>
+                                <p className="font-medium">{lastVoucher.length === 7 ? "Your coin recovery code" : "Your last voucher"}</p>
                                 <p className="mt-1 break-all font-mono text-lg">{lastVoucher}</p>
 
                                 {isCheckingRecovery && (
@@ -264,7 +268,7 @@ function Voucher({
                                 )}
 
                                 <p className="mt-2">
-                                    This voucher is saved for session recovery. You can recover your session if you get disconnected.
+                                    This recovery code is saved for session recovery. You can recover your remaining session time if you get disconnected.
                                 </p>
                             </div>
                         )}
@@ -279,7 +283,7 @@ function Voucher({
                             onChange={(e) => setCode(e.target.value.replace(/\s/g, ""))}
                             value={code}
                             type="text"
-                            placeholder="E.g xrm123"
+                            placeholder="Voucher or recovery code"
                             className="h-9"
                         />
 

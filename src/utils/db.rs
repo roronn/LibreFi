@@ -4007,15 +4007,15 @@ mod session_logic_tests {
         assert_eq!(recovered_id, "test-voucher-session");
         assert_eq!(recovered_session.remaining_seconds, 500);
         assert!(!credited_again);
-        let recovery_token = recovery_token.expect("Recovery must issue a fresh browser token");
+        let recovery_token = recovery_token.expect("MAC-based recovery must issue a browser token");
         assert_eq!(
             find_session_by_browser_token(&recovery_token).unwrap(),
             Some("test-voucher-session".to_string())
         );
         assert_eq!(
             find_session_by_browser_token(&voucher_browser_token).unwrap(),
-            None,
-            "Recovery must revoke the previous browser token"
+            Some("test-voucher-session".to_string()),
+            "Recovery must preserve the previous browser token for repeated same-device recovery"
         );
 
         // A later coin payment must replace the redeemed retail voucher with

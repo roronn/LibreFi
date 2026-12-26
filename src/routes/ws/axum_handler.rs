@@ -343,7 +343,15 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                                             && session.expired_at.is_none()
                                     })
                                 });
-                            let should_open = !reservation.closing && customer_can_pay;
+                            // The browser coin-insertion WebSocket is opened only
+                            // after the customer clicks Insert Coin. A reservation
+                            // and connected Wi-Fi session alone must never open the acceptor.
+                            let customer_requested_coins =
+                                crate::routes::ws::state::has_customer_connection(
+                                    &reservation.session_id,
+                                );
+                            let should_open =
+                                !reservation.closing && customer_can_pay && customer_requested_coins;
                             let command = if should_open {
                                 "COIN_ACCEPTOR_OPEN"
                             } else {

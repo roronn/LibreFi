@@ -701,13 +701,13 @@ pub fn generate_browser_token() -> Result<String, String> {
     generate_secure_id()
 }
 
-// Same six-character lowercase alphanumeric structure used by retail vouchers.
+// Coin recovery codes use seven lowercase alphanumeric characters so they are distinct from six-character retail vouchers.
 // Rejection sampling avoids modulo bias while retaining OS-backed randomness.
-fn generate_voucher_code() -> Result<String, String> {
+fn generate_coin_recovery_code() -> Result<String, String> {
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut code = String::with_capacity(6);
+    let mut code = String::with_capacity(7);
 
-    while code.len() < 6 {
+    while code.len() < 7 {
         let mut sample = [0u8; 1];
         rand::rngs::OsRng
             .try_fill_bytes(&mut sample)
@@ -2700,7 +2700,7 @@ fn credit_session_for_payment_in_transaction(
                 Some(value) => {
                     let voucher: Voucher =
                         serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                    let valid_code_format = code.len() == 6
+                    let valid_code_format = code.len() == 7
                         && code
                             .bytes()
                             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit());
@@ -2717,8 +2717,8 @@ fn credit_session_for_payment_in_transaction(
         None => false,
     };
 
-    // Coin recovery vouchers use exactly the same six-character lowercase
-    // alphanumeric format as retail vouchers.
+    // Coin recovery codes are seven lowercase alphanumeric characters, distinct
+    // from six-character retail vouchers.
     if !has_current_coin_recovery {
         let customer_id = result_session
             .customer_id
@@ -2731,7 +2731,7 @@ fn credit_session_for_payment_in_transaction(
 
         let mut recovery_code = None;
         for _ in 0..100 {
-            let code = generate_voucher_code()?;
+            let code = generate_coin_recovery_code()?;
 
             if vouchers
                 .get(code.as_str())
@@ -3753,7 +3753,7 @@ mod session_logic_tests {
             .recovery_voucher_code
             .clone()
             .expect("First coin payment must create a recovery voucher");
-        assert_eq!(recovery_code.len(), 6);
+        assert_eq!(recovery_code.len(), 7);
         assert!(
             recovery_code
                 .bytes()

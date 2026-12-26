@@ -631,7 +631,8 @@ mod auth_smoke_tests {
         use crate::utils::db::{Session, current_timestamp};
 
         let now = current_timestamp();
-        let mut session = Session::new("Eligibility test".to_string(), "127.0.0.1".to_string(), now);
+        let mut session =
+            Session::new("Eligibility test".to_string(), "127.0.0.1".to_string(), now);
 
         session.paused = true;
         assert!(!customer_session_can_accept_payment(&session));

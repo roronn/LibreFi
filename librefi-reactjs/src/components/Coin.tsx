@@ -37,6 +37,7 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
     const wsRef = useRef<WebSocket | null>(null);
     const pingRef = useRef<number | null>(null);
     const timerRef = useRef<number | null>(null);
+    const countdownDeadlineRef = useRef<number | null>(null);
 
     function closeModal() {
         setIsOpen(false);
@@ -55,6 +56,7 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
             clearInterval(timerRef.current);
             timerRef.current = null;
         }
+        countdownDeadlineRef.current = null;
         setTotalCoins(0);
         setVendoOptions([]);
         setIsChoosingVendo(false);
@@ -188,18 +190,25 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                     if (paymentWindowStarted) return;
                     paymentWindowStarted = true;
                     void loadLastVoucher();
+                    countdownDeadlineRef.current = Date.now() + 30_000;
                     setTimeLeft(30);
 
                     if (timerRef.current) clearInterval(timerRef.current);
                     timerRef.current = window.setInterval(() => {
-                        setTimeLeft(prev => {
-                            if (prev <= 0.1) {
-                                if (timerRef.current) clearInterval(timerRef.current);
-                                setTimeout(closeModal, 0);
-                                return 0;
+                        const deadline = countdownDeadlineRef.current;
+                        if (deadline === null) return;
+
+                        const remaining = Math.max(0, (deadline - Date.now()) / 1000);
+                        setTimeLeft(remaining);
+
+                        if (remaining <= 0) {
+                            if (timerRef.current) {
+                                clearInterval(timerRef.current);
+                                timerRef.current = null;
                             }
-                            return prev - 0.1;
-                        });
+                            countdownDeadlineRef.current = null;
+                            setTimeout(closeModal, 0);
+                        }
                     }, 100);
 
                     if (!pingRef.current) {
@@ -238,7 +247,8 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                 } else if (data.type === "timer") {
                     // Ignore backend timer to prefer local smooth timer.
                 } else if (data.type === "coin") {
-                    // Every accepted coin restarts the full 30-second insertion window.
+                    // Reset the actual deadline as well as the display on every accepted payment.
+                    countdownDeadlineRef.current = Date.now() + 30_000;
                     setTimeLeft(30);
                     const amount = data.value || 0;
                     let seconds = data.time || 0;

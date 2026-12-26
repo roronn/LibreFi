@@ -100,6 +100,13 @@ struct AuthMessage {
     proof: String,
 }
 
+fn customer_session_can_accept_payment(session: &crate::utils::db::Session) -> bool {
+    // A new customer must be able to make the first payment while their
+    // remaining time is zero. Payment eligibility depends on session state,
+    // not on already having purchased time.
+    session.wifi_connected && !session.paused && session.expired_at.is_none()
+}
+
 pub async fn axum_ws_handler(
     ws: WebSocketUpgrade,
     ConnectInfo(remote): ConnectInfo<SocketAddr>,
@@ -337,10 +344,7 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                             let customer_can_pay =
                                 get_session(&reservation.session_id).is_ok_and(|session| {
                                     session.is_some_and(|session| {
-                                        session.wifi_connected
-                                            && !session.paused
-                                            && session.remaining_seconds > 0
-                                            && session.expired_at.is_none()
+                                        customer_session_can_accept_payment(&session)
                                     })
                                 });
                             let should_open = !reservation.closing && customer_can_pay;
@@ -607,6 +611,39 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
 #[cfg(test)]
 mod auth_smoke_tests {
     use super::*;
+
+    #[test]
+    fn new_zero_time_session_can_accept_first_coin_payment() {
+        use crate::utils::db::{Session, current_timestamp};
+
+        let session = Session::new(
+            "First payment test".to_string(),
+            "127.0.0.1".to_string(),
+            current_timestamp(),
+        );
+
+        assert_eq!(session.remaining_seconds, 0);
+        assert!(customer_session_can_accept_payment(&session));
+    }
+
+    #[test]
+    fn paused_disconnected_or_expired_sessions_cannot_accept_coin_payment() {
+        use crate::utils::db::{Session, current_timestamp};
+
+        let now = current_timestamp();
+        let mut session = Session::new("Eligibility test".to_string(), "127.0.0.1".to_string(), now);
+
+        session.paused = true;
+        assert!(!customer_session_can_accept_payment(&session));
+
+        session.paused = false;
+        session.wifi_connected = false;
+        assert!(!customer_session_can_accept_payment(&session));
+
+        session.wifi_connected = true;
+        session.expired_at = Some(now);
+        assert!(!customer_session_can_accept_payment(&session));
+    }
     use axum::{Router, routing::get};
     use base64::engine::general_purpose::STANDARD;
     use std::net::SocketAddr;

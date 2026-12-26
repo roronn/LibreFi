@@ -192,7 +192,10 @@ mod customer_connection_tests {
     #[test]
     fn customer_connection_presence_tracks_insert_coin_websocket() {
         static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(1);
-        let session_id = format!("test-customer-coin-request-{}", NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed));
+        let session_id = format!(
+            "test-customer-coin-request-{}",
+            NEXT_TEST_ID.fetch_add(1, Ordering::Relaxed)
+        );
         assert!(!has_customer_connection(&session_id));
 
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();

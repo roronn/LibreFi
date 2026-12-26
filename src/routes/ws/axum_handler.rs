@@ -350,8 +350,9 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                                 crate::routes::ws::state::has_customer_connection(
                                     &reservation.session_id,
                                 );
-                            let should_open =
-                                !reservation.closing && customer_can_pay && customer_requested_coins;
+                            let should_open = !reservation.closing
+                                && customer_can_pay
+                                && customer_requested_coins;
                             let command = if should_open {
                                 "COIN_ACCEPTOR_OPEN"
                             } else {

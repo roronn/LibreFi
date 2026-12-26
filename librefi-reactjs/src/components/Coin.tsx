@@ -238,6 +238,8 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                 } else if (data.type === "timer") {
                     // Ignore backend timer to prefer local smooth timer.
                 } else if (data.type === "coin") {
+                    // Every accepted coin restarts the 30-second insertion window.
+                    setTimeLeft(29);
                     const amount = data.value || 0;
                     let seconds = data.time || 0;
 

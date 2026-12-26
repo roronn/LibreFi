@@ -22,8 +22,22 @@ When a customer redeems a new retail voucher, that voucher becomes the session's
 
 If a later coin payment is accepted after a retail voucher redemption, LibreFi issues a new seven-character coin recovery code and makes that the current credential.
 
-## Recovery eligibility
+## Recovery eligibility and grace period
 
-Recovery is available only for the original registered device/session association, after the configured Wi-Fi disconnect grace period, and while the session still has remaining time. Recovery does not credit the voucher or coin payment a second time.
+The configured seven-minute Wi-Fi disconnect grace period is a **minimum waiting period before recovery becomes eligible**. It is not a recovery deadline.
+
+1. When a customer disconnects, the seven-minute grace period begins.
+2. The session's remaining credit continues to be accounted for during those seven minutes.
+3. Recovery is not eligible until the grace period has elapsed.
+4. After the grace period, the original registered device can recover the session's remaining credit, provided the session has not expired.
+5. The original coin recovery code remains reusable by that same registered device for subsequent disconnects. A successful recovery does not invalidate or supersede it.
+
+For example, if a customer disconnects with 30 minutes remaining, approximately 23 minutes remain when the seven-minute grace period ends. The customer can then recover those remaining minutes.
+
+If the session runs out of credit during the grace period, recovery is rejected because the session has expired. Recovery never restores the elapsed time or adds new credit.
+
+Recovery is restricted to the original registered device/session association. Another device cannot use the recovery code to claim the session.
+
+## Recovery dialog
 
 The user recovery dialog accepts both retail voucher codes and seven-character coin recovery codes. When session initialization reports that recovery is required, LibreFi opens that dialog automatically.

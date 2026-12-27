@@ -247,9 +247,9 @@ function Voucher({
                         )}
                         {!vendoOfflineNotice && (
                             <>
-                                <DialogTitle>Redeem Voucher</DialogTitle>
+                                <DialogTitle>Redeem voucher</DialogTitle>
                                 <DialogDescription>
-                                    Enter your voucher or 7-character recovery code and click redeem.
+                                    Enter your voucher code and click redeem.
                                 </DialogDescription>
                             </>
                         )}
@@ -283,7 +283,7 @@ function Voucher({
                             onChange={(e) => setCode(e.target.value.replace(/\s/g, ""))}
                             value={code}
                             type="text"
-                            placeholder="Voucher or recovery code"
+                            placeholder="Enter voucher code"
                             className="h-9"
                         />
 
@@ -292,7 +292,7 @@ function Voucher({
                             onClick={handleRedeem}
                             className="w-full cursor-pointer hover:bg-primary/80"
                         >
-                            Redeem Now
+                            Redeem
                         </Button>
 
                         <Button

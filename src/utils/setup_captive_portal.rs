@@ -1,4 +1,5 @@
 use crate::utils::db::{CONFIG_TABLE, USERS_TABLE, User, get_db};
+use crate::utils::vendo_network::VENDO_GATEWAY;
 use redb::{ReadableDatabase, ReadableTable};
 use std::net::Ipv4Addr;
 use std::process::Command;
@@ -158,11 +159,11 @@ fn setup_captive_portal_inner(
     // 10.40.0.1 on the same configured DNS listener port.
     if let Some(vendo_device) = resolve_optional_interface_device("vendo") {
         commands.push((
-            format!(r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "10.40.0.1:{}" comment "librefi-vendo-dns-udp""#, vendo_device, portal_dns_port),
+            format!(r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "{}:{}" comment "librefi-vendo-dns-udp""#, vendo_device, VENDO_GATEWAY, portal_dns_port),
             false,
         ));
         commands.push((
-            format!(r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "10.40.0.1:{}" comment "librefi-vendo-dns-tcp""#, vendo_device, portal_dns_port),
+            format!(r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "{}:{}" comment "librefi-vendo-dns-tcp""#, vendo_device, VENDO_GATEWAY, portal_dns_port),
             false,
         ));
     }

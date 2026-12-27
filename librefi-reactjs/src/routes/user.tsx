@@ -22,11 +22,6 @@ import {
 } from "#lib/customerIdentity";
 
 function User() {
-    // Android's captive-portal sign-in window runs in a WebView with separate
-    // browser storage. The server links it to the existing device session.
-    const isAndroidWebView =
-        /Android/i.test(navigator.userAgent) && /\bwv\b/i.test(navigator.userAgent);
-
     const [user, setUser] = useState<UserType>();
     const userRef = useRef<UserType | undefined>(undefined);
     const [status, setStatus] = useState("--");

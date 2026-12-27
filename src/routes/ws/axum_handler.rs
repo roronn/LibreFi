@@ -14,8 +14,7 @@ use tokio::time::{Duration, timeout};
 use crate::{
     routes::ws::state::{
         is_current_vendo_connection, is_customer_session_connected, notify_customer_session,
-        register_vendo_connection_with,
-        unregister_vendo_connection, with_current_vendo_connection,
+        register_vendo_connection_with, unregister_vendo_connection, with_current_vendo_connection,
     },
     utils::customer_identity::refresh_customer_session_authorization,
     utils::{

@@ -258,7 +258,6 @@ mod vendo_connection_tests {
     }
 }
 
-
 #[cfg(test)]
 mod customer_connection_tests {
     use super::{

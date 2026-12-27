@@ -1,6 +1,6 @@
 use std::process::{Command, Output};
 
-const VLAN_IDS: [u16; 3] = [10, 20, 30];
+const VLAN_IDS: [u16; 4] = [10, 20, 30, 40];
 
 fn command_output(program: &str, args: &[&str]) -> Result<Output, String> {
     Command::new(program)
@@ -265,6 +265,6 @@ mod tests {
 
     #[test]
     fn core_vlan_ids_are_stable() {
-        assert_eq!(VLAN_IDS, [10, 20, 30]);
+        assert_eq!(VLAN_IDS, [10, 20, 30, 40]);
     }
 }

@@ -18,7 +18,7 @@ pub fn init(server: &mut Server) {
         let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
         handle_init(req, res, device_mac);
     });
-    server.get("/api/session/status", |req, res| {
+    server.post("/api/session/status", |req, res| {
         handle_session_status(req, res);
     });
 }
@@ -29,14 +29,16 @@ fn handle_session_status(
 ) {
     // This endpoint settles and reports the authenticated session without
     // marking the customer connected or recording new Wi-Fi activity.
-    let supplied_token = req
-        .query
-        .split('&')
-        .filter_map(|part| {
-            let (key, value) = part.split_once('=')?;
-            (key == "browser_token").then_some(value)
-        })
-        .next()
+    let body: serde_json::Value = match serde_json::from_slice(&req.body) {
+        Ok(body) => body,
+        Err(_) => {
+            json_error(400, "A valid browser token is required", res);
+            return;
+        }
+    };
+    let supplied_token = body
+        .get("browser_token")
+        .and_then(serde_json::Value::as_str)
         .filter(|token| token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()));
 
     let Some(browser_token) = supplied_token else {
@@ -657,7 +659,9 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        let req = request(&format!("browser_token={browser_token}"));
+        let mut req = request("");
+        req.method = "POST".to_string();
+        req.body = serde_json::json!({ "browser_token": browser_token }).to_string().into_bytes();
         let mut res = response();
         handle_session_status(&req, &mut res);
 
@@ -677,7 +681,9 @@ mod tests {
     fn session_status_rejects_missing_or_invalid_browser_token() {
         init_test_db_once();
 
-        let req = request("browser_token=invalid");
+        let mut req = request("");
+        req.method = "POST".to_string();
+        req.body = br#"{"browser_token":"invalid"}"#.to_vec();
         let mut res = response();
         handle_session_status(&req, &mut res);
 

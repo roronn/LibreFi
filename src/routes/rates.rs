@@ -1,5 +1,7 @@
 use crate::network::server::Server;
-use crate::utils::db::{RATES_TABLE, get_db};
+use crate::utils::db::{
+    RATES_TABLE, credit_validity_enabled, credit_validity_multiplier_tenths, get_db,
+};
 use redb::{ReadableDatabase, ReadableTable};
 
 pub fn rates(server: &mut Server) {
@@ -20,9 +22,14 @@ pub fn rates(server: &mut Server) {
         }
 
         res.status = 200;
-        res.body = serde_json::json!({ "count": rows.len(), "rows": rows })
-            .to_string()
-            .into_bytes();
+        res.body = serde_json::json!({
+            "count": rows.len(),
+            "rows": rows,
+            "credit_validity_enabled": credit_validity_enabled(),
+            "credit_validity_multiplier_tenths": credit_validity_multiplier_tenths()
+        })
+        .to_string()
+        .into_bytes();
         res.content_type = String::from("application/json");
     });
 }

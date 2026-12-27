@@ -21,6 +21,7 @@ type RateFields = {
     days: string;
     hours: string;
     minutes: string;
+    max_users: number;
 };
 
 function durationInSeconds(days: string, hours: string, minutes: string) {
@@ -37,7 +38,14 @@ function formatDuration(seconds: number) {
         .filter(Boolean).join(" ") || "0 minutes";
 }
 
-export default function CreateUpdateRate({ getRates, id, price, time, btn }: { getRates: () => Promise<void>, id?: number, price?: number, time?: number, btn: React.ReactElement }) {
+export default function CreateUpdateRate({ getRates, id, price, time, maxUsers, btn }: {
+    getRates: () => Promise<void>,
+    id?: number,
+    price?: number,
+    time?: number,
+    maxUsers?: number,
+    btn: React.ReactElement
+}) {
     const [fields, setFields] = useState<RateFields>();
     const [loading, setLoading] = useState(false);
     const [open, setOpen] = useState(false);
@@ -50,8 +58,9 @@ export default function CreateUpdateRate({ getRates, id, price, time, btn }: { g
             days: String(Math.floor(seconds / 86400)),
             hours: String(Math.floor((seconds % 86400) / 3600)),
             minutes: String(Math.floor((seconds % 3600) / 60)),
+            max_users: maxUsers ?? 1,
         });
-    }, [price, time]);
+    }, [price, time, maxUsers]);
 
     async function updateEdit() {
         if (!fields) return;
@@ -59,9 +68,10 @@ export default function CreateUpdateRate({ getRates, id, price, time, btn }: { g
         const totalSeconds = durationInSeconds(fields.days, fields.hours, fields.minutes);
         if (!Number.isFinite(fields.price) || fields.price <= 0 ||
             [fields.days, fields.hours, fields.minutes].some(value => !Number.isSafeInteger(Number(value)) || Number(value) < 0) ||
-            !Number.isSafeInteger(totalSeconds) || totalSeconds <= 0 || totalSeconds > 4_294_967_295) {
+            !Number.isSafeInteger(totalSeconds) || totalSeconds <= 0 || totalSeconds > 4_294_967_295 ||
+            !Number.isInteger(fields.max_users) || fields.max_users < 1 || fields.max_users > 3) {
             toast.error("Invalid rate", {
-                description: "Enter a price greater than zero and a positive whole-number duration in days, hours, or minutes.",
+                description: "Enter a price greater than zero, a positive duration, and a maximum users value from 1 to 3.",
                 position: "top-center"
             });
             return;
@@ -70,8 +80,8 @@ export default function CreateUpdateRate({ getRates, id, price, time, btn }: { g
         setLoading(true);
         try {
             const payload = id
-                ? { id, price: fields.price, time: totalSeconds }
-                : { price: fields.price, time: totalSeconds };
+                ? { id, price: fields.price, time: totalSeconds, max_users: fields.max_users }
+                : { price: fields.price, time: totalSeconds, max_users: fields.max_users };
             const res = await fetch("/api/admin/rates", {
                 method: id ? "PUT" : "POST",
                 headers: { "Content-Type": "application/json" },
@@ -120,7 +130,7 @@ export default function CreateUpdateRate({ getRates, id, price, time, btn }: { g
                     <div className="space-y-3 p-3 pb-4">
                         <div className="space-y-1.5">
                             <Label>Price</Label>
-                            <Input type="number" min="0.01" step="0.01" placeholder="E.g 1" onChange={(e) => fields && setFields({ ...fields, price: Number(e.target.value) })} value={fields?.price ?? ""} />
+                            <Input type="number" min="0.01" step="0.01" placeholder="E.g 20" onChange={(e) => fields && setFields({ ...fields, price: Number(e.target.value) })} value={fields?.price ?? ""} />
                         </div>
                         <div className="space-y-1.5">
                             <Label>Time</Label>
@@ -139,6 +149,20 @@ export default function CreateUpdateRate({ getRates, id, price, time, btn }: { g
                                 </div>
                             </div>
                             <p className="text-xs text-muted-foreground">{formatDuration(previewSeconds)}</p>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label>Maximum Users (display only)</Label>
+                            <Input
+                                type="number"
+                                min="1"
+                                max="3"
+                                step="1"
+                                value={fields?.max_users ?? 1}
+                                onChange={(e) => fields && setFields({ ...fields, max_users: Number(e.target.value) })}
+                            />
+                            <p className="text-xs text-muted-foreground">
+                                Informational only. This does not change the voucher's actual device limit.
+                            </p>
                         </div>
                     </div>
 

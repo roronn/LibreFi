@@ -36,6 +36,16 @@ pub fn unregister_customer_connection(session_id: &str, connection_id: u64) -> b
     false
 }
 
+/// Returns whether a customer explicitly opened the coin-insertion flow
+/// and its authenticated WebSocket is still connected for this session.
+pub fn is_customer_session_connected(session_id: &str) -> bool {
+    CUSTOMER_CONNECTIONS
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .is_some_and(|session_connections| !session_connections.is_empty())
+}
+
 /// Sends a payment/session event to every connected tab for this session.
 pub fn notify_customer_session(session_id: &str, message: serde_json::Value) {
     let mut connections = CUSTOMER_CONNECTIONS.lock().unwrap();

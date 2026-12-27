@@ -12,7 +12,7 @@ import {
     PlayIcon,
     Ticket
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { UserType } from ".././types/user";
 import { toast } from "#components/ui/toast";
 import {
@@ -22,9 +22,8 @@ import {
 } from "#lib/customerIdentity";
 
 function User() {
-    // Android's captive-portal sign-in window runs in a WebView. Keep the
-    // customer session in the regular browser so its storage and WebSocket
-    // identity are consistent with later visits to 10.0.0.1.
+    // Android's captive-portal sign-in window runs in a WebView with separate
+    // browser storage. The server links it to the existing device session.
     const isAndroidWebView =
         /Android/i.test(navigator.userAgent) && /\bwv\b/i.test(navigator.userAgent);
 

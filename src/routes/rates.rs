@@ -18,7 +18,9 @@ fn sort_rates_by_price(rows: &mut [serde_json::Value]) {
                 .unwrap_or(u64::MAX)
         };
 
-        price(a).total_cmp(&price(b)).then_with(|| id(a).cmp(&id(b)))
+        price(a)
+            .total_cmp(&price(b))
+            .then_with(|| id(a).cmp(&id(b)))
     });
 }
 
@@ -68,10 +70,7 @@ mod tests {
 
         sort_rates_by_price(&mut rows);
 
-        let ids: Vec<u64> = rows
-            .iter()
-            .map(|row| row["id"].as_u64().unwrap())
-            .collect();
+        let ids: Vec<u64> = rows.iter().map(|row| row["id"].as_u64().unwrap()).collect();
         assert_eq!(ids, vec![2, 3, 4, 1]);
     }
 }

@@ -4042,7 +4042,10 @@ mod session_logic_tests {
             recovered_coin_session.recovery_voucher_code.as_deref(),
             Some(coin_recovery_code.as_str())
         );
-        assert_eq!(returned_token.as_deref(), Some(voucher_browser_token.as_str()));
+        assert_eq!(
+            returned_token.as_deref(),
+            Some(voucher_browser_token.as_str())
+        );
 
         set_session_wifi_connected("test-voucher-session", false).unwrap();
         let (_, repeated_coin_recovery, repeated_coin_credited, _) =

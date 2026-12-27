@@ -28,8 +28,8 @@ pub fn rates(server: &mut Server) {
             "credit_validity_enabled": credit_validity_enabled(),
             "credit_validity_multiplier_tenths": credit_validity_multiplier_tenths()
         })
-            .to_string()
-            .into_bytes();
+        .to_string()
+        .into_bytes();
         res.content_type = String::from("application/json");
     });
 }

@@ -1,11 +1,10 @@
-
-
 export interface Rate {
-    "price": number,
-    "time": number
+    price: number;
+    time: number;
+    max_users: number;
 }
 
 export interface RateType {
-    id: number
-    rate: Rate
+    id: number;
+    rate: Rate;
 }

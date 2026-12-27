@@ -5,10 +5,16 @@ use serde::Deserialize;
 
 use super::auth::parse_admin_payload;
 
+fn default_max_users() -> u64 {
+    1
+}
+
 #[derive(Deserialize)]
 struct CreateRatePayload {
     price: f64,
     time: u32,
+    #[serde(default = "default_max_users")]
+    max_users: u64,
 }
 
 #[derive(Deserialize)]
@@ -16,6 +22,8 @@ struct UpdateRatePayload {
     id: u32,
     price: f64,
     time: u32,
+    #[serde(default = "default_max_users")]
+    max_users: u64,
 }
 
 #[derive(Deserialize)]
@@ -23,17 +31,19 @@ struct DeleteRatePayload {
     id: u32,
 }
 
-fn validate_rate(price: f64, time: u32) -> Result<(), &'static str> {
+fn validate_rate(price: f64, time: u32, max_users: u64) -> Result<(), &'static str> {
     if !price.is_finite() || price <= 0.0 {
         return Err("Rate price must be a finite number greater than zero");
     }
-
     if time == 0 {
         return Err("Rate time must be greater than zero");
     }
-
+    if max_users == 0 {
+        return Err("Max Users must be a positive whole number");
+    }
     Ok(())
 }
+
 pub fn handle_rates(server: &mut Server) {
     server.post("/api/admin/rates", |req, res| {
         let json = match parse_admin_payload(req) {
@@ -56,7 +66,7 @@ pub fn handle_rates(server: &mut Server) {
             }
         };
 
-        if let Err(message) = validate_rate(payload.price, payload.time) {
+        if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400;
             res.body = serde_json::json!({ "error": message })
                 .to_string()
@@ -68,8 +78,8 @@ pub fn handle_rates(server: &mut Server) {
         let rate = Rate {
             price: payload.price,
             time: payload.time,
+            max_users: payload.max_users,
         };
-
         let json_value = serde_json::to_string(&rate).unwrap();
         let db = get_db();
         let mut next_id = 1;
@@ -77,7 +87,6 @@ pub fn handle_rates(server: &mut Server) {
         let write_txn = db.begin_write().unwrap();
         {
             let mut table = write_txn.open_table(RATES_TABLE).unwrap();
-
             if let Ok(iter) = table.iter() {
                 for item in iter {
                     if let Ok((k, _)) = item {
@@ -87,13 +96,11 @@ pub fn handle_rates(server: &mut Server) {
                     }
                 }
             }
-
             table.insert(next_id, json_value.as_str()).unwrap();
         }
         write_txn.commit().unwrap();
 
         crate::debug_println!("-> Rate [id={}] created: {}", next_id, json_value);
-
         res.status = 200;
         res.body =
             format!("{{\"ok\":true,\"id\":{},\"rate\":{}}}", next_id, json_value).into_bytes();
@@ -121,7 +128,7 @@ pub fn handle_rates(server: &mut Server) {
             }
         };
 
-        if let Err(message) = validate_rate(payload.price, payload.time) {
+        if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400;
             res.body = serde_json::json!({ "error": message })
                 .to_string()
@@ -133,8 +140,8 @@ pub fn handle_rates(server: &mut Server) {
         let rate = Rate {
             price: payload.price,
             time: payload.time,
+            max_users: payload.max_users,
         };
-
         let json_value = serde_json::to_string(&rate).unwrap();
         let db = get_db();
 
@@ -162,7 +169,6 @@ pub fn handle_rates(server: &mut Server) {
             payload.id,
             json_value
         );
-
         res.status = 200;
         res.body = format!(
             "{{\"ok\":true,\"id\":{},\"rate\":{}}}",
@@ -205,7 +211,6 @@ pub fn handle_rates(server: &mut Server) {
         write_txn.commit().unwrap();
 
         crate::debug_println!("-> Rate [id={}] deleted: {}", payload.id, deleted);
-
         res.status = 200;
         res.body = format!(
             "{{\"ok\":true,\"id\":{},\"deleted\":{}}}",

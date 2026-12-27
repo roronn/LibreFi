@@ -258,7 +258,7 @@ function Voucher({
                     <div className="flex flex-col gap-3">
                         {lastVoucher && lastVoucher.length === 6 && (
                             <div className="rounded-md border p-3 text-sm">
-                                <p className="font-medium">{lastVoucher.length === 7 ? "Your coin recovery code" : "Your last voucher"}</p>
+                                <p className="font-medium">Your last voucher</p>
                                 <p className="mt-1 break-all font-mono text-lg">{lastVoucher}</p>
 
                                 {isCheckingRecovery && (

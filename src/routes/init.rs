@@ -18,6 +18,66 @@ pub fn init(server: &mut Server) {
         let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
         handle_init(req, res, device_mac);
     });
+    server.get("/api/session/status", |req, res| {
+        handle_session_status(req, res);
+    });
+}
+
+fn handle_session_status(
+    req: &crate::network::server::Request,
+    res: &mut crate::network::server::Response,
+) {
+    // This endpoint settles and reports the authenticated session without
+    // marking the customer connected or recording new Wi-Fi activity.
+    let supplied_token = req
+        .query
+        .split('&')
+        .filter_map(|part| {
+            let (key, value) = part.split_once('=')?;
+            (key == "browser_token").then_some(value)
+        })
+        .next()
+        .filter(|token| token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
+    let Some(browser_token) = supplied_token else {
+        json_error(400, "A valid browser token is required", res);
+        return;
+    };
+
+    let session_id = match find_session_by_browser_token(browser_token) {
+        Ok(Some(id)) => id,
+        Ok(None) => {
+            json_error(404, "Customer session not found", res);
+            return;
+        }
+        Err(_) => {
+            json_error(500, "Could not look up customer session", res);
+            return;
+        }
+    };
+
+    let now = current_timestamp();
+    let session = match settle_and_get_session(&session_id, now) {
+        Ok(Some(session)) => session,
+        Ok(None) => {
+            json_error(404, "Customer session not found", res);
+            return;
+        }
+        Err(_) => {
+            json_error(500, "Could not update customer session", res);
+            return;
+        }
+    };
+
+    let response = serde_json::json!({
+        "remaining_seconds": session.remaining_seconds,
+        "paused": session.paused,
+        "status": session.status(now),
+        "now": now
+    });
+    res.status = 200;
+    res.body = response.to_string().into_bytes();
+    res.content_type = "application/json".to_string();
 }
 
 fn handle_init(
@@ -587,4 +647,41 @@ mod tests {
 
         assert_eq!(res.status, 409);
     }
+    #[test]
+    fn session_status_sync_does_not_mark_customer_connected_or_record_activity() {
+        init_test_db_once();
+
+        let browser_token = generate_browser_token().unwrap();
+        let session_id = create_test_session(3_600, &browser_token);
+        let before = crate::utils::db::get_session(&session_id)
+            .unwrap()
+            .unwrap();
+
+        let req = request(&format!("browser_token={browser_token}"));
+        let mut res = response();
+        handle_session_status(&req, &mut res);
+
+        assert_eq!(res.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert!(body["remaining_seconds"].as_u64().is_some());
+        assert_eq!(body["paused"], before.paused);
+
+        let after = crate::utils::db::get_session(&session_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.wifi_connected, before.wifi_connected);
+        assert_eq!(after.disconnected_at, before.disconnected_at);
+    }
+
+    #[test]
+    fn session_status_rejects_missing_or_invalid_browser_token() {
+        init_test_db_once();
+
+        let req = request("browser_token=invalid");
+        let mut res = response();
+        handle_session_status(&req, &mut res);
+
+        assert_eq!(res.status, 400);
+    }
+
 }

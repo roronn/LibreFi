@@ -9,7 +9,7 @@ fn default_max_users() -> u64 { 1 }
 #[derive(Deserialize)]
 struct CreateRatePayload { price: f64, time: u32, #[serde(default = "default_max_users")] max_users: u64 }
 #[derive(Deserialize)]
-struct UpdateRatePayload { id: u32, price: f64, time: u32, max_users: u64 }
+struct UpdateRatePayload { id: u32, price: f64, time: u32, #[serde(default = "default_max_users")] max_users: u64 }
 #[derive(Deserialize)]
 struct DeleteRatePayload { id: u32 }
 
@@ -28,7 +28,7 @@ pub fn handle_rates(server: &mut Server) {
         };
         let payload: CreateRatePayload = match serde_json::from_str(&json) {
             Ok(p) => p,
-            Err(e) => { res.status = 400; res.body = format!("{{\\"error\\":\\"Invalid rate payload: {}\\"}}", e).into_bytes(); res.content_type = String::from("application/json"); return; }
+            Err(e) => { res.status = 400; res.body = format!("{{\"error\":\"Invalid rate payload: {}\"}}", e).into_bytes(); res.content_type = String::from("application/json"); return; }
         };
         if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400; res.body = serde_json::json!({ "error": message }).to_string().into_bytes(); res.content_type = String::from("application/json"); return;
@@ -45,7 +45,7 @@ pub fn handle_rates(server: &mut Server) {
         }
         write_txn.commit().unwrap();
         crate::debug_println!("-> Rate [id={}] created: {}", next_id, json_value);
-        res.status = 200; res.body = format!("{{\\"ok\\":true,\\"id\\":{},\\"rate\\":{}}}", next_id, json_value).into_bytes(); res.content_type = String::from("application/json");
+        res.status = 200; res.body = format!("{{\"ok\":true,\"id\":{},\"rate\":{}}}", next_id, json_value).into_bytes(); res.content_type = String::from("application/json");
     });
 
     server.put("/api/admin/rates", |req, res| {
@@ -55,7 +55,7 @@ pub fn handle_rates(server: &mut Server) {
         };
         let payload: UpdateRatePayload = match serde_json::from_str(&json) {
             Ok(p) => p,
-            Err(e) => { res.status = 400; res.body = format!("{{\\"error\\":\\"Invalid rate payload: {}\\"}}", e).into_bytes(); res.content_type = String::from("application/json"); return; }
+            Err(e) => { res.status = 400; res.body = format!("{{\"error\":\"Invalid rate payload: {}\"}}", e).into_bytes(); res.content_type = String::from("application/json"); return; }
         };
         if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400; res.body = serde_json::json!({ "error": message }).to_string().into_bytes(); res.content_type = String::from("application/json"); return;
@@ -67,14 +67,14 @@ pub fn handle_rates(server: &mut Server) {
             let check_txn = db.begin_read().unwrap();
             let table = check_txn.open_table(RATES_TABLE).unwrap();
             if table.get(payload.id).unwrap().is_none() {
-                res.status = 404; res.body = format!("{{\\"error\\":\\"Rate id {} not found\\"}}", payload.id).into_bytes(); res.content_type = String::from("application/json"); return;
+                res.status = 404; res.body = format!("{{\"error\":\"Rate id {} not found\"}}", payload.id).into_bytes(); res.content_type = String::from("application/json"); return;
             }
         }
         let write_txn = db.begin_write().unwrap();
         { let mut table = write_txn.open_table(RATES_TABLE).unwrap(); table.insert(payload.id, json_value.as_str()).unwrap(); }
         write_txn.commit().unwrap();
         crate::debug_println!("-> Rate [id={}] upserted via PUT: {}", payload.id, json_value);
-        res.status = 200; res.body = format!("{{\\"ok\\":true,\\"id\\":{},\\"rate\\":{}}}", payload.id, json_value).into_bytes(); res.content_type = String::from("application/json");
+        res.status = 200; res.body = format!("{{\"ok\":true,\"id\":{},\"rate\":{}}}", payload.id, json_value).into_bytes(); res.content_type = String::from("application/json");
     });
 
     server.delete("/api/admin/rates", |req, res| {
@@ -84,7 +84,7 @@ pub fn handle_rates(server: &mut Server) {
         };
         let payload: DeleteRatePayload = match serde_json::from_str(&json) {
             Ok(p) => p,
-            Err(e) => { res.status = 400; res.body = format!("{{\\"error\\":\\"Invalid delete payload: {}\\"}}", e).into_bytes(); res.content_type = String::from("application/json"); return; }
+            Err(e) => { res.status = 400; res.body = format!("{{\"error\":\"Invalid delete payload: {}\"}}", e).into_bytes(); res.content_type = String::from("application/json"); return; }
         };
         let db = get_db();
         let write_txn = db.begin_write().unwrap();
@@ -92,6 +92,6 @@ pub fn handle_rates(server: &mut Server) {
         { let mut table = write_txn.open_table(RATES_TABLE).unwrap(); if table.remove(payload.id).unwrap().is_some() { deleted = true; } }
         write_txn.commit().unwrap();
         crate::debug_println!("-> Rate [id={}] deleted: {}", payload.id, deleted);
-        res.status = 200; res.body = format!("{{\\"ok\\":true,\\"id\\":{},\\"deleted\\":{}}}", payload.id, deleted).into_bytes(); res.content_type = String::from("application/json");
+        res.status = 200; res.body = format!("{{\"ok\":true,\"id\":{},\"deleted\":{}}}", payload.id, deleted).into_bytes(); res.content_type = String::from("application/json");
     });
 }

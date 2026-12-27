@@ -3236,10 +3236,10 @@ pub struct Voucher {
 /// Redeem a voucher once, or recover the session linked to an already-used voucher.
 /// Voucher crediting and voucher association are committed in one transaction.
 /// Redeem an unused voucher for the session authenticated by its browser token,
-/// or recover an active session with its original used voucher after the
-/// seven-minute disconnect grace period, with a matching original device
-/// association required for used-voucher recovery. MAC addresses are supporting
-/// evidence only and are never sufficient without the original voucher.
+/// or recover an existing session with its current used voucher while the session
+/// still has credit. Recovery is allowed immediately after disconnection; the
+/// seven-minute grace period limits disconnected-time credit consumption only.
+/// A matching original device association is required for used-voucher recovery.
 pub fn redeem_voucher_for_customer_session(
     code: &str,
     browser_token: Option<&str>,
@@ -3372,25 +3372,22 @@ pub fn redeem_voucher_for_customer_session(
         }
 
         session.settle(now);
-        if session.expired_at.is_some() {
+        if session.expired_at.is_some() || session.remaining_seconds == 0 {
             return Err("Voucher session expired".to_string());
         }
 
-        let disconnected_at = session
-            .disconnected_at
-            .ok_or_else(|| "Voucher recovery is not yet eligible".to_string())?;
-        if session.wifi_connected
-            || now.saturating_sub(disconnected_at) < configured_wifi_grace_seconds()
-        {
-            return Err(
-                "Voucher recovery is available after the configured Wi-Fi disconnect grace period"
-                    .to_string(),
-            );
+        if session.wifi_connected || session.disconnected_at.is_none() {
+            return Err("Voucher recovery requires a disconnected session".to_string());
         }
+
+        // Recovery reconnects the existing session. Settle first so only
+        // disconnected time within the configured grace period is consumed,
+        // then clear the old disconnect timestamp and resume its countdown.
+        session.set_wifi_connected(true, now);
 
         // Preserve existing browser tokens and registered device keys.
         // They identify this customer device and allow repeated recovery with
-        // the same original seven-character code.
+        // the same original recovery code after a future disconnect.
 
         // Keep the credential used for this recovery as the session's
         // displayed recovery voucher, including for sessions created before
@@ -3957,45 +3954,10 @@ mod session_logic_tests {
             assert_eq!(customer.active_session_id, "test-voucher-session");
         }
 
-        // 4. Recovering a used voucher must not credit its time again.
+        // 4. Recovering a used retail voucher is allowed immediately after
+        // disconnection, consumes no additional credit, and reconnects the
+        // existing session so its countdown resumes.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
-        assert!(
-            redeem_voucher_for_customer_session(
-                "TESTVOUCHER1",
-                None,
-                Some(voucher_test_mac.as_str())
-            )
-            .is_err(),
-            "A used voucher must not transfer during the seven-minute grace period"
-        );
-        {
-            let write_txn = get_db().begin_write().unwrap();
-            {
-                let mut sessions = write_txn.open_table(SESSIONS_TABLE).unwrap();
-                let mut session: Session = serde_json::from_str(
-                    sessions
-                        .get("test-voucher-session")
-                        .unwrap()
-                        .unwrap()
-                        .value(),
-                )
-                .unwrap();
-                session.disconnected_at =
-                    Some(current_timestamp().saturating_sub(WIFI_GRACE_SECONDS + 1));
-                let session_json = serde_json::to_string(&session).unwrap();
-                sessions
-                    .insert("test-voucher-session", session_json.as_str())
-                    .unwrap();
-            }
-            write_txn.commit().unwrap();
-        }
-
-        assert!(
-            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some("02:00:00:00:00:12"),)
-                .is_err(),
-            "A different device MAC must not recover the used voucher"
-        );
-
         let (recovered_id, recovered_session, credited_again, recovery_token) =
             redeem_voucher_for_customer_session(
                 "TESTVOUCHER1",
@@ -4007,6 +3969,8 @@ mod session_logic_tests {
         assert_eq!(recovered_id, "test-voucher-session");
         assert_eq!(recovered_session.remaining_seconds, 500);
         assert!(!credited_again);
+        assert!(recovered_session.wifi_connected);
+        assert!(recovered_session.disconnected_at.is_none());
         let recovery_token = recovery_token.expect("MAC-based recovery must issue a browser token");
         assert_eq!(
             find_session_by_browser_token(&recovery_token).unwrap(),
@@ -4017,6 +3981,26 @@ mod session_logic_tests {
             Some("test-voucher-session".to_string()),
             "Recovery must preserve the previous browser token for repeated same-device recovery"
         );
+
+        // The same recovery code remains reusable after a subsequent
+        // disconnect from the same registered device.
+        set_session_wifi_connected("test-voucher-session", false).unwrap();
+        assert!(
+            redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some("02:00:00:00:00:12"),)
+                .is_err(),
+            "A different device MAC must not recover the used voucher"
+        );
+        let (repeated_id, repeated_session, repeated_credited, _) =
+            redeem_voucher_for_customer_session(
+                "TESTVOUCHER1",
+                None,
+                Some(voucher_test_mac.as_str()),
+            )
+            .unwrap();
+        assert_eq!(repeated_id, "test-voucher-session");
+        assert_eq!(repeated_session.remaining_seconds, 500);
+        assert!(!repeated_credited);
+        assert!(repeated_session.wifi_connected);
 
         // A later coin payment must replace the redeemed retail voucher with
         // the session's coin-generated recovery voucher.
@@ -4038,6 +4022,43 @@ mod session_logic_tests {
             .clone()
             .expect("Voucher-to-coin payment must issue a coin recovery voucher");
         assert_ne!(coin_recovery_code, "TESTVOUCHER1");
+
+        // The current coin recovery code is also usable immediately after
+        // disconnection, restores only the remaining balance, reconnects the
+        // existing session, and remains reusable after another disconnect.
+        set_session_wifi_connected("test-voucher-session", false).unwrap();
+        let (_, recovered_coin_session, coin_credited, returned_token) =
+            redeem_voucher_for_customer_session(
+                coin_recovery_code.as_str(),
+                Some(&voucher_browser_token),
+                Some(voucher_test_mac.as_str()),
+            )
+            .unwrap();
+        assert!(!coin_credited);
+        assert!(recovered_coin_session.wifi_connected);
+        assert!(recovered_coin_session.disconnected_at.is_none());
+        assert!(recovered_coin_session.remaining_seconds > 0);
+        assert_eq!(
+            recovered_coin_session.recovery_voucher_code.as_deref(),
+            Some(coin_recovery_code.as_str())
+        );
+        assert_eq!(returned_token.as_deref(), Some(voucher_browser_token.as_str()));
+
+        set_session_wifi_connected("test-voucher-session", false).unwrap();
+        let (_, repeated_coin_recovery, repeated_coin_credited, _) =
+            redeem_voucher_for_customer_session(
+                coin_recovery_code.as_str(),
+                Some(&voucher_browser_token),
+                Some(voucher_test_mac.as_str()),
+            )
+            .unwrap();
+        assert!(!repeated_coin_credited);
+        assert!(repeated_coin_recovery.wifi_connected);
+        assert_eq!(
+            repeated_coin_recovery.recovery_voucher_code.as_deref(),
+            Some(coin_recovery_code.as_str())
+        );
+
         assert!(
             redeem_voucher_for_customer_session(
                 "TESTVOUCHER1",

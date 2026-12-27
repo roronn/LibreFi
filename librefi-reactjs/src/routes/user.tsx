@@ -171,14 +171,13 @@ function User() {
             controller = new AbortController();
 
             try {
-                const response = await fetch(
-                    `/api/session/status?browser_token=${encodeURIComponent(browserToken)}`,
-                    {
-                        method: "GET",
-                        cache: "no-store",
-                        signal: controller.signal
-                    }
-                );
+                const response = await fetch("/api/session/status", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    cache: "no-store",
+                    body: JSON.stringify({ browser_token: browserToken }),
+                    signal: controller.signal
+                });
 
                 if (!response.ok) return;
 

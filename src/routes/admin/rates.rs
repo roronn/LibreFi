@@ -1,5 +1,5 @@
 use crate::network::server::Server;
-use crate::utils::db::{get_db, Rate, RATES_TABLE};
+use crate::utils::db::{RATES_TABLE, Rate, get_db};
 use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
 
@@ -68,7 +68,9 @@ pub fn handle_rates(server: &mut Server) {
 
         if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400;
-            res.body = serde_json::json!({ "error": message }).to_string().into_bytes();
+            res.body = serde_json::json!({ "error": message })
+                .to_string()
+                .into_bytes();
             res.content_type = String::from("application/json");
             return;
         }
@@ -128,7 +130,9 @@ pub fn handle_rates(server: &mut Server) {
 
         if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400;
-            res.body = serde_json::json!({ "error": message }).to_string().into_bytes();
+            res.body = serde_json::json!({ "error": message })
+                .to_string()
+                .into_bytes();
             res.content_type = String::from("application/json");
             return;
         }
@@ -189,8 +193,7 @@ pub fn handle_rates(server: &mut Server) {
             Ok(p) => p,
             Err(e) => {
                 res.status = 400;
-                res.body =
-                    format!("{{\"error\":\"Invalid delete payload: {}\"}}", e).into_bytes();
+                res.body = format!("{{\"error\":\"Invalid delete payload: {}\"}}", e).into_bytes();
                 res.content_type = String::from("application/json");
                 return;
             }

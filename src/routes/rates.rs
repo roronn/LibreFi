@@ -1,5 +1,7 @@
 use crate::network::server::Server;
-use crate::utils::db::{RATES_TABLE, credit_validity_enabled, credit_validity_multiplier_tenths, get_db};
+use crate::utils::db::{
+    RATES_TABLE, credit_validity_enabled, credit_validity_multiplier_tenths, get_db,
+};
 use redb::{ReadableDatabase, ReadableTable};
 
 pub fn rates(server: &mut Server) {
@@ -11,8 +13,11 @@ pub fn rates(server: &mut Server) {
         for item in table.iter().unwrap() {
             let (key, value) = item.unwrap();
             let id = key.value();
-            let mut rate: serde_json::Value = serde_json::from_str(value.value()).unwrap_or(serde_json::Value::Null);
-            if let Some(object) = rate.as_object_mut() { object.entry("max_users").or_insert(serde_json::json!(1)); }
+            let mut rate: serde_json::Value =
+                serde_json::from_str(value.value()).unwrap_or(serde_json::Value::Null);
+            if let Some(object) = rate.as_object_mut() {
+                object.entry("max_users").or_insert(serde_json::json!(1));
+            }
             rows.push(serde_json::json!({ "id": id, "rate": rate }));
         }
         res.status = 200;
@@ -20,7 +25,9 @@ pub fn rates(server: &mut Server) {
             "count": rows.len(), "rows": rows,
             "credit_validity_enabled": credit_validity_enabled(),
             "credit_validity_multiplier_tenths": credit_validity_multiplier_tenths()
-        }).to_string().into_bytes();
+        })
+        .to_string()
+        .into_bytes();
         res.content_type = String::from("application/json");
     });
 }

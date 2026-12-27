@@ -6,7 +6,7 @@ Android captive-portal WebViews now run the same customer session initialization
 
 The captive-portal page displays the session countdown, coin insertion, voucher recovery, pause, rates, and other customer controls. It does not automatically redirect customers away from the sign-in window.
 
-An optional **OPEN IN BROWSER** action remains available at the bottom of the Android WebView page. It opens `http://10.0.0.1` in the phone's regular browser. Customers choose whether to use this fallback.
+The customer page stays inside Android's Wi-Fi sign-in window. LibreFi does not show an **OPEN IN BROWSER** action and does not initiate an external-browser handoff. Customers can still open the portal manually in a regular browser if they choose to do so.
 
 ## Server-authoritative countdown synchronization
 
@@ -39,7 +39,7 @@ The separate authenticated device socket at `/ws/vendo` is unchanged. Vendo auth
 2. Open `http://10.0.0.1` in the regular browser on the same phone and compare the remaining time. Both pages should represent the same session balance.
 3. Leave both pages open for at least 20 seconds. Their displayed countdowns should resynchronize with the server.
 4. Background and reopen the Android captive-portal window. Confirm the page refreshes its session status.
-5. Use **OPEN IN BROWSER** and confirm it opens `http://10.0.0.1` without requiring an automatic redirect.
+5. Confirm there is no LibreFi browser-handoff button or automatic external-browser redirect.
 6. During an active coin-insertion window, briefly interrupt the customer browser connection and restore it. Confirm the dialog reconnects to the existing reservation and the original 30-second deadline is not reset.
 7. Confirm that closing the coin dialog still sends the existing `DONE` message and ends the reservation normally.
 8. Confirm that the independent `/ws/vendo` connection and coin-payment sequence continue to work.

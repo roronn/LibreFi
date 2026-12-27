@@ -224,21 +224,9 @@ uci add_list dhcp.@dnsmasq[0].server='1.1.1.1'
 uci add_list dhcp.@dnsmasq[0].server='8.8.8.8'
 uci -q delete dhcp.@dnsmasq[0].address || true
 
-# Keep Android connectivity-check hostnames on their public DNS records.
-# Unauthenticated HTTP probes are still intercepted by the captive-portal firewall rules.
-for host in \
-    clients1.google.com clients3.google.com clients4.google.com \
-    play.googleapis.com developers.google.cn g.cn \
-    captive.apple.com www.apple.com www.appleiphonecell.com \
-    www.airport.us www.itools.info www.ibook.info www.thinkdifferent.us \
-    msftconnecttest.com www.msftconnecttest.com ipv6.msftconnecttest.com \
-    www.msftncsi.com ipv6.msftncsi.com detectportal.firefox.com \
-    connect.rom.miui.com connectivitycheck.platform.hicloud.com \
-    connectivitycheck.oppomobile.com wifi.vivo.com.cn \
-    conn1.samsung.com conn2.samsung.com
-do
-    uci add_list "dhcp.@dnsmasq[0].address=/$host/$CUSTOMER_IP"
-done
+# Do not override OS connectivity-check hostnames in DNS.
+# Keep their public DNS answers; unauthenticated HTTP probes are intercepted
+# by the captive-portal firewall rules instead.
 
 # Management DHCP.
 uci set dhcp.lan='dhcp'

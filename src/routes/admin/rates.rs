@@ -9,6 +9,8 @@ use super::auth::parse_admin_payload;
 struct CreateRatePayload {
     price: f64,
     time: u32,
+    #[serde(default = "default_rate_max_users")]
+    max_users: u8,
 }
 
 #[derive(Deserialize)]
@@ -16,6 +18,8 @@ struct UpdateRatePayload {
     id: u32,
     price: f64,
     time: u32,
+    #[serde(default = "default_rate_max_users")]
+    max_users: u8,
 }
 
 #[derive(Deserialize)]
@@ -23,13 +27,21 @@ struct DeleteRatePayload {
     id: u32,
 }
 
-fn validate_rate(price: f64, time: u32) -> Result<(), &'static str> {
+fn default_rate_max_users() -> u8 {
+    1
+}
+
+fn validate_rate(price: f64, time: u32, max_users: u8) -> Result<(), &'static str> {
     if !price.is_finite() || price <= 0.0 {
         return Err("Rate price must be a finite number greater than zero");
     }
 
     if time == 0 {
         return Err("Rate time must be greater than zero");
+    }
+
+    if !(1..=3).contains(&max_users) {
+        return Err("Maximum users must be between 1 and 3");
     }
 
     Ok(())
@@ -56,7 +68,7 @@ pub fn handle_rates(server: &mut Server) {
             }
         };
 
-        if let Err(message) = validate_rate(payload.price, payload.time) {
+        if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400;
             res.body = serde_json::json!({ "error": message })
                 .to_string()
@@ -68,6 +80,7 @@ pub fn handle_rates(server: &mut Server) {
         let rate = Rate {
             price: payload.price,
             time: payload.time,
+            max_users: payload.max_users,
         };
 
         let json_value = serde_json::to_string(&rate).unwrap();
@@ -121,7 +134,7 @@ pub fn handle_rates(server: &mut Server) {
             }
         };
 
-        if let Err(message) = validate_rate(payload.price, payload.time) {
+        if let Err(message) = validate_rate(payload.price, payload.time, payload.max_users) {
             res.status = 400;
             res.body = serde_json::json!({ "error": message })
                 .to_string()
@@ -133,6 +146,7 @@ pub fn handle_rates(server: &mut Server) {
         let rate = Rate {
             price: payload.price,
             time: payload.time,
+            max_users: payload.max_users,
         };
 
         let json_value = serde_json::to_string(&rate).unwrap();

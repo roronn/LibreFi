@@ -59,6 +59,26 @@ pub fn handle_users(server: &mut Server) {
             }
         };
 
+        match crate::utils::db::mark_vendo_reservation_closing_for_session(&payload.session_id) {
+            Ok(true) => {
+                res.status = 409;
+                res.body = serde_json::json!({
+                    "ok": false,
+                    "pending_payment_drain": true,
+                    "error": "The vendo is closing this reservation and syncing accepted coins. Retry deletion after the vendo confirms the payment queue is empty."
+                }).to_string().into_bytes();
+                res.content_type = "application/json".to_string();
+                return;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                res.status = 500;
+                res.body = serde_json::json!({"ok": false, "error": error}).to_string().into_bytes();
+                res.content_type = "application/json".to_string();
+                return;
+            }
+        }
+
         match crate::utils::db::delete_customer_session(&payload.session_id) {
             Ok(()) => {
                 res.status = 200;

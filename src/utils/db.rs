@@ -1,3 +1,4 @@
+use crate::utils::vendo_network::VENDO_SUBNET_OCTETS;
 use rand::RngCore;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -166,6 +167,8 @@ pub struct Session {
     pub ip: String,
     pub remaining_seconds: u64,
     pub last_accounted_at: u64,
+    #[serde(default)]
+    pub last_activity_at: u64,
     pub paused: bool,
     pub pause_attempts: u8,
     pub pause_day: u32,
@@ -190,6 +193,7 @@ impl Session {
             ip,
             remaining_seconds: 0,
             last_accounted_at: now,
+            last_activity_at: now,
             paused: false,
             pause_attempts: 0,
             pause_day: (now / 86400) as u32,
@@ -207,6 +211,7 @@ impl Session {
         if seconds == 0 {
             return;
         }
+        self.last_activity_at = now;
         // Account for time elapsed on existing credits before adding this one.
         // Otherwise resetting last_accounted_at below can give the session free time.
         self.settle(now);
@@ -307,6 +312,7 @@ impl Session {
         self.settle(now);
 
         if connected {
+            self.last_activity_at = now;
             self.wifi_connected = true;
             self.disconnected_at = None;
             self.last_accounted_at = now;
@@ -319,6 +325,7 @@ impl Session {
 
     pub fn set_paused(&mut self, paused: bool, now: u64) {
         self.settle(now);
+        self.last_activity_at = now;
         self.paused = paused;
         self.last_accounted_at = now;
     }
@@ -1517,7 +1524,7 @@ fn validate_vendo_ip_range(range: &VendoIpRange) -> Result<(u32, u32), String> {
         .map_err(|_| "Vendo IP range end must be a valid IPv4 address".to_string())?;
     let start_octets = start.octets();
     let end_octets = end.octets();
-    if start_octets[..3] != end_octets[..3] || start_octets[..3] != [10, 40, 0] {
+    if start_octets[..3] != end_octets[..3] || start_octets[..3] != VENDO_SUBNET_OCTETS {
         return Err("Vendo IP range must stay within the Vendo subnet 10.40.0.0/24".to_string());
     }
     let start_num = u32::from(start);
@@ -1771,6 +1778,44 @@ pub fn mark_vendo_reservation_closing_for_session(session_id: &str) -> Result<bo
     Ok(!matching.is_empty())
 }
 
+/// Mark a vendo's active reservation as closing so the acceptor shuts down
+/// and the firmware can drain durable pending payments before deletion.
+pub fn mark_vendo_reservation_closing(vendo_id: &str) -> Result<bool, String> {
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let existing_reservation = {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        reservations
+            .get(vendo_id)
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+
+    let Some(existing_reservation) = existing_reservation else {
+        write_txn.commit().map_err(|error| error.to_string())?;
+        return Ok(false);
+    };
+
+    let mut reservation: VendoReservation =
+        serde_json::from_str(&existing_reservation).map_err(|error| error.to_string())?;
+    reservation.closing = true;
+    let encoded = serde_json::to_string(&reservation).map_err(|error| error.to_string())?;
+
+    {
+        let mut reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        reservations
+            .insert(vendo_id, encoded.as_str())
+            .map_err(|error| error.to_string())?;
+    }
+
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 /// Release only the matching closing reservation after the device confirms
 /// that every durable payment event for that reservation has been acknowledged.
 pub fn complete_vendo_reservation_drain(vendo_id: &str, session_id: &str) -> Result<bool, String> {
@@ -1963,6 +2008,20 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
         }
     }
 
+    {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for entry in reservations.iter().map_err(|error| error.to_string())? {
+            let (_, value) = entry.map_err(|error| error.to_string())?;
+            let reservation: VendoReservation =
+                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            if reservation.session_id == session_id {
+                return Err("Customer session has a pending vendo payment drain; retry deletion after the vendo confirms RESERVATION_DRAINED".to_string());
+            }
+        }
+    }
+
     crate::utils::customer_identity::revoke_customer_credentials_in_transaction(
         &write_txn, session_id,
     )?;
@@ -2081,6 +2140,18 @@ pub fn delete_vendo(vendo_id: &str) -> Result<(), String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
 
+    {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        if reservations
+            .get(vendo_id)
+            .map_err(|error| error.to_string())?
+            .is_some()
+        {
+            return Err("Vendo has a pending payment drain; retry deletion after the vendo confirms RESERVATION_DRAINED".to_string());
+        }
+    }
     {
         let mut vendos = write_txn
             .open_table(VENDOS_TABLE)
@@ -2361,6 +2432,11 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
         }
     };
 
+    // One-time migration for records created before last_activity_at existed.
+    // Do not refresh this value on subsequent status polls.
+    if session.last_activity_at == 0 {
+        session.last_activity_at = now;
+    }
     session.settle(now);
 
     let session_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;

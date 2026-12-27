@@ -101,7 +101,15 @@ fn cleanup_stale_customer_sessions_with_db(
                 let (key, value) = entry.map_err(|e| e.to_string())?;
                 let session: Session =
                     serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                let inactive_for_four_months = session.last_accounted_at <= cutoff;
+                // Older records deserialize with last_activity_at = 0. Fall back
+                // to their accounting timestamp until their first status lookup
+                // performs the one-time migration.
+                let last_activity_at = if session.last_activity_at == 0 {
+                    session.last_accounted_at
+                } else {
+                    session.last_activity_at
+                };
+                let inactive_for_four_months = last_activity_at <= cutoff;
                 let connected_and_running = session.wifi_connected && !session.paused;
                 let recovery_protected = recovery_protected_session_ids.contains(key.value());
                 Ok(
@@ -392,7 +400,8 @@ mod tests {
         let now = USED_SESSION_RETENTION_SECONDS * 2 + 100;
         let stale_session = |name: &str| {
             let mut session = Session::new(name.to_string(), "127.0.0.1".to_string(), 1);
-            session.last_accounted_at = 1;
+            session.last_accounted_at = now;
+            session.last_activity_at = 1;
             session.paused = true;
             session.wifi_connected = false;
             session
@@ -400,11 +409,15 @@ mod tests {
 
         let legacy_session = stale_session("Legacy recovery customer");
         let old_session = stale_session("Old voucher customer");
-        let retained_session = Session::new(
+        let mut retained_session = Session::new(
             "Recovery customer with old sales data".to_string(),
             "127.0.0.1".to_string(),
             now,
         );
+        // Recent meaningful activity protects the session even if accounting
+        // timestamps are changed by repeated status polling.
+        retained_session.last_accounted_at = now.saturating_add(USED_SESSION_RETENTION_SECONDS);
+        retained_session.last_activity_at = now;
         let legacy_voucher = Voucher {
             code: "legacy1".to_string(),
             price: 25.0,

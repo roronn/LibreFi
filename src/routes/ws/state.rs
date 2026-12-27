@@ -36,6 +36,16 @@ pub fn unregister_customer_connection(session_id: &str, connection_id: u64) -> b
     false
 }
 
+/// Returns whether a customer explicitly opened the coin-insertion flow
+/// and its authenticated WebSocket is still connected for this session.
+pub fn is_customer_session_connected(session_id: &str) -> bool {
+    CUSTOMER_CONNECTIONS
+        .lock()
+        .unwrap()
+        .get(session_id)
+        .is_some_and(|session_connections| !session_connections.is_empty())
+}
+
 /// Sends a payment/session event to every connected tab for this session.
 pub fn notify_customer_session(session_id: &str, message: serde_json::Value) {
     let mut connections = CUSTOMER_CONNECTIONS.lock().unwrap();
@@ -245,5 +255,31 @@ mod vendo_connection_tests {
         let deleted = mutate_vendo_connection(&vendo_id, || Ok::<(), &str>(()));
         assert_eq!(deleted, Ok(()));
         assert!(!is_vendo_online(&vendo_id));
+    }
+}
+
+#[cfg(test)]
+mod customer_connection_tests {
+    use super::{
+        NEXT_CUSTOMER_CONNECTION_ID, is_customer_session_connected, register_customer_connection,
+        unregister_customer_connection,
+    };
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn coin_acceptor_authorization_requires_a_live_customer_connection() {
+        let session_id = format!(
+            "test-customer-coin-flow-{}",
+            NEXT_CUSTOMER_CONNECTION_ID.load(Ordering::Relaxed)
+        );
+        assert!(!is_customer_session_connected(&session_id));
+
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (connection_id, first) = register_customer_connection(&session_id, sender);
+        assert!(first);
+        assert!(is_customer_session_connected(&session_id));
+
+        assert!(unregister_customer_connection(&session_id, connection_id));
+        assert!(!is_customer_session_connected(&session_id));
     }
 }

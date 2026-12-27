@@ -1,3 +1,4 @@
+use crate::utils::vendo_network::VENDO_SUBNET_OCTETS;
 use rand::RngCore;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
@@ -1782,30 +1783,35 @@ pub fn mark_vendo_reservation_closing_for_session(session_id: &str) -> Result<bo
 pub fn mark_vendo_reservation_closing(vendo_id: &str) -> Result<bool, String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
-    let mut reservations = write_txn
-        .open_table(VENDO_RESERVATIONS_TABLE)
-        .map_err(|error| error.to_string())?;
-
-    let mut reservation = match reservations
-        .get(vendo_id)
-        .map_err(|error| error.to_string())?
-    {
-        Some(value) => serde_json::from_str::<VendoReservation>(value.value())
-            .map_err(|error| error.to_string())?,
-        None => {
-            drop(reservations);
-            write_txn.commit().map_err(|error| error.to_string())?;
-            return Ok(false);
-        }
+    let existing_reservation = {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        reservations
+            .get(vendo_id)
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
     };
 
+    let Some(existing_reservation) = existing_reservation else {
+        write_txn.commit().map_err(|error| error.to_string())?;
+        return Ok(false);
+    };
+
+    let mut reservation: VendoReservation =
+        serde_json::from_str(&existing_reservation).map_err(|error| error.to_string())?;
     reservation.closing = true;
     let encoded = serde_json::to_string(&reservation).map_err(|error| error.to_string())?;
-    reservations
-        .insert(vendo_id, encoded.as_str())
-        .map_err(|error| error.to_string())?;
 
-    drop(reservations);
+    {
+        let mut reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        reservations
+            .insert(vendo_id, encoded.as_str())
+            .map_err(|error| error.to_string())?;
+    }
+
     write_txn.commit().map_err(|error| error.to_string())?;
     Ok(true)
 }

@@ -22,25 +22,6 @@ import {
 } from "#lib/customerIdentity";
 
 function User() {
-    // Android's captive-portal sign-in window runs in a WebView with separate
-    // browser storage. The server links it to the existing device session.
-    const isAndroidWebView =
-        /Android/i.test(navigator.userAgent) && /\bwv\b/i.test(navigator.userAgent);
-
-    useEffect(() => {
-        if (!isAndroidWebView) return;
-
-        // Automatically hand Android captive-portal WebViews to the phone's
-        // regular browser. The regular browser does not match this WebView UA.
-        const fallbackTimer = window.setTimeout(() => {
-            window.location.replace(
-                "intent://10.0.0.1/#Intent;scheme=http;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
-            );
-        }, 500);
-
-        return () => window.clearTimeout(fallbackTimer);
-    }, [isAndroidWebView]);
-
     const [user, setUser] = useState<UserType>();
     const userRef = useRef<UserType | undefined>(undefined);
     const [status, setStatus] = useState("--");

@@ -9,7 +9,7 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "../components/ui/popover";
-import { useCallback, useEffect, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import {
     Drawer,
     DrawerContent,
@@ -29,45 +29,99 @@ import type { RateType } from "../types/rates";
 import { formatSeconds } from "#lib/utils";
 import { toggleTheme } from "#lib/theme";
 
+type RatesResponse = {
+    rows: RateType[];
+    credit_validity_enabled: boolean;
+    credit_validity_multiplier_tenths: number;
+};
+
+function formatPrice(price: number) {
+    return new Intl.NumberFormat("en-PH", {
+        style: "currency",
+        currency: "PHP",
+        maximumFractionDigits: 2,
+    }).format(price);
+}
+
+function validitySeconds(rateSeconds: number, multiplierTenths: number) {
+    const multiplied = Math.ceil((rateSeconds * multiplierTenths) / 10);
+    return Math.max(multiplied, 86_400);
+}
+
 export function Price({ children }: { children: ReactElement }) {
-    const [rates, setRates] = useState<RateType[] | null>();
+    const [rates, setRates] = useState<RateType[] | null>(null);
+    const [validityEnabled, setValidityEnabled] = useState(false);
+    const [validityMultiplierTenths, setValidityMultiplierTenths] = useState(15);
+    const [loading, setLoading] = useState(false);
 
-    const getRates = useCallback(async () => {
-        const res = await fetch("/api/rates");
-        if (res.status === 200) {
-            const json = await res.json();
-            setRates(json.rows);
+    async function handleOpenChange(open: boolean) {
+        if (!open) return;
+
+        setLoading(true);
+        try {
+            const res = await fetch("/api/rates", { cache: "no-store" });
+            if (!res.ok) throw new Error("Unable to load current rates.");
+
+            const json: RatesResponse = await res.json();
+            setRates([...json.rows].sort((a, b) =>
+                a.rate.price - b.rate.price || a.id - b.id
+            ));
+            setValidityEnabled(Boolean(json.credit_validity_enabled));
+            setValidityMultiplierTenths(
+                Number.isFinite(json.credit_validity_multiplier_tenths)
+                    ? json.credit_validity_multiplier_tenths
+                    : 15
+            );
+        } catch {
+            // Keep the last successfully loaded table visible if a refresh fails.
+        } finally {
+            setLoading(false);
         }
-    }, []);
-
-    useEffect(() => {
-        getRates();
-    }, [getRates]);
+    }
 
     return (
-        <Drawer>
+        <Drawer onOpenChange={handleOpenChange}>
             <DrawerTrigger nativeButton={false} render={children}>
                 Open Rates
             </DrawerTrigger>
-            <DrawerContent className="flex items-center w-full p-6">
-                <div className="max-w-md min-w-xs w-full">
+            <DrawerContent className="flex items-center w-full p-4 sm:p-6">
+                <div className="max-w-md min-w-0 w-full">
                     <Table>
-                        <TableCaption>A list of rates.</TableCaption>
+                        <TableCaption>
+                            {loading ? "Refreshing rates..." : "Current rates and validity."}
+                        </TableCaption>
                         <TableHeader>
                             <TableRow>
-                                <TableHead className="text-foreground/20">ID</TableHead>
                                 <TableHead>Price</TableHead>
-                                <TableHead className="text-right">Time</TableHead>
+                                <TableHead>Time</TableHead>
+                                <TableHead>Validity</TableHead>
+                                <TableHead className="text-right">Max Users</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
-                            {rates && rates.map(r => (
+                            {rates?.map((r) => (
                                 <TableRow key={r.id}>
-                                    <TableCell className="font-medium text-foreground/20">{r.id}</TableCell>
-                                    <TableCell>{r.rate.price}</TableCell>
-                                    <TableCell className="text-right">{formatSeconds(r.rate.time)}</TableCell>
+                                    <TableCell className="font-medium">
+                                        {formatPrice(r.rate.price)}
+                                    </TableCell>
+                                    <TableCell>{formatSeconds(r.rate.time)}</TableCell>
+                                    <TableCell>
+                                        {validityEnabled
+                                            ? formatSeconds(validitySeconds(r.rate.time, validityMultiplierTenths))
+                                            : "∞"}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                        {r.rate.max_users ?? 1}
+                                    </TableCell>
                                 </TableRow>
                             ))}
+                            {!loading && rates?.length === 0 && (
+                                <TableRow>
+                                    <TableCell colSpan={4} className="text-center text-muted-foreground">
+                                        No rates available.
+                                    </TableCell>
+                                </TableRow>
+                            )}
                         </TableBody>
                     </Table>
                 </div>

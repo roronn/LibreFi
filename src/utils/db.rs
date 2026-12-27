@@ -1523,7 +1523,7 @@ fn validate_vendo_ip_range(range: &VendoIpRange) -> Result<(u32, u32), String> {
         .map_err(|_| "Vendo IP range end must be a valid IPv4 address".to_string())?;
     let start_octets = start.octets();
     let end_octets = end.octets();
-    if start_octets[..3] != end_octets[..3] || start_octets[..3] != [10, 40, 0] {
+    if start_octets[..3] != end_octets[..3] || start_octets[..3] != VENDO_SUBNET_OCTETS {
         return Err("Vendo IP range must stay within the Vendo subnet 10.40.0.0/24".to_string());
     }
     let start_num = u32::from(start);

@@ -12,7 +12,7 @@ An optional **OPEN IN BROWSER** action remains available at the bottom of the An
 
 The customer page initially receives `remaining_seconds` from `/api/init`. It then synchronizes against:
 
-- `GET /api/session/status?browser_token=<64-character-token>`
+- `POST /api/session/status with the browser token in its JSON body`
 
 The endpoint:
 - Authenticates the request using the session's browser token.

@@ -12,6 +12,7 @@ use std::net::SocketAddr;
 use tokio::time::{Duration, timeout};
 
 use crate::{
+    utils::customer_identity::refresh_customer_session_authorization,
     routes::ws::state::{
         is_current_vendo_connection, notify_customer_session, register_vendo_connection_with,
         unregister_vendo_connection, with_current_vendo_connection,
@@ -532,6 +533,18 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                         session: credited_session,
                         browser_token,
                     }) => {
+                        // A successful coin purchase extends the customer's
+                        // firewall authorization to match the newly credited time.
+                        // Payment credit is already committed; log authorization
+                        // failures without losing or rejecting the accepted payment.
+                        if let Err(error) =
+                            refresh_customer_session_authorization(&reservation.session_id)
+                        {
+                            crate::debug_eprintln!(
+                                "Could not refresh customer authorization after coin payment: {error}"
+                            );
+                        }
+
                         let mut customer_event = json!({
                             "type": "coin",
                             "value": payment.amount,

@@ -12,11 +12,11 @@ use std::net::SocketAddr;
 use tokio::time::{Duration, timeout};
 
 use crate::{
-    utils::customer_identity::refresh_customer_session_authorization,
     routes::ws::state::{
         is_current_vendo_connection, notify_customer_session, register_vendo_connection_with,
         unregister_vendo_connection, with_current_vendo_connection,
     },
+    utils::customer_identity::refresh_customer_session_authorization,
     utils::{
         crypto::{
             decrypt_payload, derive_vendo_session_key, encrypt_payload, generate_vendo_challenge,

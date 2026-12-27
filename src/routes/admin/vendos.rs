@@ -1,9 +1,9 @@
 use crate::network::server::Server;
 use crate::utils::db::{
     VendoCoinSettings, VendoIpRange, delete_vendo, get_vendo_auth_verifier,
-    get_vendo_coin_settings, list_vendos, register_vendo, rename_vendo, revoke_vendo_credential,
-    rotate_vendo_credential, set_vendo_coin_settings, set_vendo_coin_value_per_pulse,
-    mark_vendo_reservation_closing, set_vendo_enabled, set_vendo_network_identity,
+    get_vendo_coin_settings, list_vendos, mark_vendo_reservation_closing, register_vendo,
+    rename_vendo, revoke_vendo_credential, rotate_vendo_credential, set_vendo_coin_settings,
+    set_vendo_coin_value_per_pulse, set_vendo_enabled, set_vendo_network_identity,
     suggest_vendo_static_ip_in_range,
 };
 use serde::{Deserialize, Serialize};

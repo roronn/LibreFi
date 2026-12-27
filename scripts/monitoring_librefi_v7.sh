@@ -224,8 +224,9 @@ uci add_list dhcp.@dnsmasq[0].server='1.1.1.1'
 uci add_list dhcp.@dnsmasq[0].server='8.8.8.8'
 uci -q delete dhcp.@dnsmasq[0].address || true
 
+# Keep Android connectivity-check hostnames on their public DNS records.
+# Unauthenticated HTTP probes are still intercepted by the captive-portal firewall rules.
 for host in \
-    connectivitycheck.gstatic.com connectivitycheck.android.com \
     clients1.google.com clients3.google.com clients4.google.com \
     play.googleapis.com developers.google.cn g.cn \
     captive.apple.com www.apple.com www.appleiphonecell.com \

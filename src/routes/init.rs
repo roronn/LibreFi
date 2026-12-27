@@ -655,13 +655,13 @@ mod tests {
 
         let browser_token = generate_browser_token().unwrap();
         let session_id = create_test_session(3_600, &browser_token);
-        let before = crate::utils::db::get_session(&session_id)
-            .unwrap()
-            .unwrap();
+        let before = crate::utils::db::get_session(&session_id).unwrap().unwrap();
 
         let mut req = request("");
         req.method = "POST".to_string();
-        req.body = serde_json::json!({ "browser_token": browser_token }).to_string().into_bytes();
+        req.body = serde_json::json!({ "browser_token": browser_token })
+            .to_string()
+            .into_bytes();
         let mut res = response();
         handle_session_status(&req, &mut res);
 
@@ -670,9 +670,7 @@ mod tests {
         assert!(body["remaining_seconds"].as_u64().is_some());
         assert_eq!(body["paused"], before.paused);
 
-        let after = crate::utils::db::get_session(&session_id)
-            .unwrap()
-            .unwrap();
+        let after = crate::utils::db::get_session(&session_id).unwrap().unwrap();
         assert_eq!(after.wifi_connected, before.wifi_connected);
         assert_eq!(after.disconnected_at, before.disconnected_at);
     }
@@ -689,5 +687,4 @@ mod tests {
 
         assert_eq!(res.status, 400);
     }
-
 }

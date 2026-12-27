@@ -29,12 +29,17 @@ function User() {
         /Android/i.test(navigator.userAgent) && /\bwv\b/i.test(navigator.userAgent);
 
     const [user, setUser] = useState<UserType>();
+    const userRef = useRef<UserType | undefined>(undefined);
     const [status, setStatus] = useState("--");
     const [voucherOpen, setVoucherOpen] = useState(false);
     const [vendoOfflineNotice, setVendoOfflineNotice] = useState(false);
     const [selectedVendoName, setSelectedVendoName] = useState(
         () => localStorage.getItem("librefi_selected_vendo_name") || ""
     );
+
+    useEffect(() => {
+        userRef.current = user;
+    }, [user]);
 
     const handleVendoAssigned = useCallback((name: string) => {
         setSelectedVendoName(name);
@@ -118,8 +123,11 @@ function User() {
             if (res.status === 200) {
                 setStatus("Connected");
 
+                const currentUser = userRef.current;
                 const hasInternet =
-                    user && user.remaining_seconds > 0 && !user.paused;
+                    currentUser &&
+                    currentUser.remaining_seconds > 0 &&
+                    !currentUser.paused;
 
                 if (hasInternet && window.location.pathname !== "/") {
                     const url = new URL(window.location.href);
@@ -138,7 +146,7 @@ function User() {
         } catch {
             setStatus("Disconnected");
         }
-    }, [user]);
+    }, []);
 
     useEffect(() => {
         // Android's captive-portal WebView uses its own browser storage, but
@@ -296,15 +304,15 @@ function User() {
 
 
     useEffect(() => {
-        (async () => {
-            if (user && user.paused) {
-                setStatus("Paused");
-                return;
-            }
+        if (user?.paused) {
+            setStatus("Paused");
+            return;
+        }
 
-            if (user) await testConnection();
-        })();
-    }, [user, testConnection]);
+        if (user?.browser_token) {
+            void testConnection();
+        }
+    }, [user?.browser_token, user?.paused, testConnection]);
 
     async function handlePlayPause() {
         const playPauseRequest = async () => {

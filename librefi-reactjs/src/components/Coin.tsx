@@ -397,7 +397,7 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                     authenticated ||
                     reconnectAttempts < 3;
 
-                if (canRetry && reconnectAttempts < 8) {
+                if (insertionWindowActive || (canRetry && reconnectAttempts < 8)) {
                     reconnectAttempts += 1;
                     const delay = Math.min(500 * (2 ** (reconnectAttempts - 1)), 5000);
                     reconnectTimerRef.current = window.setTimeout(() => {

@@ -11,7 +11,7 @@ import {
 } from "../ui/table";
 import { Button } from "../ui/button";
 import { useLocation } from "wouter";
-import { Download, Plus } from "lucide-react";
+import { Download, Pencil, Plus } from "lucide-react";
 import { jsPDF } from "jspdf";
 import type { RateType } from "../../types/rates";
 import CreateEditVoucher from "./CreateUpdateVoucher";
@@ -431,6 +431,7 @@ function AdminVouchRates() {
                                 <TableRow>
                                     <TableHead className="text-xs font-bold">Price</TableHead>
                                     <TableHead>Time</TableHead>
+                                    <TableHead>Max Users</TableHead>
                                     <TableHead className="flex justify-end items-center">
                                         <CreateUpdateRate
                                             getRates={getRates}
@@ -454,7 +455,20 @@ function AdminVouchRates() {
                                             {r.rate.price}
                                         </TableCell>
                                         <TableCell>{formatSeconds(r.rate.time)}</TableCell>
+                                        <TableCell>{r.rate.max_users ?? 1}</TableCell>
                                         <TableCell className="flex justify-end gap-1">
+                                            <CreateUpdateRate
+                                                getRates={getRates}
+                                                id={r.id}
+                                                price={r.rate.price}
+                                                time={r.rate.time}
+                                                maxUsers={r.rate.max_users ?? 1}
+                                                btn={
+                                                    <Button size="xs" variant="ghost" aria-label={`Edit rate ${r.rate.price}`}>
+                                                        <Pencil size={14} />
+                                                    </Button>
+                                                }
+                                            />
                                             <DeleteRate
                                                 getRates={getRates}
                                                 id={r.id}

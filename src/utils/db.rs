@@ -3199,10 +3199,17 @@ pub fn record_sale(amount: u32) {
     }
 }
 
+fn default_rate_max_users() -> u8 {
+    1
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Rate {
     pub price: f64,
     pub time: u32,
+    /// Informational customer-facing value; independent of voucher device limits.
+    #[serde(default = "default_rate_max_users")]
+    pub max_users: u8,
 }
 
 fn default_voucher_max_devices() -> u64 {

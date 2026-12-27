@@ -57,7 +57,7 @@ jobs:
       - name: Check out branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
+          ref: ${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch || github.ref }}
 
       - name: Install nightly Rust
         run: |
@@ -133,7 +133,7 @@ jobs:
       - name: Check out branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
+          ref: ${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch || github.ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -157,7 +157,7 @@ jobs:
       - name: Check out branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.workflow_run.head_branch || github.ref }}
+          ref: ${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch || github.ref }}
 
       - name: Install nightly Rust
         shell: pwsh

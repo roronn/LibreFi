@@ -261,8 +261,10 @@ mod vendo_connection_tests {
 #[cfg(test)]
 mod customer_connection_tests {
     use super::{
-        is_customer_session_connected, register_customer_connection, unregister_customer_connection,
+        NEXT_CUSTOMER_CONNECTION_ID, is_customer_session_connected, register_customer_connection,
+        unregister_customer_connection,
     };
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn coin_acceptor_authorization_requires_a_live_customer_connection() {

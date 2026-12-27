@@ -13,7 +13,8 @@ use tokio::time::{Duration, timeout};
 
 use crate::{
     routes::ws::state::{
-        is_current_vendo_connection, notify_customer_session, register_vendo_connection_with,
+        is_current_vendo_connection, is_customer_session_connected, notify_customer_session,
+        register_vendo_connection_with,
         unregister_vendo_connection, with_current_vendo_connection,
     },
     utils::customer_identity::refresh_customer_session_authorization,
@@ -337,13 +338,14 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                 if application["type"] == "STATUS" {
                     let status = match get_vendo_reservation_for_vendo(&vendo_id) {
                         Ok(Some(reservation)) => {
-                            // A reservation alone is not enough to accept payment.
-                            // The customer's Wi-Fi session must still be connected,
-                            // unpaused, and have usable time remaining. A temporary
-                            // disconnect keeps the reservation for recovery, but the
-                            // acceptor stays closed until the customer reconnects.
-                            let customer_can_pay =
-                                get_session(&reservation.session_id).is_ok_and(|session| {
+                            // A reservation alone is never permission to open the
+                            // acceptor. The customer must have explicitly opened the
+                            // Insert Coin flow, represented by its authenticated
+                            // customer WebSocket remaining connected.
+                            let customer_flow_is_open =
+                                is_customer_session_connected(&reservation.session_id);
+                            let customer_can_pay = customer_flow_is_open
+                                && get_session(&reservation.session_id).is_ok_and(|session| {
                                     session.is_some_and(|session| {
                                         customer_session_can_accept_payment(&session)
                                     })

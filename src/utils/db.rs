@@ -166,6 +166,8 @@ pub struct Session {
     pub ip: String,
     pub remaining_seconds: u64,
     pub last_accounted_at: u64,
+    #[serde(default)]
+    pub last_activity_at: u64,
     pub paused: bool,
     pub pause_attempts: u8,
     pub pause_day: u32,
@@ -190,6 +192,7 @@ impl Session {
             ip,
             remaining_seconds: 0,
             last_accounted_at: now,
+            last_activity_at: now,
             paused: false,
             pause_attempts: 0,
             pause_day: (now / 86400) as u32,
@@ -207,6 +210,7 @@ impl Session {
         if seconds == 0 {
             return;
         }
+        self.last_activity_at = now;
         // Account for time elapsed on existing credits before adding this one.
         // Otherwise resetting last_accounted_at below can give the session free time.
         self.settle(now);
@@ -307,6 +311,7 @@ impl Session {
         self.settle(now);
 
         if connected {
+            self.last_activity_at = now;
             self.wifi_connected = true;
             self.disconnected_at = None;
             self.last_accounted_at = now;
@@ -319,6 +324,7 @@ impl Session {
 
     pub fn set_paused(&mut self, paused: bool, now: u64) {
         self.settle(now);
+        self.last_activity_at = now;
         self.paused = paused;
         self.last_accounted_at = now;
     }
@@ -2420,6 +2426,11 @@ pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Sessi
         }
     };
 
+    // One-time migration for records created before last_activity_at existed.
+    // Do not refresh this value on subsequent status polls.
+    if session.last_activity_at == 0 {
+        session.last_activity_at = now;
+    }
     session.settle(now);
 
     let session_json = serde_json::to_string(&session).map_err(|e| e.to_string())?;

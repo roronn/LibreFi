@@ -1,6 +1,6 @@
 use std::process::{Command, Output};
 
-const VLAN_IDS: [u16; 4] = [10, 20, 30, 40];
+const VLAN_IDS: [u16; 4] = [10, 20, 30, crate::utils::vendo_network::VENDO_VLAN_ID];
 
 fn command_output(program: &str, args: &[&str]) -> Result<Output, String> {
     Command::new(program)

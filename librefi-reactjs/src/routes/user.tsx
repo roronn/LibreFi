@@ -12,7 +12,7 @@ import {
     PlayIcon,
     Ticket
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { UserType } from ".././types/user";
 import { toast } from "#components/ui/toast";
 import {
@@ -22,19 +22,23 @@ import {
 } from "#lib/customerIdentity";
 
 function User() {
-    // Android's captive-portal sign-in window runs in a WebView. Keep the
-    // customer session in the regular browser so its storage and WebSocket
-    // identity are consistent with later visits to 10.0.0.1.
+    // Android's captive-portal sign-in window runs in a WebView with separate
+    // browser storage. The server links it to the existing device session.
     const isAndroidWebView =
         /Android/i.test(navigator.userAgent) && /\bwv\b/i.test(navigator.userAgent);
 
     const [user, setUser] = useState<UserType>();
+    const userRef = useRef<UserType | undefined>(undefined);
     const [status, setStatus] = useState("--");
     const [voucherOpen, setVoucherOpen] = useState(false);
     const [vendoOfflineNotice, setVendoOfflineNotice] = useState(false);
     const [selectedVendoName, setSelectedVendoName] = useState(
         () => localStorage.getItem("librefi_selected_vendo_name") || ""
     );
+
+    useEffect(() => {
+        userRef.current = user;
+    }, [user]);
 
     const handleVendoAssigned = useCallback((name: string) => {
         setSelectedVendoName(name);
@@ -118,8 +122,11 @@ function User() {
             if (res.status === 200) {
                 setStatus("Connected");
 
+                const currentUser = userRef.current;
                 const hasInternet =
-                    user && user.remaining_seconds > 0 && !user.paused;
+                    currentUser &&
+                    currentUser.remaining_seconds > 0 &&
+                    !currentUser.paused;
 
                 if (hasInternet && window.location.pathname !== "/") {
                     const url = new URL(window.location.href);
@@ -138,11 +145,96 @@ function User() {
         } catch {
             setStatus("Disconnected");
         }
-    }, [user]);
+    }, []);
 
     useEffect(() => {
-        if (!isAndroidWebView) init();
-    }, [init, isAndroidWebView]);
+        // Android's captive-portal WebView uses its own browser storage, but
+        // /api/init resolves it to the existing physical-device session.
+        // Initializing here lets the captive portal show the real session UI.
+        init();
+    }, [init]);
+
+    useEffect(() => {
+        const browserToken = user?.browser_token;
+        if (!browserToken || !/^[0-9a-fA-F]{64}$/.test(browserToken)) return;
+
+        let active = true;
+        let requestInFlight = false;
+        let controller: AbortController | null = null;
+
+        const syncSessionStatus = async () => {
+            if (!active || requestInFlight || document.visibilityState === "hidden") {
+                return;
+            }
+
+            requestInFlight = true;
+            controller = new AbortController();
+
+            try {
+                const response = await fetch("/api/session/status", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    cache: "no-store",
+                    body: JSON.stringify({ browser_token: browserToken }),
+                    signal: controller.signal
+                });
+
+                if (!response.ok) return;
+
+                const data = await response.json();
+                if (
+                    typeof data.remaining_seconds !== "number" ||
+                    typeof data.paused !== "boolean"
+                ) {
+                    return;
+                }
+
+                if (!active) return;
+                setUser((current) => {
+                    if (!current || current.browser_token !== browserToken) {
+                        return current;
+                    }
+
+                    return {
+                        ...current,
+                        remaining_seconds: Math.max(0, data.remaining_seconds),
+                        paused: data.paused,
+                        status: typeof data.status === "string" ? data.status : current.status,
+                        now: typeof data.now === "number" ? data.now : current.now
+                    };
+                });
+            } catch (error) {
+                if (!(error instanceof DOMException && error.name === "AbortError")) {
+                    console.error("Failed to synchronize customer session status", error);
+                }
+            } finally {
+                requestInFlight = false;
+                controller = null;
+            }
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === "visible") {
+                void syncSessionStatus();
+            }
+        };
+
+        const interval = window.setInterval(() => {
+            void syncSessionStatus();
+        }, 10000);
+
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+        window.addEventListener("focus", syncSessionStatus);
+        void syncSessionStatus();
+
+        return () => {
+            active = false;
+            window.clearInterval(interval);
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+            window.removeEventListener("focus", syncSessionStatus);
+            controller?.abort();
+        };
+    }, [user?.browser_token]);
 
     useEffect(() => {
         const browserToken = user?.browser_token;
@@ -210,15 +302,15 @@ function User() {
 
 
     useEffect(() => {
-        (async () => {
-            if (user && user.paused) {
-                setStatus("Paused");
-                return;
-            }
+        if (user?.paused) {
+            setStatus("Paused");
+            return;
+        }
 
-            if (user) await testConnection();
-        })();
-    }, [user, testConnection]);
+        if (user?.browser_token) {
+            void testConnection();
+        }
+    }, [user?.browser_token, user?.paused, testConnection]);
 
     async function handlePlayPause() {
         const playPauseRequest = async () => {
@@ -284,38 +376,6 @@ function User() {
         );
     }
 
-
-    if (isAndroidWebView) {
-        return (
-            <div
-                className="grid place-items-center min-h-screen [@supports(height:100dvh)]:min-h-dvh w-full px-6 py-8 text-center"
-                style={{ colorScheme: "light" }}
-            >
-                <main className="w-full max-w-sm space-y-5">
-                    <h1 className="text-2xl font-extrabold tracking-tight">
-                        <span className="text-yellow-400">//</span> NetSnꝍp PisoWifi
-                    </h1>
-                    <p className="text-base font-semibold">
-                        Open LibreFi in your phone browser
-                    </p>
-                    <p className="text-sm text-foreground/70">
-                        For a consistent session and countdown, continue in your
-                        regular browser instead of this Wi-Fi sign-in window.
-                    </p>
-                    <a
-                        href="intent://10.0.0.1/#Intent;scheme=http;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
-                        className="inline-flex h-12 w-full items-center justify-center rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground shadow-sm"
-                    >
-                        OPEN IN BROWSER
-                    </a>
-                    <p className="text-xs text-foreground/60">
-                        If Android does not open your browser, use the sign-in
-                        window menu and choose Open in browser.
-                    </p>
-                </main>
-            </div>
-        );
-    }
 
     return (
         <div
@@ -476,6 +536,24 @@ function User() {
                         </span>
                     </div>
                 </nav>
+
+                {isAndroidWebView && (
+                    <div className="mt-8 space-y-2 text-center">
+                        <p className="text-xs text-foreground/60">
+                            Prefer to continue in your phone's regular browser?
+                        </p>
+                        <a
+                            href="intent://10.0.0.1/#Intent;scheme=http;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
+                            className="inline-flex h-11 w-full items-center justify-center rounded-xl border border-border px-5 text-sm font-bold"
+                        >
+                            OPEN IN BROWSER
+                        </a>
+                        <p className="text-xs text-foreground/50">
+                            If Android does not open your browser, use the sign-in
+                            window menu and choose Open in browser.
+                        </p>
+                    </div>
+                )}
             </main>
         </div>
     );

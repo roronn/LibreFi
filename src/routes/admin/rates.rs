@@ -4,8 +4,10 @@ use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
 use super::auth::parse_admin_payload;
 
+fn default_max_users() -> u64 { 1 }
+
 #[derive(Deserialize)]
-struct CreateRatePayload { price: f64, time: u32, max_users: u64 }
+struct CreateRatePayload { price: f64, time: u32, #[serde(default = "default_max_users")] max_users: u64 }
 #[derive(Deserialize)]
 struct UpdateRatePayload { id: u32, price: f64, time: u32, max_users: u64 }
 #[derive(Deserialize)]

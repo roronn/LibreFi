@@ -1771,6 +1771,39 @@ pub fn mark_vendo_reservation_closing_for_session(session_id: &str) -> Result<bo
     Ok(!matching.is_empty())
 }
 
+/// Mark a vendo's active reservation as closing so the acceptor shuts down
+/// and the firmware can drain durable pending payments before deletion.
+pub fn mark_vendo_reservation_closing(vendo_id: &str) -> Result<bool, String> {
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let mut reservations = write_txn
+        .open_table(VENDO_RESERVATIONS_TABLE)
+        .map_err(|error| error.to_string())?;
+
+    let mut reservation = match reservations
+        .get(vendo_id)
+        .map_err(|error| error.to_string())?
+    {
+        Some(value) => serde_json::from_str::<VendoReservation>(value.value())
+            .map_err(|error| error.to_string())?,
+        None => {
+            drop(reservations);
+            write_txn.commit().map_err(|error| error.to_string())?;
+            return Ok(false);
+        }
+    };
+
+    reservation.closing = true;
+    let encoded = serde_json::to_string(&reservation).map_err(|error| error.to_string())?;
+    reservations
+        .insert(vendo_id, encoded.as_str())
+        .map_err(|error| error.to_string())?;
+
+    drop(reservations);
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 /// Release only the matching closing reservation after the device confirms
 /// that every durable payment event for that reservation has been acknowledged.
 pub fn complete_vendo_reservation_drain(vendo_id: &str, session_id: &str) -> Result<bool, String> {
@@ -1963,6 +1996,20 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
         }
     }
 
+    {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for entry in reservations.iter().map_err(|error| error.to_string())? {
+            let (_, value) = entry.map_err(|error| error.to_string())?;
+            let reservation: VendoReservation =
+                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            if reservation.session_id == session_id {
+                return Err("Customer session has a pending vendo payment drain; retry deletion after the vendo confirms RESERVATION_DRAINED".to_string());
+            }
+        }
+    }
+
     crate::utils::customer_identity::revoke_customer_credentials_in_transaction(
         &write_txn, session_id,
     )?;
@@ -2081,6 +2128,18 @@ pub fn delete_vendo(vendo_id: &str) -> Result<(), String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
 
+    {
+        let reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        if reservations
+            .get(vendo_id)
+            .map_err(|error| error.to_string())?
+            .is_some()
+        {
+            return Err("Vendo has a pending payment drain; retry deletion after the vendo confirms RESERVATION_DRAINED".to_string());
+        }
+    }
     {
         let mut vendos = write_txn
             .open_table(VENDOS_TABLE)

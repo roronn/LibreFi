@@ -186,7 +186,6 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
             }
             wsRef.current = ws;
 
-            let socketAuthenticated = false;
             let serverResponseReceived = false;
 
             const connectionTimeout = window.setTimeout(() => {
@@ -219,7 +218,6 @@ function Coin({ children, onClose, onVendoAssigned, onVendoUnavailable }: { chil
                     const data = JSON.parse(event.data);
 
                     if (data.type === "CUSTOMER_AUTH_OK") {
-                        socketAuthenticated = true;
                         authenticated = true;
                         return;
                     }

@@ -1,9 +1,10 @@
 use std::net::Ipv4Addr;
 use std::process::Command;
 
-const VENDO_GATEWAY: &str = "10.40.0.1";
-const VENDO_VLAN_ID: u16 = 40;
-const VENDO_NETWORK: &str = "10.40.0.0";
+pub const VENDO_GATEWAY: &str = "10.40.0.1";
+pub const VENDO_VLAN_ID: u16 = 40;
+pub const VENDO_NETWORK: &str = "10.40.0.0";
+pub const VENDO_SUBNET_OCTETS: [u8; 3] = [10, 40, 0];
 
 fn uci_get(key: &str) -> Option<String> {
     let output = Command::new("uci").args(["-q", "get", key]).output().ok()?;

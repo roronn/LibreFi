@@ -2022,9 +2022,59 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
         }
     }
 
+    let active_device_keys_before_delete = {
+        let keys = write_txn
+            .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        keys.iter()
+            .map_err(|error| error.to_string())?
+            .map(|entry| {
+                let (_, value) = entry.map_err(|error| error.to_string())?;
+                let record: serde_json::Value =
+                    serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                Ok::<usize, String>(usize::from(
+                    record.get("session_id").and_then(serde_json::Value::as_str)
+                        == Some(session_id)
+                        && record
+                            .get("revoked_at")
+                            .is_none_or(serde_json::Value::is_null),
+                ))
+            })
+            .try_fold(0usize, |total, count| count.map(|count| total + count))?
+    };
+    crate::debug_eprintln!(
+        "Admin customer deletion: target_session_active_device_keys={}",
+        active_device_keys_before_delete
+    );
+
     crate::utils::customer_identity::revoke_customer_credentials_in_transaction(
         &write_txn, session_id,
     )?;
+
+    let active_device_keys_after_revoke = {
+        let keys = write_txn
+            .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        keys.iter()
+            .map_err(|error| error.to_string())?
+            .map(|entry| {
+                let (_, value) = entry.map_err(|error| error.to_string())?;
+                let record: serde_json::Value =
+                    serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                Ok::<usize, String>(usize::from(
+                    record.get("session_id").and_then(serde_json::Value::as_str)
+                        == Some(session_id)
+                        && record
+                            .get("revoked_at")
+                            .is_none_or(serde_json::Value::is_null),
+                ))
+            })
+            .try_fold(0usize, |total, count| count.map(|count| total + count))?
+    };
+    crate::debug_eprintln!(
+        "Admin customer deletion: target_session_active_device_keys_after_revoke={}",
+        active_device_keys_after_revoke
+    );
 
     let device_macs = {
         let devices = write_txn

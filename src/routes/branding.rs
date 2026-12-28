@@ -120,7 +120,9 @@ fn validate_branding(value: &Value) -> Result<Value, &'static str> {
     for (field, max_len) in [("title_markup", 2000usize), ("subtitle_markup", 1000usize)] {
         let markup = value.get(field).and_then(Value::as_str).unwrap_or("");
         if markup.chars().count() > max_len
-            || markup.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            || markup
+                .chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
         {
             return Err("Branding markup is too long or contains invalid characters");
         }

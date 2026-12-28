@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod branding;
 pub mod coin;
 pub mod customer_identity;
 pub mod debug;

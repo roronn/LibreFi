@@ -13,6 +13,8 @@ interface UsersT {
     paused: boolean;
     remaining_seconds: number;
     voucher_codes: string[];
+    devices: { ip: string | null; mac: string | null; active_key: boolean }[];
+    active_device_keys: number;
 }
 
 function AdminUsers() {
@@ -36,7 +38,21 @@ function AdminUsers() {
     useEffect(() => { void getUsers(); }, [getUsers]);
 
     async function deleteUser(user: UsersT) {
-        if (!window.confirm(`Permanently delete ${user.name.trim() || user.mac}? This revokes the customer's browser/device access and releases any vendo reservation.`)) return;
+        const deviceDetails = user.devices?.length
+            ? user.devices.map((device) => `IP: ${device.ip || "-"} / MAC: ${device.mac || "-"}${device.active_key ? " (active key)" : ""}`).join("\n")
+            : "No registered device IP/MAC mapping";
+        const voucherDetails = user.voucher_codes?.length ? user.voucher_codes.join(", ") : "None";
+        const confirmation = [
+            `Permanently delete session for ${user.name.trim() || user.mac}?`,
+            `Session IP: ${user.ip || "-"}`,
+            `Devices (active keys: ${user.active_device_keys || 0}):`,
+            deviceDetails,
+            `Vouchers: ${voucherDetails}`,
+            "",
+            "This revokes this session's browser/device access and releases any vendo reservation.",
+            "This action cannot be undone.",
+        ].join("\n");
+        if (!window.confirm(confirmation)) return;
         setDeletingId(user.session_id);
         try {
             const response = await fetch("/api/admin/users", {
@@ -61,8 +77,8 @@ function AdminUsers() {
                     {users?.length === 0 ? <TableCaption>No users found.</TableCaption> : null}
                     <TableHeader>
                         <TableRow>
-                            <TableHead className="text-xs font-bold">MAC</TableHead>
-                            <TableHead>IP</TableHead>
+                            <TableHead>Devices (IP / MAC)</TableHead>
+                            <TableHead>Session IP</TableHead>
                             <TableHead>Name</TableHead>
                             <TableHead>Paused</TableHead>
                             <TableHead>Voucher</TableHead>
@@ -73,7 +89,19 @@ function AdminUsers() {
                     <TableBody>
                         {users?.map((user) => (
                             <TableRow key={user.session_id}>
-                                <TableCell className="text-xs font-bold">{user.mac}</TableCell>
+                                <TableCell className="text-xs">
+                                    {user.devices?.length ? (
+                                        <div className="space-y-1">
+                                            {user.devices.map((device, index) => (
+                                                <div key={`${device.ip || ""}-${device.mac || ""}-${index}`}>
+                                                    <div>{device.ip || "-"} / {device.mac || "-"}</div>
+                                                    {device.active_key ? <span className="text-emerald-600">Active device key</span> : null}
+                                                </div>
+                                            ))}
+                                            <div className="font-semibold">Active keys: {user.active_device_keys}</div>
+                                        </div>
+                                    ) : <span className="text-muted-foreground">No device mapping</span>}
+                                </TableCell>
                                 <TableCell className="text-sm">{user.ip}</TableCell>
                                 <TableCell className="text-sm">{user.name.trim() === "" ? "_" : user.name}</TableCell>
                                 <TableCell className="text-sm">{String(user.paused)}</TableCell>

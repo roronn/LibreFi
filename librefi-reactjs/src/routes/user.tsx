@@ -27,17 +27,36 @@ function User() {
     const [status, setStatus] = useState("--");
     const [voucherOpen, setVoucherOpen] = useState(false);
     const [vendoOfflineNotice, setVendoOfflineNotice] = useState(false);
-    const [selectedVendoName, setSelectedVendoName] = useState(
-        () => localStorage.getItem("librefi_selected_vendo_name") || ""
-    );
+    const [branding, setBranding] = useState({
+        title: "//NetSnꝍpPisoWifi", subtitle: "",
+        slash_color: "#facc15", title_color: "#000000",
+        title_font_size: 24, title_font_weight: 800, title_letter_spacing: "-0.025em",
+        slash_font_size: 30, slash_letter_spacing: "-0.22em",
+        subtitle_color: "#000000", subtitle_font_size: 14, subtitle_font_weight: 400
+    });
 
     useEffect(() => {
         userRef.current = user;
     }, [user]);
 
     const handleVendoAssigned = useCallback((name: string) => {
-        setSelectedVendoName(name);
+        // Keep the existing selected-vendo record; it is no longer shown in the customer header.
         localStorage.setItem("librefi_selected_vendo_name", name);
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        fetch("/api/branding", { cache: "no-store" })
+            .then(response => response.ok ? response.json() : null)
+            .then(data => {
+                if (active && data && typeof data.title === "string") {
+                    setBranding(current => ({ ...current, ...data }));
+                }
+            })
+            .catch(() => {
+                // Keep the built-in default branding if the API is unavailable.
+            });
+        return () => { active = false; };
     }, []);
 
     const init = useCallback(async () => {
@@ -379,12 +398,42 @@ function User() {
         >
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
-                <h1 className="text-2xl font-extrabold tracking-tight">
-                    <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span><span>NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>p</span><span className="ml-1">PisoWifi</span>
+                <h1
+                    className="font-extrabold"
+                    style={{
+                        color: branding.title_color,
+                        fontSize: branding.title_font_size,
+                        fontWeight: branding.title_font_weight,
+                        letterSpacing: branding.title_letter_spacing,
+                        lineHeight: 1.2
+                    }}
+                >
+                    {branding.title.startsWith("//") && (
+                        <span style={{
+                            color: branding.slash_color,
+                            fontSize: branding.slash_font_size,
+                            fontWeight: 900,
+                            letterSpacing: branding.slash_letter_spacing
+                        }}>//</span>
+                    )}
+                    {(branding.title.startsWith("//") ? branding.title.slice(2) : branding.title)
+                        .split("ꝍ")
+                        .map((part, index, parts) => (
+                            <span key={index}>
+                                {part}
+                                {index < parts.length - 1 && (
+                                    <span style={{ fontSize: branding.slash_font_size }}>ꝍ</span>
+                                )}
+                            </span>
+                        ))}
                 </h1>
-                {selectedVendoName && (
-                    <p className="mt-1 text-2xl font-extrabold tracking-tight">
-                        {selectedVendoName}
+                {branding.subtitle && (
+                    <p style={{
+                        color: branding.subtitle_color,
+                        fontSize: branding.subtitle_font_size,
+                        fontWeight: branding.subtitle_font_weight
+                    }}>
+                        {branding.subtitle}
                     </p>
                 )}
 

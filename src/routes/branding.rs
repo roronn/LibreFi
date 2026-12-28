@@ -8,7 +8,7 @@ use crate::routes::admin::auth::parse_admin_payload;
 const DEFAULT_BRANDING: &str = r##"{
     "title": "//NetSnꝍpPisoWifi",
     "subtitle": "",
-    "title_markup": "<h1 className=\\"text-2xl font-extrabold tracking-tight\\"><span className=\\"text-3xl text-yellow-400 font-black tracking-[-0.22em]\\">//</span><span>NetSn<span className=\\"text-3xl font-extrabold tracking-tight\\">ꝍ</span>p</span><span className=\\"ml-1\\">PisoWifi</span></h1>",
+    "title_markup": "<h1 className='text-2xl font-extrabold tracking-tight'><span className='text-3xl text-yellow-400 font-black tracking-[-0.22em]'>//</span><span>NetSn<span className='text-3xl font-extrabold tracking-tight'>ꝍ</span>p</span><span className='ml-1'>PisoWifi</span></h1>",
     "subtitle_markup": "",
     "slash_color": "#facc15",
     "title_color": "#000000",
@@ -142,7 +142,7 @@ fn validate_branding(value: &Value) -> Result<Value, &'static str> {
         "subtitle_font_size",
         "subtitle_font_weight",
     ] {
-        normalized[field] = value[field].clone();
+        normalized[field] = value.get(field).unwrap_or(&defaults[field]).clone();
     }
     Ok(normalized)
 }

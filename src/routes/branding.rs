@@ -116,7 +116,7 @@ fn validate_branding(value: &Value) -> Result<Value, &'static str> {
         }
     }
 
-    let mut normalized = defaults;
+    let mut normalized = defaults.clone();
     for (field, max_len) in [("title_markup", 2000usize), ("subtitle_markup", 1000usize)] {
         let markup = value.get(field).and_then(Value::as_str).unwrap_or("");
         if markup.chars().count() > max_len

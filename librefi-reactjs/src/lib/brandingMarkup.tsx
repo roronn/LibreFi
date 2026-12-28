@@ -20,7 +20,7 @@ const WEIGHTS: Record<string, number> = {
 
 function classStyles(className: string): Record<string, string | number> {
     const style: Record<string, string | number> = {};
-    for (const token of className.split(/\\s+/).filter(Boolean)) {
+    for (const token of className.split(/\s+/).filter(Boolean)) {
         if (FONT_SIZES[token]) style.fontSize = FONT_SIZES[token];
         else if (COLORS[token]) style.color = COLORS[token];
         else if (WEIGHTS[token]) style.fontWeight = WEIGHTS[token];
@@ -43,8 +43,8 @@ function classStyles(className: string): Record<string, string | number> {
         else if (token === "mb-1") style.marginBottom = "0.25rem";
         else if (token === "mb-2") style.marginBottom = "0.5rem";
         else {
-            const arbitraryTracking = token.match(/^tracking-\\[(-?\\d+(?:\\.\\d+)?(?:em|px|rem))\\]$/);
-            const arbitrarySize = token.match(/^text-\\[(-?\\d+(?:\\.\\d+)?(?:px|rem|em))\\]$/);
+            const arbitraryTracking = token.match(/^tracking-\[(-?\d+(?:\.\d+)?(?:em|px|rem))\]$/);
+            const arbitrarySize = token.match(/^text-\[(-?\d+(?:\.\d+)?(?:px|rem|em))\]$/);
             if (arbitraryTracking) style.letterSpacing = arbitraryTracking[1];
             if (arbitrarySize) style.fontSize = arbitrarySize[1];
         }

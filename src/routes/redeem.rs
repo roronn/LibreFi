@@ -297,7 +297,8 @@ pub fn redeem(server: &mut Server) {
             }
         };
 
-        let normalized_code = normalize_voucher_code(&body.code);\n        let code = normalized_code.as_str();
+        let normalized_code = normalize_voucher_code(&body.code);
+        let code = normalized_code.as_str();
         if code.is_empty() || code.len() > 64 {
             json_error(400, "Invalid voucher code", res);
             return;

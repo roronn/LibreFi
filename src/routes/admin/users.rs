@@ -156,30 +156,39 @@ pub fn handle_users(server: &mut Server) {
                         };
                         let session_id = session_id.value().to_string();
                         let mac = mac.value().to_string();
-                        mac_by_session.entry(session_id.clone()).or_insert_with(|| mac.clone());
-                        devices_by_session.entry(session_id).or_default().push(UserDevice {
-                            ip: None,
-                            mac: Some(mac),
-                            active_key: false,
-                        });
+                        mac_by_session
+                            .entry(session_id.clone())
+                            .or_insert_with(|| mac.clone());
+                        devices_by_session
+                            .entry(session_id)
+                            .or_default()
+                            .push(UserDevice {
+                                ip: None,
+                                mac: Some(mac),
+                                active_key: false,
+                            });
                     }
                 }
 
                 // Include safe device metadata from registered customer keys.
                 // Never return key hashes or public keys to the Admin UI.
-                if let Ok(customer_keys) = read_txn.open_table(
-                    crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE,
-                ) {
+                if let Ok(customer_keys) =
+                    read_txn.open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
+                {
                     if let Ok(iter) = customer_keys.iter() {
                         for item in iter {
-                            let Ok((_key_hash, value)) = item else { continue };
+                            let Ok((_key_hash, value)) = item else {
+                                continue;
+                            };
                             let Ok(key) =
                                 serde_json::from_str::<CustomerDeviceKeyRecord>(value.value())
                             else {
                                 continue;
                             };
                             if key.revoked_at.is_none() {
-                                *active_keys_by_session.entry(key.session_id.clone()).or_default() += 1;
+                                *active_keys_by_session
+                                    .entry(key.session_id.clone())
+                                    .or_default() += 1;
                             }
                             let device = UserDevice {
                                 ip: key.last_ip.filter(|value| !value.is_empty()),
@@ -248,10 +257,9 @@ pub fn handle_users(server: &mut Server) {
                         }
 
                         let session_id = session_id.value().to_string();
-                        let mut devices = devices_by_session.remove(&session_id).unwrap_or_default();
-                        devices.sort_by(|a, b| {
-                            a.ip.cmp(&b.ip).then_with(|| a.mac.cmp(&b.mac))
-                        });
+                        let mut devices =
+                            devices_by_session.remove(&session_id).unwrap_or_default();
+                        devices.sort_by(|a, b| a.ip.cmp(&b.ip).then_with(|| a.mac.cmp(&b.mac)));
                         let active_device_keys =
                             active_keys_by_session.remove(&session_id).unwrap_or(0);
                         let mac = devices

@@ -16,6 +16,8 @@ import {
 import { useState } from "react";
 import { formatSeconds } from "#lib/utils";
 import { Button } from "../ui/button";
+import { RefreshCw } from "lucide-react";
+import type { RateType } from "../../types/rates";
 
 function numericDurationPreview(days: string, hours: string, minutes: string) {
     const totalSeconds =
@@ -57,8 +59,45 @@ export default function CreateEditVoucher({
     const [open, setOpen] = useState(false);
     const [dialog, setDialog] = useState(false);
     const [batch, setBatch] = useState<Voucher[]>([]);
+    const [mode, setMode] = useState<"choose" | "rates" | "manual">("choose");
+    const [rates, setRates] = useState<RateType[]>([]);
+    const [selectedRateId, setSelectedRateId] = useState("");
+    const [refreshingRates, setRefreshingRates] = useState(false);
+
+    async function refreshRates() {
+        setRefreshingRates(true);
+        try {
+            const response = await fetch("/api/rates");
+            if (!response.ok) throw new Error("Could not load configured rates.");
+            const json = await response.json();
+            const rows: RateType[] = Array.isArray(json.rows) ? json.rows : [];
+            setRates(rows);
+            if (selectedRateId && !rows.some((rate) => String(rate.id) === selectedRateId)) {
+                setSelectedRateId("");
+            }
+            toast.success("Rates refreshed", { description: `${rows.length} configured rates available.`, position: "top-center" });
+        } catch (error) {
+            toast.error("Could not refresh rates", { description: error instanceof Error ? error.message : "Please try again.", position: "top-center" });
+        } finally {
+            setRefreshingRates(false);
+        }
+    }
+
+    function chooseRate(rateId: string) {
+        setSelectedRateId(rateId);
+        const selected = rates.find((rate) => String(rate.id) === rateId);
+        if (!selected) return;
+        setPrice(String(selected.rate.price));
+        setDays(String(Math.floor(selected.rate.time / 86400)));
+        setHours(String(Math.floor((selected.rate.time % 86400) / 3600)));
+        setMinutes(String(Math.floor((selected.rate.time % 3600) / 60)));
+    }
 
     async function generateBatch() {
+        if (mode === "rates" && !selectedRateId) {
+            toast.error("Select a rate", { description: "Choose one of the configured rates before generating vouchers.", position: "top-center" });
+            return;
+        }
         const numericPrice = Number(price);
         const durationParts = [days, hours, minutes].map((value) =>
             value.trim() === "" ? 0 : Number(value)
@@ -172,97 +211,86 @@ export default function CreateEditVoucher({
                 <PopoverContent className="w-72 gap-0 p-0" align="end">
                     <div className="border-b p-3">
                         <h4 className="m-0 font-semibold">Generate Voucher Batch</h4>
-                        <p className="text-muted-foreground text-sm">
-                            Create multiple vouchers at once.
-                        </p>
+                        <p className="text-muted-foreground text-sm">Create multiple vouchers at once.</p>
                     </div>
 
-                    <div className="space-y-3 p-3 pb-4">
-                        <div className="space-y-1.5">
-                            <Label>Price</Label>
-                            <Input
-                                type="number"
-                                min="0.01"
-                                step="0.01"
-                                value={price}
-                                onChange={(e) => setPrice(e.target.value)}
-                            />
+                    {mode === "choose" ? (
+                        <div className="space-y-2 p-3">
+                            <Button className="w-full" onClick={() => { setMode("rates"); void refreshRates(); }}>
+                                Generate from Rates
+                            </Button>
+                            <Button variant="outline" className="w-full" onClick={() => setMode("manual")}>
+                                Manual Entry
+                            </Button>
                         </div>
+                    ) : (
+                        <>
+                            <div className="flex items-center justify-between border-b px-3 py-2">
+                                <Button size="xs" variant="ghost" onClick={() => setMode("choose")}>Back</Button>
+                                {mode === "rates" ? (
+                                    <Button size="xs" variant="outline" onClick={() => void refreshRates()} disabled={refreshingRates}>
+                                        <RefreshCw size={14} className={refreshingRates ? "animate-spin" : ""} /> Refresh
+                                    </Button>
+                                ) : null}
+                            </div>
+                            <div className="space-y-3 p-3 pb-4">
+                                {mode === "rates" ? (
+                                    <div className="space-y-1.5">
+                                        <Label>Configured rate</Label>
+                                        <select
+                                            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                            value={selectedRateId}
+                                            onChange={(event) => chooseRate(event.target.value)}
+                                        >
+                                            <option value="">Select a rate</option>
+                                            {rates.map((rate) => (
+                                                <option key={rate.id} value={String(rate.id)}>
+                                                    PHP {Number(rate.rate.price).toFixed(2)} — {formatSeconds(rate.rate.time, 0)}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        {rates.length === 0 ? <p className="text-xs text-muted-foreground">No configured rates found. Add a rate or use Manual Entry.</p> : null}
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div className="space-y-1.5">
+                                            <Label>Price</Label>
+                                            <Input type="number" min="0.01" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label>Voucher validity</Label>
+                                            <div className="grid grid-cols-3 gap-2">
+                                                <div className="space-y-1"><Label className="text-xs text-muted-foreground">Days</Label><Input type="number" min="0" step="1" value={days} onChange={(e) => setDays(e.target.value)} /></div>
+                                                <div className="space-y-1"><Label className="text-xs text-muted-foreground">Hours</Label><Input type="number" min="0" step="1" value={hours} onChange={(e) => setHours(e.target.value)} /></div>
+                                                <div className="space-y-1"><Label className="text-xs text-muted-foreground">Minutes</Label><Input type="number" min="0" step="1" value={minutes} onChange={(e) => setMinutes(e.target.value)} /></div>
+                                            </div>
+                                            {numericDurationPreview(days, hours, minutes)}
+                                        </div>
+                                    </>
+                                )}
 
-                        <div className="space-y-1.5">
-                            <Label>Voucher validity</Label>
-                            <div className="grid grid-cols-3 gap-2">
-                                <div className="space-y-1">
-                                    <Label className="text-xs text-muted-foreground">Days</Label>
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        step="1"
-                                        value={days}
-                                        onChange={(e) => setDays(e.target.value)}
-                                    />
+                                {mode === "rates" && selectedRateId ? (
+                                    <p className="text-xs text-muted-foreground">Voucher price and validity will use the selected rate.</p>
+                                ) : null}
+
+                                <div className="space-y-1.5">
+                                    <Label>Maximum devices per voucher</Label>
+                                    <Input type="number" min="1" step="1" value={maxDevices} onChange={(event) => setMaxDevices(event.target.value)} />
+                                    <p className="text-xs text-muted-foreground">Counts unique registered devices. Each voucher shares one session and countdown.</p>
                                 </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs text-muted-foreground">Hours</Label>
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        step="1"
-                                        value={hours}
-                                        onChange={(e) => setHours(e.target.value)}
-                                    />
-                                </div>
-                                <div className="space-y-1">
-                                    <Label className="text-xs text-muted-foreground">Minutes</Label>
-                                    <Input
-                                        type="number"
-                                        min="0"
-                                        step="1"
-                                        value={minutes}
-                                        onChange={(e) => setMinutes(e.target.value)}
-                                    />
+                                <div className="space-y-1.5">
+                                    <Label>Quantity (1–500)</Label>
+                                    <Input type="number" min="1" max="500" step="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
                                 </div>
                             </div>
-                            {numericDurationPreview(days, hours, minutes)}
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label>Maximum devices per voucher</Label>
-                            <Input
-                                type="number"
-                                min="1"
-                                step="1"
-                                value={maxDevices}
-                                onChange={(event) => setMaxDevices(event.target.value)}
-                            />
-                            <p className="text-xs text-muted-foreground">Counts unique registered devices. Each voucher shares one session and countdown.</p>
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <Label>Quantity (1–500)</Label>
-                            <Input
-                                type="number"
-                                min="1"
-                                max="500"
-                                step="1"
-                                value={quantity}
-                                onChange={(e) => setQuantity(e.target.value)}
-                            />
-                        </div>
-                    </div>
-
-                    <div className="p-2">
-                        <Button
-                            onClick={generateBatch}
-                            disabled={loading}
-                            className="w-full"
-                        >
-                            Generate Batch
-                            {loading ? (
-                                <Loader2Icon className="animate-spin" />
-                            ) : null}
-                        </Button>
-                    </div>
+                            <div className="p-2">
+                                <Button onClick={generateBatch} disabled={loading || (mode === "rates" && !selectedRateId)} className="w-full">
+                                    Generate Batch
+                                    {loading ? <Loader2Icon className="animate-spin" /> : null}
+                                </Button>
+                            </div>
+                        </>
+                    )}
                 </PopoverContent>
             </Popover>
 

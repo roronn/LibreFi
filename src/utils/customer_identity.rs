@@ -637,25 +637,31 @@ pub fn complete_customer_challenge(
             write_txn.commit().map_err(|e| e.to_string())?;
             return Err("Original customer device identity could not be verified".to_string());
         }
-        if let Some(existing_json) = existing_json {
-            let mut existing: CustomerDeviceKey =
-                serde_json::from_str(&existing_json).map_err(|e| e.to_string())?;
-            if existing.session_id != challenge.session_id || existing.revoked_at.is_some() {
-                write_txn.commit().map_err(|e| e.to_string())?;
-                return Err("Customer key is already assigned or revoked".to_string());
-            }
-            existing.last_ip = client_ip
-                .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
-                .map(|ip| ip.to_string())
-                .or(existing.last_ip);
-            existing.last_mac = current_client_mac(client_ip).or(existing.last_mac);
-            let updated = serde_json::to_string(&existing).map_err(|e| e.to_string())?;
-            let mut keys = write_txn
-                .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
-                .map_err(|e| e.to_string())?;
-            keys.insert(key_hash.as_str(), updated.as_str())
-                .map_err(|e| e.to_string())?;
-        } else {
+        let mut existing_record = existing_json
+            .map(|encoded| serde_json::from_str::<CustomerDeviceKey>(&encoded))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+
+        if voucher.max_devices <= 1
+            && existing_record.as_ref().is_none_or(|record| {
+                record.session_id != challenge.session_id || record.revoked_at.is_some()
+            })
+        {
+            write_txn.commit().map_err(|e| e.to_string())?;
+            return Err("Original customer device identity could not be verified".to_string());
+        }
+
+        let can_reauthorize_revoked_key = existing_record
+            .as_ref()
+            .is_some_and(|record| record.revoked_at.is_some() && voucher.max_devices > 1);
+        if existing_record.as_ref().is_some_and(|record| {
+            record.session_id != challenge.session_id && !can_reauthorize_revoked_key
+        }) {
+            write_txn.commit().map_err(|e| e.to_string())?;
+            return Err("Customer key is already assigned or revoked".to_string());
+        }
+
+        if can_reauthorize_revoked_key || existing_record.is_none() {
             let count = {
                 let keys = write_txn
                     .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -663,18 +669,13 @@ pub fn complete_customer_challenge(
                 keys.iter()
                     .map_err(|e| e.to_string())?
                     .map(|entry| {
-                        let (_, v) = entry.map_err(|e| e.to_string())?;
+                        let (_, value) = entry.map_err(|e| e.to_string())?;
                         let record: CustomerDeviceKey =
-                            serde_json::from_str(v.value()).map_err(|e| e.to_string())?;
-                        Ok(
-                            if record.session_id == challenge.session_id
-                                && record.revoked_at.is_none()
-                            {
-                                1usize
-                            } else {
-                                0usize
-                            },
-                        )
+                            serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                        Ok(usize::from(
+                            record.session_id == challenge.session_id
+                                && record.revoked_at.is_none(),
+                        ))
                     })
                     .collect::<Result<Vec<_>, String>>()?
                     .into_iter()
@@ -684,24 +685,38 @@ pub fn complete_customer_challenge(
                 write_txn.commit().map_err(|e| e.to_string())?;
                 return Err("This voucher has reached its device limit".to_string());
             }
-            let record = CustomerDeviceKey {
-                key_hash: key_hash.clone(),
-                session_id: challenge.session_id.clone(),
-                public_key: canonical_public_key,
-                created_at: now,
-                revoked_at: None,
-                last_ip: client_ip
-                    .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
-                    .map(|ip| ip.to_string()),
-                last_mac: current_client_mac(client_ip),
-            };
-            let encoded = serde_json::to_string(&record).map_err(|e| e.to_string())?;
-            let mut keys = write_txn
-                .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
-                .map_err(|e| e.to_string())?;
-            keys.insert(key_hash.as_str(), encoded.as_str())
-                .map_err(|e| e.to_string())?;
         }
+
+        let mut record = existing_record.take().unwrap_or_else(|| CustomerDeviceKey {
+            key_hash: key_hash.clone(),
+            session_id: challenge.session_id.clone(),
+            public_key: canonical_public_key.clone(),
+            created_at: now,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+        });
+        if can_reauthorize_revoked_key {
+            // Re-enroll a device whose previous customer account was deleted.
+            // Active keys remain bound to their existing session.
+            record.session_id = challenge.session_id.clone();
+            record.public_key = canonical_public_key;
+            record.created_at = now;
+            record.revoked_at = None;
+        }
+        record.last_ip = client_ip
+            .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
+            .map(|ip| ip.to_string())
+            .or(record.last_ip);
+        record.last_mac = current_client_mac(client_ip).or(record.last_mac);
+
+        let encoded = serde_json::to_string(&record).map_err(|e| e.to_string())?;
+        let mut keys = write_txn
+            .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        keys.insert(key_hash.as_str(), encoded.as_str())
+            .map_err(|e| e.to_string())?;
+        drop(keys);
         let browser_token = generate_browser_token()?;
         let token_hash = hash_recovery_token(&browser_token);
         let mut tokens = write_txn
@@ -1210,6 +1225,121 @@ mod tests {
             .filter(|(_, registered_session, _, _)| registered_session == &session_id)
             .count();
         assert_eq!(registered_for_session, 2);
+    }
+
+    #[test]
+    fn deleted_customer_device_can_rejoin_with_a_new_multi_device_voucher() {
+        use crate::utils::db::{
+            Session, VOUCHERS_TABLE, Voucher, create_session_without_device,
+            generate_browser_token, generate_secure_id, init_test_db_once,
+        };
+
+        init_test_db_once();
+        let signing_key = SigningKey::from_bytes(&[51u8; 32]);
+        let public_key = encode_hex(signing_key.verifying_key().as_bytes());
+        let key_hash = hash_recovery_token(&public_key);
+
+        let old_session_id = generate_secure_id().unwrap();
+        let old_browser_token = generate_browser_token().unwrap();
+        let old_session = Session::new(
+            "Deleted customer session".to_string(),
+            "192.168.1.40".to_string(),
+            current_timestamp(),
+        );
+        create_session_without_device(&old_session_id, &old_session, &old_browser_token).unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            let record = CustomerDeviceKey {
+                key_hash: key_hash.clone(),
+                session_id: old_session_id.clone(),
+                public_key: public_key.clone(),
+                created_at: current_timestamp(),
+                revoked_at: None,
+                last_ip: Some("192.168.1.41".to_string()),
+                last_mac: None,
+            };
+            let encoded = serde_json::to_string(&record).unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(key_hash.as_str(), encoded.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_write().unwrap();
+            revoke_customer_credentials_in_transaction(&txn, &old_session_id).unwrap();
+            txn.commit().unwrap();
+        }
+
+        let new_session_id = generate_secure_id().unwrap();
+        let new_browser_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mut new_session = Session::new(
+            "New multi-device voucher session".to_string(),
+            "192.168.1.50".to_string(),
+            current_timestamp(),
+        );
+        new_session.remaining_seconds = 900;
+        new_session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(&new_session_id, &new_session, &new_browser_token).unwrap();
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 100.0,
+            time: 900,
+            used: true,
+            max_devices: 2,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(current_timestamp()),
+            session_id: Some(new_session_id.clone()),
+            redeemed_at: Some(current_timestamp()),
+            voucher_reference: None,
+        };
+        let encoded = serde_json::to_string(&voucher).unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(VOUCHERS_TABLE)
+                .unwrap()
+                .insert(voucher_code.as_str(), encoded.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        let (challenge_id, challenge, _) = issue_customer_challenge(
+            "join",
+            &public_key,
+            None,
+            Some(&voucher_code),
+            Some("127.0.0.1"),
+        )
+        .unwrap();
+        let signature = encode_hex(
+            &signing_key
+                .sign(&signature_message("join", &challenge_id, &challenge))
+                .to_bytes(),
+        );
+        let joined = complete_customer_challenge(
+            "join",
+            &challenge_id,
+            &public_key,
+            &signature,
+            None,
+            Some(&voucher_code),
+            Some("192.168.1.51"),
+        )
+        .unwrap();
+
+        assert_eq!(joined.session_id, new_session_id);
+        assert!(joined.browser_token.is_some());
+        let active_record = {
+            let txn = get_db().begin_read().unwrap();
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            let encoded = keys.get(key_hash.as_str()).unwrap().unwrap();
+            serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
+        };
+        assert_eq!(active_record.session_id, new_session_id);
+        assert!(active_record.revoked_at.is_none());
     }
 
     #[test]

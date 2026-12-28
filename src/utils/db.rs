@@ -2035,7 +2035,9 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
                 Ok(usize::from(
                     record.get("session_id").and_then(serde_json::Value::as_str)
                         == Some(session_id)
-                        && record.get("revoked_at").is_none_or(serde_json::Value::is_null)
+                        && record
+                            .get("revoked_at")
+                            .is_none_or(serde_json::Value::is_null),
                 ))
             })
             .try_fold(0usize, |total, count| count.map(|count| total + count))?
@@ -2062,7 +2064,9 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
                 Ok(usize::from(
                     record.get("session_id").and_then(serde_json::Value::as_str)
                         == Some(session_id)
-                        && record.get("revoked_at").is_none_or(serde_json::Value::is_null)
+                        && record
+                            .get("revoked_at")
+                            .is_none_or(serde_json::Value::is_null),
                 ))
             })
             .try_fold(0usize, |total, count| count.map(|count| total + count))?

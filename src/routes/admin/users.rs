@@ -147,6 +147,8 @@ pub fn handle_users(server: &mut Server) {
                 let mut mac_by_session = std::collections::HashMap::new();
                 let mut devices_by_session: std::collections::HashMap<String, Vec<UserDevice>> =
                     std::collections::HashMap::new();
+                let mut active_keys_by_session: std::collections::HashMap<String, usize> =
+                    std::collections::HashMap::new();
                 if let Ok(iter) = devices.iter() {
                     for item in iter {
                         let Ok((mac, session_id)) = item else {
@@ -176,6 +178,9 @@ pub fn handle_users(server: &mut Server) {
                             else {
                                 continue;
                             };
+                            if key.revoked_at.is_none() {
+                                *active_keys_by_session.entry(key.session_id.clone()).or_default() += 1;
+                            }
                             let device = UserDevice {
                                 ip: key.last_ip.filter(|value| !value.is_empty()),
                                 mac: key.last_mac.filter(|value| !value.is_empty()),
@@ -248,7 +253,7 @@ pub fn handle_users(server: &mut Server) {
                             a.ip.cmp(&b.ip).then_with(|| a.mac.cmp(&b.mac))
                         });
                         let active_device_keys =
-                            devices.iter().filter(|device| device.active_key).count();
+                            active_keys_by_session.remove(&session_id).unwrap_or(0);
                         let mac = devices
                             .iter()
                             .find_map(|device| device.mac.clone())

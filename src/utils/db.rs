@@ -2032,7 +2032,7 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
                 let (_, value) = entry.map_err(|error| error.to_string())?;
                 let record: serde_json::Value =
                     serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                Ok(usize::from(
+                Ok::<usize, String>(usize::from(
                     record.get("session_id").and_then(serde_json::Value::as_str)
                         == Some(session_id)
                         && record
@@ -2061,7 +2061,7 @@ pub fn delete_customer_session(session_id: &str) -> Result<(), String> {
                 let (_, value) = entry.map_err(|error| error.to_string())?;
                 let record: serde_json::Value =
                     serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                Ok(usize::from(
+                Ok::<usize, String>(usize::from(
                     record.get("session_id").and_then(serde_json::Value::as_str)
                         == Some(session_id)
                         && record

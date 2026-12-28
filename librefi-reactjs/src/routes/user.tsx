@@ -15,6 +15,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UserType } from ".././types/user";
 import { toast } from "#components/ui/toast";
+import { BrandingMarkup } from "#lib/brandingMarkup";
 import {
     authenticateStoredCustomerKey,
     clearStoredCustomerKey,
@@ -29,6 +30,12 @@ function User() {
     const [vendoOfflineNotice, setVendoOfflineNotice] = useState(false);
     const [branding, setBranding] = useState({
         title: "//NetSnꝍpPisoWifi", subtitle: "",
+        title_markup: `<h1 className="text-2xl font-extrabold tracking-tight">
+  <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">//</span>
+  <span>NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>p</span>
+  <span className="ml-1">PisoWifi</span>
+</h1>`,
+        subtitle_markup: "",
         slash_color: "#facc15", title_color: "#000000",
         title_font_size: 24, title_font_weight: 800, title_letter_spacing: "-0.025em",
         slash_font_size: 30, slash_letter_spacing: "-0.22em",
@@ -398,44 +405,8 @@ function User() {
         >
             <main className="max-w-lg w-full px-6 py-8">
             <header className="text-center mb-8">
-                <h1
-                    className="font-extrabold"
-                    style={{
-                        color: branding.title_color,
-                        fontSize: branding.title_font_size,
-                        fontWeight: branding.title_font_weight,
-                        letterSpacing: branding.title_letter_spacing,
-                        lineHeight: 1.2
-                    }}
-                >
-                    {branding.title.startsWith("//") && (
-                        <span style={{
-                            color: branding.slash_color,
-                            fontSize: branding.slash_font_size,
-                            fontWeight: 900,
-                            letterSpacing: branding.slash_letter_spacing
-                        }}>//</span>
-                    )}
-                    {(branding.title.startsWith("//") ? branding.title.slice(2) : branding.title)
-                        .split("ꝍ")
-                        .map((part, index, parts) => (
-                            <span key={index}>
-                                {part}
-                                {index < parts.length - 1 && (
-                                    <span style={{ fontSize: branding.slash_font_size }}>ꝍ</span>
-                                )}
-                            </span>
-                        ))}
-                </h1>
-                {branding.subtitle && (
-                    <p style={{
-                        color: branding.subtitle_color,
-                        fontSize: branding.subtitle_font_size,
-                        fontWeight: branding.subtitle_font_weight
-                    }}>
-                        {branding.subtitle}
-                    </p>
-                )}
+                <BrandingMarkup source={branding.title_markup} fallback={branding.title} />
+                <BrandingMarkup source={branding.subtitle_markup} fallback={null} />
 
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground/70">
                         {status === "Testing" ? (

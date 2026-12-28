@@ -5,6 +5,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { toast } from "../ui/toast";
 import { Loader2 } from "lucide-react";
+import { BrandingMarkup } from "#lib/brandingMarkup";
 import { Switch } from "../ui/switch";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../ui/dialog";
 
@@ -59,6 +60,16 @@ export default function AdminSettings() {
     const [usbBackupBusy, setUsbBackupBusy] = useState(false);
     const defaultBranding = {
         title: "//NetSnꝍpPisoWifi", subtitle: "",
+        title_markup: `<h1 className="text-2xl font-extrabold tracking-tight">
+  <span className="text-3xl text-yellow-400 font-black tracking-[-0.22em]">
+    //
+  </span>
+  <span>
+    NetSn<span className="text-3xl font-extrabold tracking-tight">ꝍ</span>p
+  </span>
+  <span className="ml-1">PisoWifi</span>
+</h1>`,
+        subtitle_markup: "",
         slash_color: "#facc15", title_color: "#000000",
         title_font_size: 24, title_font_weight: 800, title_letter_spacing: "-0.025em",
         slash_font_size: 30, slash_letter_spacing: "-0.22em",
@@ -443,33 +454,28 @@ export default function AdminSettings() {
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div>
                     <h2 className="text-lg font-semibold">Customer Branding</h2>
-                    <p className="text-sm text-foreground/60">Edit the customer-page title, subtitle, colors, and typography. Changes affect only the customer header.</p>
+                    <p className="text-sm text-foreground/60">Edit the customer header with safe JSX-like markup and Tailwind-style classes. JavaScript execution and unsupported HTML are not allowed.</p>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5 sm:col-span-2"><Label>Title</Label><Input maxLength={80} value={branding.title} onChange={e => setBranding(current => ({ ...current, title: e.target.value }))} /></div>
-                    <div className="space-y-1.5 sm:col-span-2"><Label>Subtitle</Label><Input maxLength={120} value={branding.subtitle} onChange={e => setBranding(current => ({ ...current, subtitle: e.target.value }))} placeholder="Leave blank to hide the subtitle" /></div>
-                    <div className="space-y-1.5"><Label>Title color</Label><Input type="color" value={branding.title_color} onChange={e => setBranding(current => ({ ...current, title_color: e.target.value }))} /></div>
-                    <div className="space-y-1.5"><Label>Slash (//) color</Label><Input type="color" value={branding.slash_color} onChange={e => setBranding(current => ({ ...current, slash_color: e.target.value }))} /></div>
-                    <div className="space-y-1.5"><Label>Title font size (px)</Label><Input type="number" min={12} max={48} value={branding.title_font_size} onChange={e => setBranding(current => ({ ...current, title_font_size: Math.max(12, Math.min(48, Number(e.target.value) || 24)) }))} /></div>
-                    <div className="space-y-1.5"><Label>Title font weight</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={branding.title_font_weight} onChange={e => setBranding(current => ({ ...current, title_font_weight: Number(e.target.value) }))}><option value={600}>Semi-bold</option><option value={700}>Bold</option><option value={800}>Extra-bold</option><option value={900}>Black</option></select></div>
-                    <div className="space-y-1.5"><Label>Slash font size (px)</Label><Input type="number" min={18} max={48} value={branding.slash_font_size} onChange={e => setBranding(current => ({ ...current, slash_font_size: Math.max(18, Math.min(48, Number(e.target.value) || 30)) }))} /></div>
-                    <div className="space-y-1.5"><Label>Slash letter spacing</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={branding.slash_letter_spacing} onChange={e => setBranding(current => ({ ...current, slash_letter_spacing: e.target.value }))}><option value="-0.22em">Extra tight (default)</option><option value="-0.1em">Tight</option><option value="0em">Normal</option><option value="0.025em">Wide</option></select></div>
-                    <div className="space-y-1.5"><Label>Subtitle color</Label><Input type="color" value={branding.subtitle_color} onChange={e => setBranding(current => ({ ...current, subtitle_color: e.target.value }))} /></div>
-                    <div className="space-y-1.5"><Label>Subtitle font size (px)</Label><Input type="number" min={10} max={32} value={branding.subtitle_font_size} onChange={e => setBranding(current => ({ ...current, subtitle_font_size: Math.max(10, Math.min(32, Number(e.target.value) || 14)) }))} /></div>
-                    <div className="space-y-1.5"><Label>Subtitle font weight</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={branding.subtitle_font_weight} onChange={e => setBranding(current => ({ ...current, subtitle_font_weight: Number(e.target.value) }))}><option value={400}>Normal</option><option value={500}>Medium</option><option value={600}>Semi-bold</option><option value={700}>Bold</option><option value={800}>Extra-bold</option></select></div>
-                    <div className="space-y-1.5"><Label>Title letter spacing</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={branding.title_letter_spacing} onChange={e => setBranding(current => ({ ...current, title_letter_spacing: e.target.value }))}><option value="-0.05em">Tight</option><option value="-0.025em">Slightly tight (default)</option><option value="0em">Normal</option><option value="0.025em">Wide</option><option value="0.05em">Wider</option></select></div>
+                <div className="space-y-2">
+                    <Label>Title JSX</Label>
+                    <textarea className="min-h-64 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed" spellCheck={false} value={branding.title_markup} onChange={e => setBranding(current => ({ ...current, title_markup: e.target.value }))} />
+                    <p className="text-xs text-foreground/50">Allowed tags: h1, h2, h3, p, span, strong, b, em, i, small, div and br. Use className for styling.</p>
+                </div>
+                <div className="space-y-2">
+                    <Label>Subtitle JSX</Label>
+                    <textarea className="min-h-28 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs leading-relaxed" spellCheck={false} value={branding.subtitle_markup} onChange={e => setBranding(current => ({ ...current, subtitle_markup: e.target.value }))} placeholder={'<p className="text-sm text-gray-500">Your subtitle</p>'} />
                 </div>
                 <div className="rounded-lg border border-border p-4">
-                    <p className="mb-2 text-xs text-foreground/60">Live preview</p>
+                    <p className="mb-3 text-xs text-foreground/60">Live preview</p>
                     <div className="text-center">
-                        <div style={{ color: branding.title_color, fontSize: branding.title_font_size, fontWeight: branding.title_font_weight, letterSpacing: branding.title_letter_spacing, lineHeight: 1.2 }}>
-                            {branding.title.startsWith("//") && <span style={{ color: branding.slash_color, fontSize: branding.slash_font_size, fontWeight: 900, letterSpacing: branding.slash_letter_spacing }}>//</span>}
-                            {branding.title.startsWith("//") ? branding.title.slice(2).split("ꝍ").map((part, index, parts) => <span key={index}>{part}{index < parts.length - 1 && <span style={{ fontSize: branding.slash_font_size }}>ꝍ</span>}</span>) : branding.title}
-                        </div>
-                        {branding.subtitle && <p style={{ color: branding.subtitle_color, fontSize: branding.subtitle_font_size, fontWeight: branding.subtitle_font_weight }}>{branding.subtitle}</p>}
+                        <BrandingMarkup source={branding.title_markup} fallback={branding.title} />
+                        <BrandingMarkup source={branding.subtitle_markup} fallback={null} />
                     </div>
                 </div>
-                <div className="flex justify-end"><Button disabled={brandingBusy} onClick={saveBranding}>{brandingBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Customer Branding</Button></div>
+                <div className="flex justify-between gap-2">
+                    <Button variant="outline" disabled={brandingBusy} onClick={() => setBranding(defaultBranding)}>Reset to Default</Button>
+                    <Button disabled={brandingBusy} onClick={saveBranding}>{brandingBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Customer Branding</Button>
+                </div>
             </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-4">

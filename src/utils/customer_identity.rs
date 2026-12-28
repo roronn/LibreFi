@@ -651,9 +651,9 @@ pub fn complete_customer_challenge(
             return Err("Original customer device identity could not be verified".to_string());
         }
 
-        let can_reauthorize_revoked_key = existing_record.as_ref().is_some_and(|record| {
-            record.revoked_at.is_some() && voucher.max_devices > 1
-        });
+        let can_reauthorize_revoked_key = existing_record
+            .as_ref()
+            .is_some_and(|record| record.revoked_at.is_some() && voucher.max_devices > 1);
         if existing_record.as_ref().is_some_and(|record| {
             record.session_id != challenge.session_id && !can_reauthorize_revoked_key
         }) {
@@ -673,7 +673,8 @@ pub fn complete_customer_challenge(
                         let record: CustomerDeviceKey =
                             serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
                         Ok(usize::from(
-                            record.session_id == challenge.session_id && record.revoked_at.is_none(),
+                            record.session_id == challenge.session_id
+                                && record.revoked_at.is_none(),
                         ))
                     })
                     .collect::<Result<Vec<_>, String>>()?
@@ -1306,15 +1307,28 @@ mod tests {
         }
 
         let (challenge_id, challenge, _) = issue_customer_challenge(
-            "join", &public_key, None, Some(&voucher_code), Some("127.0.0.1"),
-        ).unwrap();
+            "join",
+            &public_key,
+            None,
+            Some(&voucher_code),
+            Some("127.0.0.1"),
+        )
+        .unwrap();
         let signature = encode_hex(
-            &signing_key.sign(&signature_message("join", &challenge_id, &challenge)).to_bytes(),
+            &signing_key
+                .sign(&signature_message("join", &challenge_id, &challenge))
+                .to_bytes(),
         );
         let joined = complete_customer_challenge(
-            "join", &challenge_id, &public_key, &signature, None,
-            Some(&voucher_code), Some("192.168.1.51"),
-        ).unwrap();
+            "join",
+            &challenge_id,
+            &public_key,
+            &signature,
+            None,
+            Some(&voucher_code),
+            Some("192.168.1.51"),
+        )
+        .unwrap();
 
         assert_eq!(joined.session_id, new_session_id);
         assert!(joined.browser_token.is_some());

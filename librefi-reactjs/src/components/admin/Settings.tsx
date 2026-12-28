@@ -57,6 +57,15 @@ export default function AdminSettings() {
     const [changingAdminPassword, setChangingAdminPassword] = useState(false);
     const [usbBackup, setUsbBackup] = useState<{ enabled: boolean; connected: boolean; backups: string[]; message: string; backup_active?: boolean; attempts?: number; failed?: boolean }>({ enabled: false, connected: false, backups: [], message: "Loading USB backup status..." });
     const [usbBackupBusy, setUsbBackupBusy] = useState(false);
+    const defaultBranding = {
+        title: "//NetSnꝍpPisoWifi", subtitle: "",
+        slash_color: "#facc15", title_color: "#000000",
+        title_font_size: 24, title_font_weight: 800, title_letter_spacing: "-0.025em",
+        slash_font_size: 30, slash_letter_spacing: "-0.22em",
+        subtitle_color: "#000000", subtitle_font_size: 14, subtitle_font_weight: 400
+    };
+    const [branding, setBranding] = useState(defaultBranding);
+    const [brandingBusy, setBrandingBusy] = useState(false);
 
     async function loadSettings() {
         const query = adminQuery({ action: "get" });
@@ -86,6 +95,12 @@ export default function AdminSettings() {
             const data = await resCreditValidity.json();
             setCreditValidityEnabled(data.enabled === true);
             setCreditValidityMultiplier(Math.max(1.5, Number(data.multiplier_tenths || 15) / 10));
+        }
+
+        const resBranding = await fetch(`/api/admin/branding?payload=${encodeURIComponent(query)}`);
+        if (resBranding.ok) {
+            const data = await resBranding.json();
+            setBranding({ ...defaultBranding, ...data });
         }
 
         const resSession = await fetch(`/api/admin/session-settings?payload=${encodeURIComponent(query)}`);
@@ -321,6 +336,21 @@ export default function AdminSettings() {
         } finally { setLoadingNetwork(false); }
     }
 
+    async function saveBranding() {
+        setBrandingBusy(true);
+        try {
+            const response = await fetch("/api/admin/branding", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(branding)
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || "Unable to save customer branding.");
+            toast.success("Customer branding saved", { position: "top-center", description: "The customer header now uses the saved title and styling." });
+        } catch (error) {
+            toast.error("Could not save customer branding", { position: "top-center", description: error instanceof Error ? error.message : "Unable to save customer branding." });
+        } finally { setBrandingBusy(false); }
+    }
+
     async function saveSessionSettings() {
         setLoadingSessionSettings(true);
         try {
@@ -410,6 +440,35 @@ export default function AdminSettings() {
 
     return (
         <div className="p-4 pt-0 flex flex-col gap-6 pb-20 mx-auto">
+            <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
+                <div>
+                    <h2 className="text-lg font-semibold">Customer Branding</h2>
+                    <p className="text-sm text-foreground/60">Edit the customer-page title, subtitle, colors, and typography. Changes affect only the customer header.</p>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5 sm:col-span-2"><Label>Title</Label><Input maxLength={80} value={branding.title} onChange={e => setBranding(current => ({ ...current, title: e.target.value }))} /></div>
+                    <div className="space-y-1.5 sm:col-span-2"><Label>Subtitle</Label><Input maxLength={120} value={branding.subtitle} onChange={e => setBranding(current => ({ ...current, subtitle: e.target.value }))} placeholder="Leave blank to hide the subtitle" /></div>
+                    <div className="space-y-1.5"><Label>Title color</Label><Input type="color" value={branding.title_color} onChange={e => setBranding(current => ({ ...current, title_color: e.target.value }))} /></div>
+                    <div className="space-y-1.5"><Label>Slash (//) color</Label><Input type="color" value={branding.slash_color} onChange={e => setBranding(current => ({ ...current, slash_color: e.target.value }))} /></div>
+                    <div className="space-y-1.5"><Label>Title font size (px)</Label><Input type="number" min={12} max={48} value={branding.title_font_size} onChange={e => setBranding(current => ({ ...current, title_font_size: Math.max(12, Math.min(48, Number(e.target.value) || 24)) }))} /></div>
+                    <div className="space-y-1.5"><Label>Title font weight</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={branding.title_font_weight} onChange={e => setBranding(current => ({ ...current, title_font_weight: Number(e.target.value) }))}><option value={600}>Semi-bold</option><option value={700}>Bold</option><option value={800}>Extra-bold</option><option value={900}>Black</option></select></div>
+                    <div className="space-y-1.5"><Label>Subtitle color</Label><Input type="color" value={branding.subtitle_color} onChange={e => setBranding(current => ({ ...current, subtitle_color: e.target.value }))} /></div>
+                    <div className="space-y-1.5"><Label>Subtitle font size (px)</Label><Input type="number" min={10} max={32} value={branding.subtitle_font_size} onChange={e => setBranding(current => ({ ...current, subtitle_font_size: Math.max(10, Math.min(32, Number(e.target.value) || 14)) }))} /></div>
+                    <div className="space-y-1.5"><Label>Subtitle font weight</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={branding.subtitle_font_weight} onChange={e => setBranding(current => ({ ...current, subtitle_font_weight: Number(e.target.value) }))}><option value={400}>Normal</option><option value={500}>Medium</option><option value={600}>Semi-bold</option><option value={700}>Bold</option><option value={800}>Extra-bold</option></select></div>
+                    <div className="space-y-1.5"><Label>Title letter spacing</Label><select className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={branding.title_letter_spacing} onChange={e => setBranding(current => ({ ...current, title_letter_spacing: e.target.value }))}><option value="-0.05em">Tight</option><option value="-0.025em">Slightly tight (default)</option><option value="0em">Normal</option><option value="0.025em">Wide</option><option value="0.05em">Wider</option></select></div>
+                </div>
+                <div className="rounded-lg border border-border p-4">
+                    <p className="mb-2 text-xs text-foreground/60">Live preview</p>
+                    <div className="text-center">
+                        <div style={{ color: branding.title_color, fontSize: branding.title_font_size, fontWeight: branding.title_font_weight, letterSpacing: branding.title_letter_spacing, lineHeight: 1.2 }}>
+                            {branding.title.startsWith("//") && <span style={{ color: branding.slash_color, fontSize: branding.slash_font_size, fontWeight: 900, letterSpacing: branding.slash_letter_spacing }}>//</span>}
+                            {branding.title.startsWith("//") ? branding.title.slice(2).split("ꝍ").map((part, index, parts) => <span key={index}>{part}{index < parts.length - 1 && <span style={{ fontSize: branding.slash_font_size }}>ꝍ</span>}</span>) : branding.title}
+                        </div>
+                        {branding.subtitle && <p style={{ color: branding.subtitle_color, fontSize: branding.subtitle_font_size, fontWeight: branding.subtitle_font_weight }}>{branding.subtitle}</p>}
+                    </div>
+                </div>
+                <div className="flex justify-end"><Button disabled={brandingBusy} onClick={saveBranding}>{brandingBusy ? <Loader2 className="animate-spin mr-2" size={16} /> : null}Save Customer Branding</Button></div>
+            </div>
             <div className="border border-border p-6 rounded-xl flex flex-col gap-4">
                 <div className="flex items-start justify-between gap-4">
                     <div>

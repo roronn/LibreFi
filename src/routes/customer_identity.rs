@@ -67,7 +67,10 @@ pub fn customer_identity(server: &mut Server) {
                 response.content_type = "application/json".to_string();
             }
             Err(error) => {
-                crate::debug_println!("Customer challenge request rejected: {}", error);
+                eprintln!(
+                    "Customer challenge request rejected from {}: {}",
+                    request.ip, error
+                );
                 if error.starts_with("Too many device-join attempts.") {
                     let retry_after_seconds = error
                         .split("Try again in ")
@@ -167,7 +170,10 @@ pub fn customer_identity(server: &mut Server) {
                 response.content_type = "application/json".to_string();
             }
             Err(error) => {
-                crate::debug_println!("Customer device join rejected: {}", error);
+                eprintln!(
+                    "Customer device join rejected from {}: {}",
+                    request.ip, error
+                );
                 json_error(401, "Voucher could not authorize this device", response);
             }
         }

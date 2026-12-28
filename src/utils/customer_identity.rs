@@ -661,7 +661,7 @@ pub fn complete_customer_challenge(
             return Err("Customer key is already assigned or revoked".to_string());
         }
 
-        if can_reauthorize_revoked_key {
+        if can_reauthorize_revoked_key || existing_record.is_none() {
             let count = {
                 let keys = write_txn
                     .open_table(CUSTOMER_DEVICE_KEYS_TABLE)

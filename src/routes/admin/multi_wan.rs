@@ -119,6 +119,7 @@ pub fn handle_multi_wan(server: &mut Server) {
                 return;
             }
         };
+        let previous_config = load_multi_wan_config();
         if let Err(error) = save_multi_wan_config(&config) {
             res.status = 400;
             res.body = serde_json::to_vec(&json!({ "error": error })).unwrap_or_default();
@@ -132,8 +133,17 @@ pub fn handle_multi_wan(server: &mut Server) {
                 res.body = serde_json::to_vec(&result).unwrap_or_default();
             }
             Err(error) => {
+                let rollback = save_multi_wan_config(&previous_config);
+                let message = match rollback {
+                    Ok(()) => format!(
+                        "{error}. The previously saved Multi-WAN configuration was restored."
+                    ),
+                    Err(rollback_error) => format!(
+                        "{error}. Failed to restore the previous saved configuration: {rollback_error}"
+                    ),
+                };
                 res.status = 400;
-                res.body = serde_json::to_vec(&json!({ "error": error })).unwrap_or_default();
+                res.body = serde_json::to_vec(&json!({ "error": message })).unwrap_or_default();
             }
         }
         res.content_type = "application/json".to_string();

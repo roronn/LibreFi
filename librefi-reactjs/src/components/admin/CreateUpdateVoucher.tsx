@@ -53,7 +53,6 @@ export default function CreateEditVoucher({
     const [hours, setHours] = useState("");
     const [minutes, setMinutes] = useState("");
     const [quantity, setQuantity] = useState("10");
-    const [maxDevices, setMaxDevices] = useState("1");
     const [loading, setLoading] = useState(false);
     const [open, setOpen] = useState(false);
     const [dialog, setDialog] = useState(false);
@@ -72,9 +71,7 @@ export default function CreateEditVoucher({
             const rows: RateType[] = Array.isArray(json.rows) ? json.rows : [];
             setRates(rows);
             const selectedRate = rows.find((rate) => String(rate.id) === selectedRateId);
-            if (selectedRate) {
-                setMaxDevices(String(selectedRate.rate.max_users));
-            } else if (selectedRateId) {
+            if (!selectedRate && selectedRateId) {
                 setSelectedRateId("");
             }
             toast.success("Rates refreshed", { description: `${rows.length} configured rates available.`, position: "top-center" });
@@ -93,7 +90,6 @@ export default function CreateEditVoucher({
         setDays(String(Math.floor(selected.rate.time / 86400)));
         setHours(String(Math.floor((selected.rate.time % 86400) / 3600)));
         setMinutes(String(Math.floor((selected.rate.time % 3600) / 60)));
-        setMaxDevices(String(selected.rate.max_users));
     }
 
     async function generateBatch() {
@@ -109,6 +105,10 @@ export default function CreateEditVoucher({
         const numericTime =
             numericDays * 86400 + numericHours * 3600 + numericMinutes * 60;
         const numericQuantity = Number(quantity);
+        const selectedRate = mode === "rates"
+            ? rates.find((rate) => String(rate.id) === selectedRateId)
+            : undefined;
+        const numericMaxDevices = selectedRate ? selectedRate.rate.max_users : 1;
 
         if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
             toast.error("Invalid price", {
@@ -127,15 +127,6 @@ export default function CreateEditVoucher({
             toast.error("Invalid validity", {
                 description:
                     "Enter a positive whole-number duration in days, hours, or minutes. The combined duration is too large.",
-                position: "top-center",
-            });
-            return;
-        }
-
-        const numericMaxDevices = Number(maxDevices);
-        if (!Number.isSafeInteger(numericMaxDevices) || numericMaxDevices < 1) {
-            toast.error("Invalid device limit", {
-                description: "Maximum devices must be a positive whole number.",
                 position: "top-center",
             });
             return;
@@ -276,11 +267,6 @@ export default function CreateEditVoucher({
                                     <p className="text-xs text-muted-foreground">Voucher price and validity will use the selected rate.</p>
                                 ) : null}
 
-                                <div className="space-y-1.5">
-                                    <Label>Maximum devices per voucher</Label>
-                                    <Input type="number" min="1" step="1" value={maxDevices} onChange={(event) => setMaxDevices(event.target.value)} readOnly={mode === "rates"} />
-                                    <p className="text-xs text-muted-foreground">{mode === "rates" ? "Automatically taken from the selected rate." : "Counts unique registered devices. Each voucher shares one session and countdown."}</p>
-                                </div>
                                 <div className="space-y-1.5">
                                     <Label>Quantity (1–500)</Label>
                                     <Input type="number" min="1" max="500" step="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} />

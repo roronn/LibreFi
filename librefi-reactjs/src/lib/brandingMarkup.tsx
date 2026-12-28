@@ -65,7 +65,7 @@ export function BrandingMarkup({ source, fallback }: { source: string; fallback?
     try {
         const document = new DOMParser().parseFromString(source, "text/html");
         const renderNode = (node: Node, key: string): ReactNode => {
-            if (node.nodeType === Node.TEXT_NODE) return node.textContent;
+            if (node.nodeType === Node.TEXT_NODE) return node.textContent?.trim() || null;
             if (node.nodeType !== Node.ELEMENT_NODE) return null;
             const element = node as HTMLElement;
             const tag = element.tagName.toLowerCase();

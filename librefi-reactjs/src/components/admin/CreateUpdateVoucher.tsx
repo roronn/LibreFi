@@ -3,7 +3,7 @@ import {
     PopoverContent,
     PopoverTrigger,
 } from "#components/ui/popover";
-import { CheckCircle2, Loader2Icon } from "lucide-react";
+import { CheckCircle2, Loader2Icon, RefreshCw } from "lucide-react";
 import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { toast } from "../ui/toast";
@@ -16,7 +16,6 @@ import {
 import { useState } from "react";
 import { formatSeconds } from "#lib/utils";
 import { Button } from "../ui/button";
-import { RefreshCw } from "lucide-react";
 import type { RateType } from "../../types/rates";
 
 function numericDurationPreview(days: string, hours: string, minutes: string) {

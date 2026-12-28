@@ -14,7 +14,11 @@ struct RedeemBody {
     browser_token: Option<String>,
 }
 
-fn normalize_voucher_code(code: &str) -> String {\n    code.trim().to_ascii_lowercase()\n}\n\nfn masked_voucher_code(code: &str) -> String {
+fn normalize_voucher_code(code: &str) -> String {
+    code.trim().to_ascii_lowercase()
+}
+
+fn masked_voucher_code(code: &str) -> String {
     let chars: Vec<char> = code.chars().collect();
     if chars.len() == 6 {
         format!("{}*{}{}*{}", chars[0], chars[2], chars[3], chars[5])
@@ -122,7 +126,8 @@ pub fn redeem(server: &mut Server) {
             }
         };
 
-        let normalized_code = normalize_voucher_code(&body.code);\n        let code = normalized_code.as_str();
+        let normalized_code = normalize_voucher_code(&body.code);
+        let code = normalized_code.as_str();
 
         if code.is_empty() || code.len() > 64 {
             json_error(400, "Invalid voucher code", res);
@@ -434,4 +439,14 @@ pub fn redeem(server: &mut Server) {
         }
     });
 }
-\n#[cfg(test)]\nmod voucher_code_normalization_tests {\n    use super::normalize_voucher_code;\n\n    #[test]\n    fn voucher_codes_are_normalized_case_insensitively() {\n        assert_eq!(normalize_voucher_code(" AbC123 "), "abc123");\n        assert_eq!(normalize_voucher_code("a1b2c3"), "a1b2c3");\n    }\n}\n
+
+#[cfg(test)]
+mod voucher_code_normalization_tests {
+    use super::normalize_voucher_code;
+
+    #[test]
+    fn voucher_codes_are_normalized_case_insensitively() {
+        assert_eq!(normalize_voucher_code(" AbC123 "), "abc123");
+        assert_eq!(normalize_voucher_code("a1b2c3"), "a1b2c3");
+    }
+}

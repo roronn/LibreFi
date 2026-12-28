@@ -192,6 +192,7 @@ fn main() {
     }
 
     index(&mut server);
+    routes::branding::handle_branding(&mut server);
 
     #[cfg(windows)]
     server.post("/test/add-time", |_, res| {

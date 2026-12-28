@@ -3,13 +3,31 @@ use crate::utils::db::{
     DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE, Voucher, current_timestamp, get_db,
 };
 use redb::{ReadableDatabase, ReadableTable};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::auth::parse_admin_payload;
 
 #[derive(serde::Deserialize, Default)]
 struct GetUsersPayload {
     page: Option<usize>,
+}
+
+#[derive(Serialize, Clone)]
+struct UserDevice {
+    ip: Option<String>,
+    mac: Option<String>,
+    active_key: bool,
+}
+
+#[derive(Deserialize)]
+struct CustomerDeviceKeyRecord {
+    session_id: String,
+    #[serde(default)]
+    revoked_at: Option<u64>,
+    #[serde(default)]
+    last_ip: Option<String>,
+    #[serde(default)]
+    last_mac: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -23,6 +41,8 @@ struct UserWithMac {
     pause_day: u32,
     remaining_seconds: u64,
     voucher_codes: Vec<String>,
+    devices: Vec<UserDevice>,
+    active_device_keys: usize,
 }
 
 #[derive(Serialize)]
@@ -125,14 +145,51 @@ pub fn handle_users(server: &mut Server) {
                 // truth for customer identity. Browser-token sessions may
                 // legitimately have no MAC mapping (including the demo flow).
                 let mut mac_by_session = std::collections::HashMap::new();
+                let mut devices_by_session: std::collections::HashMap<String, Vec<UserDevice>> =
+                    std::collections::HashMap::new();
                 if let Ok(iter) = devices.iter() {
                     for item in iter {
                         let Ok((mac, session_id)) = item else {
                             continue;
                         };
-                        mac_by_session
-                            .entry(session_id.value().to_string())
-                            .or_insert_with(|| mac.value().to_string());
+                        let session_id = session_id.value().to_string();
+                        let mac = mac.value().to_string();
+                        mac_by_session.entry(session_id.clone()).or_insert_with(|| mac.clone());
+                        devices_by_session.entry(session_id).or_default().push(UserDevice {
+                            ip: None,
+                            mac: Some(mac),
+                            active_key: false,
+                        });
+                    }
+                }
+
+                // Include safe device metadata from registered customer keys.
+                // Never return key hashes or public keys to the Admin UI.
+                if let Ok(customer_keys) = read_txn.open_table(
+                    crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE,
+                ) {
+                    if let Ok(iter) = customer_keys.iter() {
+                        for item in iter {
+                            let Ok((_key_hash, value)) = item else { continue };
+                            let Ok(key) =
+                                serde_json::from_str::<CustomerDeviceKeyRecord>(value.value())
+                            else {
+                                continue;
+                            };
+                            let device = UserDevice {
+                                ip: key.last_ip.filter(|value| !value.is_empty()),
+                                mac: key.last_mac.filter(|value| !value.is_empty()),
+                                active_key: key.revoked_at.is_none(),
+                            };
+                            let entries = devices_by_session.entry(key.session_id).or_default();
+                            if let Some(existing) = entries.iter_mut().find(|existing| {
+                                existing.ip == device.ip && existing.mac == device.mac
+                            }) {
+                                existing.active_key |= device.active_key;
+                            } else {
+                                entries.push(device);
+                            }
+                        }
                     }
                 }
 
@@ -186,9 +243,16 @@ pub fn handle_users(server: &mut Server) {
                         }
 
                         let session_id = session_id.value().to_string();
-                        let mac = mac_by_session
-                            .get(&session_id)
-                            .cloned()
+                        let mut devices = devices_by_session.remove(&session_id).unwrap_or_default();
+                        devices.sort_by(|a, b| {
+                            a.ip.cmp(&b.ip).then_with(|| a.mac.cmp(&b.mac))
+                        });
+                        let active_device_keys =
+                            devices.iter().filter(|device| device.active_key).count();
+                        let mac = devices
+                            .iter()
+                            .find_map(|device| device.mac.clone())
+                            .or_else(|| mac_by_session.get(&session_id).cloned())
                             .unwrap_or_else(|| "-".to_string());
                         let mut voucher_codes =
                             vouchers_by_session.remove(&session_id).unwrap_or_default();
@@ -207,6 +271,8 @@ pub fn handle_users(server: &mut Server) {
                                 .into_iter()
                                 .map(|(_, code)| code)
                                 .collect(),
+                            devices,
+                            active_device_keys,
                         });
                     }
                 }

@@ -48,14 +48,23 @@ fn valid_color(value: &Value) -> bool {
 }
 
 fn valid_number(value: &Value, min: u64, max: u64) -> bool {
-    value.as_u64().is_some_and(|number| (min..=max).contains(&number))
+    value
+        .as_u64()
+        .is_some_and(|number| (min..=max).contains(&number))
 }
 
 fn validate_branding(value: &Value) -> Result<Value, &'static str> {
     let defaults = default_branding();
-    let title = value.get("title").and_then(Value::as_str).ok_or("Title is required")?;
-    let subtitle = value.get("subtitle").and_then(Value::as_str).ok_or("Subtitle must be text")?;
-    if title.trim().is_empty() || title.chars().count() > 80 || title.chars().any(char::is_control) {
+    let title = value
+        .get("title")
+        .and_then(Value::as_str)
+        .ok_or("Title is required")?;
+    let subtitle = value
+        .get("subtitle")
+        .and_then(Value::as_str)
+        .ok_or("Subtitle must be text")?;
+    if title.trim().is_empty() || title.chars().count() > 80 || title.chars().any(char::is_control)
+    {
         return Err("Title must contain 1 to 80 printable characters");
     }
     if subtitle.chars().count() > 120 || subtitle.chars().any(char::is_control) {
@@ -88,8 +97,14 @@ fn validate_branding(value: &Value) -> Result<Value, &'static str> {
         }
     }
     for (field, allowed) in [
-        ("title_letter_spacing", &["-0.05em", "-0.025em", "0em", "0.025em", "0.05em"][..]),
-        ("slash_letter_spacing", &["-0.22em", "-0.1em", "0em", "0.025em"][..]),
+        (
+            "title_letter_spacing",
+            &["-0.05em", "-0.025em", "0em", "0.025em", "0.05em"][..],
+        ),
+        (
+            "slash_letter_spacing",
+            &["-0.22em", "-0.1em", "0em", "0.025em"][..],
+        ),
     ] {
         let Some(spacing) = value.get(field).and_then(Value::as_str) else {
             return Err("Letter spacing is invalid");
@@ -101,9 +116,17 @@ fn validate_branding(value: &Value) -> Result<Value, &'static str> {
 
     let mut normalized = defaults;
     for field in [
-        "title", "subtitle", "slash_color", "title_color", "title_font_size",
-        "title_font_weight", "title_letter_spacing", "slash_font_size",
-        "slash_letter_spacing", "subtitle_color", "subtitle_font_size",
+        "title",
+        "subtitle",
+        "slash_color",
+        "title_color",
+        "title_font_size",
+        "title_font_weight",
+        "title_letter_spacing",
+        "slash_font_size",
+        "slash_letter_spacing",
+        "subtitle_color",
+        "subtitle_font_size",
         "subtitle_font_weight",
     ] {
         normalized[field] = value[field].clone();
@@ -116,7 +139,8 @@ pub fn handle_branding(server: &mut Server) {
         res.status = 200;
         res.body = serde_json::to_vec(&load_branding()).unwrap_or_else(|_| b"{}".to_vec());
         res.content_type = "application/json".to_string();
-        res.headers.insert("Cache-Control".to_string(), "no-store".to_string());
+        res.headers
+            .insert("Cache-Control".to_string(), "no-store".to_string());
     });
 
     server.get("/api/admin/branding", |req, res| {
@@ -169,7 +193,8 @@ pub fn handle_branding(server: &mut Server) {
             Ok(txn) => txn,
             Err(error) => {
                 res.status = 500;
-                res.body = serde_json::to_vec(&json!({"error": error.to_string()})).unwrap_or_default();
+                res.body =
+                    serde_json::to_vec(&json!({"error": error.to_string()})).unwrap_or_default();
                 res.content_type = "application/json".to_string();
                 return;
             }
@@ -179,14 +204,16 @@ pub fn handle_branding(server: &mut Server) {
                 Ok(table) => table,
                 Err(error) => {
                     res.status = 500;
-                    res.body = serde_json::to_vec(&json!({"error": error.to_string()})).unwrap_or_default();
+                    res.body = serde_json::to_vec(&json!({"error": error.to_string()}))
+                        .unwrap_or_default();
                     res.content_type = "application/json".to_string();
                     return;
                 }
             };
             if let Err(error) = table.insert("customer_branding", encoded.as_str()) {
                 res.status = 500;
-                res.body = serde_json::to_vec(&json!({"error": error.to_string()})).unwrap_or_default();
+                res.body =
+                    serde_json::to_vec(&json!({"error": error.to_string()})).unwrap_or_default();
                 res.content_type = "application/json".to_string();
                 return;
             }

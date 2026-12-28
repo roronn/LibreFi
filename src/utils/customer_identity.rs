@@ -657,6 +657,22 @@ pub fn complete_customer_challenge(
         if existing_record.as_ref().is_some_and(|record| {
             record.session_id != challenge.session_id && !can_reauthorize_revoked_key
         }) {
+            if let Some(record) = existing_record.as_ref() {
+                let prior_session_exists = {
+                    let sessions = write_txn
+                        .open_table(SESSIONS_TABLE)
+                        .map_err(|error| error.to_string())?;
+                    sessions
+                        .get(record.session_id.as_str())
+                        .map_err(|error| error.to_string())?
+                        .is_some()
+                };
+                crate::debug_eprintln!(
+                    "Customer join key conflict: key_revoked={}, prior_session_exists={}",
+                    record.revoked_at.is_some(),
+                    prior_session_exists
+                );
+            }
             write_txn.commit().map_err(|e| e.to_string())?;
             return Err("Customer key is already assigned or revoked".to_string());
         }

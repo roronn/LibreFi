@@ -71,7 +71,10 @@ export default function CreateEditVoucher({
             const json = await response.json();
             const rows: RateType[] = Array.isArray(json.rows) ? json.rows : [];
             setRates(rows);
-            if (selectedRateId && !rows.some((rate) => String(rate.id) === selectedRateId)) {
+            const selectedRate = rows.find((rate) => String(rate.id) === selectedRateId);
+            if (selectedRate) {
+                setMaxDevices(String(selectedRate.rate.max_users));
+            } else if (selectedRateId) {
                 setSelectedRateId("");
             }
             toast.success("Rates refreshed", { description: `${rows.length} configured rates available.`, position: "top-center" });
@@ -90,6 +93,7 @@ export default function CreateEditVoucher({
         setDays(String(Math.floor(selected.rate.time / 86400)));
         setHours(String(Math.floor((selected.rate.time % 86400) / 3600)));
         setMinutes(String(Math.floor((selected.rate.time % 3600) / 60)));
+        setMaxDevices(String(selected.rate.max_users));
     }
 
     async function generateBatch() {
@@ -244,7 +248,7 @@ export default function CreateEditVoucher({
                                             <option value="">Select a rate</option>
                                             {rates.map((rate) => (
                                                 <option key={rate.id} value={String(rate.id)}>
-                                                    PHP {Number(rate.rate.price).toFixed(2)} — {formatSeconds(rate.rate.time, 0)}
+                                                    PHP {Number(rate.rate.price).toFixed(2)} — {formatSeconds(rate.rate.time, 0)} — Max devices: {rate.rate.max_users}
                                                 </option>
                                             ))}
                                         </select>
@@ -274,8 +278,8 @@ export default function CreateEditVoucher({
 
                                 <div className="space-y-1.5">
                                     <Label>Maximum devices per voucher</Label>
-                                    <Input type="number" min="1" step="1" value={maxDevices} onChange={(event) => setMaxDevices(event.target.value)} />
-                                    <p className="text-xs text-muted-foreground">Counts unique registered devices. Each voucher shares one session and countdown.</p>
+                                    <Input type="number" min="1" step="1" value={maxDevices} onChange={(event) => setMaxDevices(event.target.value)} readOnly={mode === "rates"} />
+                                    <p className="text-xs text-muted-foreground">{mode === "rates" ? "Automatically taken from the selected rate." : "Counts unique registered devices. Each voucher shares one session and countdown."}</p>
                                 </div>
                                 <div className="space-y-1.5">
                                     <Label>Quantity (1–500)</Label>

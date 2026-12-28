@@ -130,7 +130,7 @@ function Voucher({
             setIsRedeeming(true);
 
             try {
-                const normalizedCode = code.replace(/\s/g, "");
+                const normalizedCode = code.replace(/\s/g, "").toLowerCase();
                 const res = await fetch("/api/redeem", {
                     method: "POST",
                     headers: {
@@ -280,7 +280,7 @@ function Voucher({
                         )}
 
                         <Input
-                            onChange={(e) => setCode(e.target.value.replace(/\s/g, ""))}
+                            onChange={(e) => setCode(e.target.value.replace(/\s/g, "").toLowerCase())}
                             value={code}
                             type="text"
                             placeholder="Enter voucher code"

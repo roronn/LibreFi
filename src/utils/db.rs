@@ -2546,9 +2546,7 @@ pub fn link_device_and_browser_to_session(
     // must not silently become an identity for a multi-device session.
     let registered_key =
         crate::utils::customer_identity::registered_device_key_for_mac_in_transaction(
-            &write_txn,
-            session_id,
-            mac,
+            &write_txn, session_id, mac,
         )?;
     let has_registered_keys = {
         let keys = write_txn

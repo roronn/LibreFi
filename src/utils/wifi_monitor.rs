@@ -228,9 +228,8 @@ fn publish_active_devices(
         .lock()
         .map(|activity| activity.clone())
         .unwrap_or_default();
-    authenticated_activity.retain(|_, timestamp| {
-        !inactivity_timeout_elapsed(*timestamp, now, timeout_seconds)
-    });
+    authenticated_activity
+        .retain(|_, timestamp| !inactivity_timeout_elapsed(*timestamp, now, timeout_seconds));
     if let Ok(mut activity) = CUSTOMER_DEVICE_REQUEST_ACTIVITY.lock() {
         *activity = authenticated_activity.clone();
     }
@@ -246,7 +245,12 @@ fn publish_active_devices(
             .get(counter_key)
             .copied()
             .unwrap_or(now)
-            .max(authenticated_activity.get(&request_key).copied().unwrap_or(0));
+            .max(
+                authenticated_activity
+                    .get(&request_key)
+                    .copied()
+                    .unwrap_or(0),
+            );
         if !inactivity_timeout_elapsed(last, now, timeout_seconds) {
             active_by_session
                 .entry(client.session_id.clone())

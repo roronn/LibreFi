@@ -186,9 +186,7 @@ fn handle_init(
                             return;
                         }
                     };
-                    if device_session.remaining_seconds > 0
-                        && device_session.expired_at.is_none()
-                    {
+                    if device_session.remaining_seconds > 0 && device_session.expired_at.is_none() {
                         let token = match generate_browser_token() {
                             Ok(token) => token,
                             Err(_) => {
@@ -675,7 +673,9 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
         assert_eq!(body["session_id"], original_session);
         assert_eq!(body["paused"], false);
-        let resumed = crate::utils::db::get_session(&original_session).unwrap().unwrap();
+        let resumed = crate::utils::db::get_session(&original_session)
+            .unwrap()
+            .unwrap();
         assert!(!resumed.paused);
         assert!(resumed.wifi_connected);
         assert!(resumed.remaining_seconds > 0);

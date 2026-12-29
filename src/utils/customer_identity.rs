@@ -1062,7 +1062,7 @@ pub fn revoke_customer_credentials_in_transaction(
         let mut tokens = write_txn
             .open_table(BROWSER_TOKENS_TABLE)
             .map_err(|error| error.to_string())?;
-        for token_hash in token_hashes {
+        for token_hash in &token_hashes {
             tokens
                 .remove(token_hash.as_str())
                 .map_err(|error| error.to_string())?;

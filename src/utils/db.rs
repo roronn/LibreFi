@@ -2541,6 +2541,43 @@ pub fn link_device_and_browser_to_session(
         devices.insert(mac, session_id).map_err(|e| e.to_string())?;
     }
 
+    // When this MAC belongs to a registered physical device, bind the new
+    // browser token to that same logical identity. Ambiguous or unknown MACs
+    // must not silently become an identity for a multi-device session.
+    let registered_key =
+        crate::utils::customer_identity::registered_device_key_for_mac_in_transaction(
+            &write_txn,
+            session_id,
+            mac,
+        )?;
+    let has_registered_keys = {
+        let keys = write_txn
+            .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        keys.iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (_, value) = entry.map_err(|e| e.to_string())?;
+                let record: crate::utils::customer_identity::CustomerDeviceKey =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                Ok(record.session_id == session_id && record.revoked_at.is_none())
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .any(|matches| matches)
+    };
+    if has_registered_keys && registered_key.is_none() {
+        return Err("MAC does not identify one registered device in this session".to_string());
+    }
+    if let Some(key_hash) = registered_key {
+        let mut mappings = write_txn
+            .open_table(crate::utils::customer_identity::CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        mappings
+            .insert(token_hash.as_str(), key_hash.as_str())
+            .map_err(|e| e.to_string())?;
+    }
+
     write_txn.commit().map_err(|e| e.to_string())
 }
 pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Session>, String> {

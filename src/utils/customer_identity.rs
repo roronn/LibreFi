@@ -1292,6 +1292,286 @@ mod tests {
     }
 
     #[test]
+    fn multi_device_join_moves_key_from_empty_provisional_session_only() {
+        use crate::utils::db::{
+            Session, VOUCHERS_TABLE, Voucher, create_session_without_device,
+            generate_browser_token, generate_secure_id, init_test_db_once,
+        };
+
+        init_test_db_once();
+        let now = current_timestamp();
+        let target_session_id = generate_secure_id().unwrap();
+        let target_browser_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mut target_session = Session::new(
+            "Shared voucher session".to_string(),
+            "192.0.2.10".to_string(),
+            now,
+        );
+        target_session.remaining_seconds = 900;
+        target_session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(
+            &target_session_id,
+            &target_session,
+            &target_browser_token,
+        )
+        .unwrap();
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 100.0,
+            time: 900,
+            used: true,
+            max_devices: 2,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(now),
+            session_id: Some(target_session_id.clone()),
+            redeemed_at: Some(now),
+            voucher_reference: None,
+        };
+        let encoded_voucher = serde_json::to_string(&voucher).unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(VOUCHERS_TABLE)
+                .unwrap()
+                .insert(voucher_code.as_str(), encoded_voucher.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        let join = |seed: u8, ip: &str| {
+            let signing_key = SigningKey::from_bytes(&[seed; 32]);
+            let public_key = encode_hex(signing_key.verifying_key().as_bytes());
+            let (challenge_id, challenge, _) = issue_customer_challenge(
+                "join",
+                &public_key,
+                None,
+                Some(&voucher_code),
+                Some(ip),
+            )
+            .unwrap();
+            let signature = encode_hex(
+                &signing_key
+                    .sign(&signature_message("join", &challenge_id, &challenge))
+                    .to_bytes(),
+            );
+            let result = complete_customer_challenge(
+                "join",
+                &challenge_id,
+                &public_key,
+                &signature,
+                None,
+                Some(&voucher_code),
+                Some(ip),
+            );
+            (public_key, result)
+        };
+
+        // First device occupies one of the two allowed slots.
+        assert!(join(61, "192.0.2.61").1.unwrap().browser_token.is_some());
+
+        // A fresh browser gets an empty /api/init session and registers its
+        // key there before the customer enters the shared voucher.
+        let provisional_session_id = generate_secure_id().unwrap();
+        let provisional_token = generate_browser_token().unwrap();
+        let provisional_session = Session::new(String::new(), "192.0.2.62".to_string(), now);
+        create_session_without_device(
+            &provisional_session_id,
+            &provisional_session,
+            &provisional_token,
+        )
+        .unwrap();
+        let provisional_signing_key = SigningKey::from_bytes(&[62u8; 32]);
+        let provisional_public_key =
+            encode_hex(provisional_signing_key.verifying_key().as_bytes());
+        let provisional_key_hash = hash_recovery_token(&provisional_public_key);
+        {
+            let txn = get_db().begin_write().unwrap();
+            let record = CustomerDeviceKey {
+                key_hash: provisional_key_hash.clone(),
+                session_id: provisional_session_id.clone(),
+                public_key: provisional_public_key.clone(),
+                created_at: now,
+                revoked_at: None,
+                last_ip: Some("192.0.2.62".to_string()),
+                last_mac: None,
+            };
+            let encoded = serde_json::to_string(&record).unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(provisional_key_hash.as_str(), encoded.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        let (join_id, join_challenge, _) = issue_customer_challenge(
+            "join",
+            &provisional_public_key,
+            None,
+            Some(&voucher_code),
+            Some("192.0.2.62"),
+        )
+        .unwrap();
+        let join_signature = encode_hex(
+            &provisional_signing_key
+                .sign(&signature_message("join", &join_id, &join_challenge))
+                .to_bytes(),
+        );
+        let joined = complete_customer_challenge(
+            "join",
+            &join_id,
+            &provisional_public_key,
+            &join_signature,
+            None,
+            Some(&voucher_code),
+            Some("192.0.2.62"),
+        )
+        .unwrap();
+
+        assert_eq!(joined.session_id, target_session_id);
+        let joined_token = joined.browser_token.unwrap();
+        assert_eq!(
+            crate::utils::db::find_session_by_browser_token(&joined_token)
+                .unwrap()
+                .as_deref(),
+            Some(target_session_id.as_str())
+        );
+        let moved_record = {
+            let txn = get_db().begin_read().unwrap();
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            let encoded = keys.get(provisional_key_hash.as_str()).unwrap().unwrap();
+            serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
+        };
+        assert_eq!(moved_record.session_id, target_session_id);
+        assert!(moved_record.revoked_at.is_none());
+
+        // A key tied to a session with customer credit must not be moved.
+        let protected_session_id = generate_secure_id().unwrap();
+        let protected_token = generate_browser_token().unwrap();
+        let protected_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mut protected_session = Session::new(
+            "Another active customer".to_string(),
+            "192.0.2.63".to_string(),
+            now,
+        );
+        protected_session.remaining_seconds = 600;
+        protected_session.recovery_voucher_code = Some(protected_code);
+        create_session_without_device(
+            &protected_session_id,
+            &protected_session,
+            &protected_token,
+        )
+        .unwrap();
+        let protected_signing_key = SigningKey::from_bytes(&[63u8; 32]);
+        let protected_public_key = encode_hex(protected_signing_key.verifying_key().as_bytes());
+        let protected_key_hash = hash_recovery_token(&protected_public_key);
+        {
+            let txn = get_db().begin_write().unwrap();
+            let record = CustomerDeviceKey {
+                key_hash: protected_key_hash.clone(),
+                session_id: protected_session_id.clone(),
+                public_key: protected_public_key.clone(),
+                created_at: now,
+                revoked_at: None,
+                last_ip: Some("192.0.2.63".to_string()),
+                last_mac: None,
+            };
+            let encoded = serde_json::to_string(&record).unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(protected_key_hash.as_str(), encoded.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+        let (protected_join_id, protected_challenge, _) = issue_customer_challenge(
+            "join",
+            &protected_public_key,
+            None,
+            Some(&voucher_code),
+            Some("192.0.2.64"),
+        )
+        .unwrap();
+        let protected_signature = encode_hex(
+            &protected_signing_key
+                .sign(&signature_message("join", &protected_join_id, &protected_challenge))
+                .to_bytes(),
+        );
+        assert!(
+            complete_customer_challenge(
+                "join",
+                &protected_join_id,
+                &protected_public_key,
+                &protected_signature,
+                None,
+                Some(&voucher_code),
+                Some("192.0.2.64"),
+            )
+            .is_err()
+        );
+        let protected_record = {
+            let txn = get_db().begin_read().unwrap();
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            let encoded = keys.get(protected_key_hash.as_str()).unwrap().unwrap();
+            serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
+        };
+        assert_eq!(protected_record.session_id, protected_session_id);
+
+        // The two-device limit still rejects a third device, even if its
+        // existing key belongs only to an empty provisional session.
+        let third_session_id = generate_secure_id().unwrap();
+        let third_token = generate_browser_token().unwrap();
+        let third_session = Session::new(String::new(), "192.0.2.65".to_string(), now);
+        create_session_without_device(&third_session_id, &third_session, &third_token).unwrap();
+        let third_signing_key = SigningKey::from_bytes(&[65u8; 32]);
+        let third_public_key = encode_hex(third_signing_key.verifying_key().as_bytes());
+        let third_key_hash = hash_recovery_token(&third_public_key);
+        {
+            let txn = get_db().begin_write().unwrap();
+            let record = CustomerDeviceKey {
+                key_hash: third_key_hash.clone(),
+                session_id: third_session_id.clone(),
+                public_key: third_public_key.clone(),
+                created_at: now,
+                revoked_at: None,
+                last_ip: Some("192.0.2.65".to_string()),
+                last_mac: None,
+            };
+            let encoded = serde_json::to_string(&record).unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(third_key_hash.as_str(), encoded.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+        let (third_join_id, third_challenge, _) = issue_customer_challenge(
+            "join",
+            &third_public_key,
+            None,
+            Some(&voucher_code),
+            Some("192.0.2.66"),
+        )
+        .unwrap();
+        let third_signature = encode_hex(
+            &third_signing_key
+                .sign(&signature_message("join", &third_join_id, &third_challenge))
+                .to_bytes(),
+        );
+        assert!(
+            complete_customer_challenge(
+                "join",
+                &third_join_id,
+                &third_public_key,
+                &third_signature,
+                None,
+                Some(&voucher_code),
+                Some("192.0.2.66"),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn deleted_customer_device_can_rejoin_with_a_new_multi_device_voucher() {
         use crate::utils::db::{
             Session, VOUCHERS_TABLE, Voucher, create_session_without_device,

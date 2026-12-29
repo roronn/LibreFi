@@ -648,7 +648,9 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn.open_table(SESSIONS_TABLE).unwrap();
         let _ = write_txn.open_table(DEVICE_SESSIONS_TABLE).unwrap();
         let _ = write_txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
-        let _ = write_txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE).unwrap();
+        let _ = write_txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .unwrap();
         let _ = write_txn.open_table(CUSTOMERS_TABLE).unwrap();
 
         // Multi-vendo tables

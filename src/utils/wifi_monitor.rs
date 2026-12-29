@@ -133,7 +133,8 @@ fn has_other_active_device_in(
     current_device_key: Option<&str>,
 ) -> bool {
     active.get(session_id).is_some_and(|keys| {
-        keys.iter().any(|key| Some(key.as_str()) != current_device_key)
+        keys.iter()
+            .any(|key| Some(key.as_str()) != current_device_key)
     })
 }
 
@@ -151,7 +152,12 @@ pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str
         .unwrap_or(true)
 }
 
-fn publish_active_devices(clients: &HashMap<String, TrackedClient>, last_activity_at: &HashMap<String, u64>, now: u64, timeout_seconds: u64) {
+fn publish_active_devices(
+    clients: &HashMap<String, TrackedClient>,
+    last_activity_at: &HashMap<String, u64>,
+    now: u64,
+    timeout_seconds: u64,
+) {
     let mut active_by_session = HashMap::<String, HashSet<String>>::new();
     for (counter_key, client) in clients {
         let Some(device_key_hash) = client.device_key_hash.as_ref() else {
@@ -560,7 +566,9 @@ fn monitor_loop() {
                         "Customer shared session automatically paused after disconnect grace: session={session_id}"
                     );
                     if let Err(error) =
-                        crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
+                        crate::utils::customer_identity::refresh_customer_session_authorization(
+                            &session_id,
+                        )
                     {
                         eprintln!(
                             "Customer Wi-Fi monitor could not refresh authorization after automatic pause for {session_id}: {error}"
@@ -569,7 +577,9 @@ fn monitor_loop() {
                 }
             }
             Err(error) => {
-                eprintln!("Customer Wi-Fi monitor could not auto-pause disconnected sessions: {error}");
+                eprintln!(
+                    "Customer Wi-Fi monitor could not auto-pause disconnected sessions: {error}"
+                );
             }
         }
 
@@ -629,7 +639,11 @@ mod tests {
         )]);
 
         assert!(device_is_active_in(&active, "shared-session", "device-one"));
-        assert!(!device_is_active_in(&active, "shared-session", "device-three"));
+        assert!(!device_is_active_in(
+            &active,
+            "shared-session",
+            "device-three"
+        ));
         assert!(has_other_active_device_in(
             &active,
             "shared-session",
@@ -640,11 +654,7 @@ mod tests {
             "shared-session",
             Some("device-two")
         ));
-        assert!(has_other_active_device_in(
-            &active,
-            "shared-session",
-            None
-        ));
+        assert!(has_other_active_device_in(&active, "shared-session", None));
         assert!(!has_other_active_device_in(
             &active,
             "different-session",

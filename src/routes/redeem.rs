@@ -256,10 +256,7 @@ pub fn redeem(server: &mut Server) {
                 else {
                     return Ok("device_mismatch");
                 };
-                if crate::utils::wifi_monitor::is_device_active(
-                    &session_id,
-                    &device_key_hash,
-                ) {
+                if crate::utils::wifi_monitor::is_device_active(&session_id, &device_key_hash) {
                     return Ok("pending");
                 }
                 return Ok("recoverable");

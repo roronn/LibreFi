@@ -631,9 +631,11 @@ pub fn complete_customer_challenge(
             return Err("Customer key is already assigned or revoked".to_string());
         }
         {
-            let mut device_tokens = write_txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            let mut device_tokens = write_txn
+                .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
                 .map_err(|error| error.to_string())?;
-            device_tokens.insert(token_hash.as_str(), key_hash.as_str())
+            device_tokens
+                .insert(token_hash.as_str(), key_hash.as_str())
                 .map_err(|error| error.to_string())?;
         }
         write_txn.commit().map_err(|error| error.to_string())?;
@@ -824,9 +826,11 @@ pub fn complete_customer_challenge(
             .map_err(|e| e.to_string())?;
         drop(tokens);
         {
-            let mut device_tokens = write_txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            let mut device_tokens = write_txn
+                .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
                 .map_err(|e| e.to_string())?;
-            device_tokens.insert(token_hash.as_str(), key_hash.as_str())
+            device_tokens
+                .insert(token_hash.as_str(), key_hash.as_str())
                 .map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
@@ -893,9 +897,11 @@ pub fn complete_customer_challenge(
         .map_err(|error| error.to_string())?;
     drop(tokens);
     {
-        let mut device_tokens = write_txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+        let mut device_tokens = write_txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
             .map_err(|error| error.to_string())?;
-        device_tokens.insert(token_hash.as_str(), key_hash.as_str())
+        device_tokens
+            .insert(token_hash.as_str(), key_hash.as_str())
             .map_err(|error| error.to_string())?;
     }
 
@@ -916,9 +922,12 @@ pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<Strin
     let token_hash = hash_recovery_token(token);
     let db = get_db();
     let txn = db.begin_read().map_err(|error| error.to_string())?;
-    let table = txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+    let table = txn
+        .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
         .map_err(|error| error.to_string())?;
-    table.get(token_hash.as_str()).map_err(|error| error.to_string())
+    table
+        .get(token_hash.as_str())
+        .map_err(|error| error.to_string())
         .map(|value| value.map(|value| value.value().to_string()))
 }
 
@@ -1207,7 +1216,9 @@ mod tests {
         .unwrap();
         assert_eq!(registered.session_id, session_id);
         assert_eq!(
-            customer_device_key_for_browser_token(&browser_token).unwrap().as_deref(),
+            customer_device_key_for_browser_token(&browser_token)
+                .unwrap()
+                .as_deref(),
             Some(hash_recovery_token(&public_key).as_str())
         );
         assert!(
@@ -1241,7 +1252,9 @@ mod tests {
         assert_eq!(authenticated.session_id, session_id);
         let recovered_token = authenticated.browser_token.unwrap();
         assert_eq!(
-            customer_device_key_for_browser_token(&recovered_token).unwrap().as_deref(),
+            customer_device_key_for_browser_token(&recovered_token)
+                .unwrap()
+                .as_deref(),
             Some(hash_recovery_token(&public_key).as_str())
         );
         assert_eq!(

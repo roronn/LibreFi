@@ -26,6 +26,7 @@ $credentialBstr = [IntPtr]::Zero
 $credentialPlain = $null
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("LibreFi-WT32-" + [Guid]::NewGuid().ToString("N"))
 $sketchDirectory = Join-Path $tempRoot "LibreFiVendo"
+$buildPath = Join-Path $tempRoot "build"
 $buildOutput = if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
     Join-Path $repoRoot "firmware-build\wt32-eth01"
 } else {
@@ -75,7 +76,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Installing ArduinoJson/WebSockets failed." }
 
     Write-Host "Compiling WT32-ETH01 firmware. Credentials are not printed."
-    & arduino-cli compile --warnings all --fqbn esp32:esp32:wt32-eth01 --output-dir $buildOutput $sketchDirectory
+    & arduino-cli compile --warnings all --fqbn esp32:esp32:wt32-eth01 --output-dir $buildOutput --build-path $buildPath $sketchDirectory
     if ($LASTEXITCODE -ne 0) { throw "WT32-ETH01 firmware compilation failed." }
 
     $firmwareBin = Join-Path $buildOutput "LibreFiVendo.ino.bin"

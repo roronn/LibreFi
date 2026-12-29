@@ -51,7 +51,7 @@ fn interface_in_wan_firewall_zone(firewall_config: &str, interface: &str) -> boo
         let zone = zones.entry(section.to_string()).or_default();
         match field {
             "name" => zone.0 = Some(value.to_string()),
-            "network" => zone.1 = value.split_whitespace().map(str::to_string).collect(),
+            "network" => zone.1.extend(value.split_whitespace().map(str::to_string)),
             _ => {}
         }
     }
@@ -263,6 +263,17 @@ firewall.@zone[1].network='wan wan2 wan6'
         assert!(!interface_in_wan_firewall_zone(FIREWALL, "lan"));
         assert!(!interface_in_wan_firewall_zone(FIREWALL, "lan30"));
         assert!(!interface_in_wan_firewall_zone(FIREWALL, "loopback"));
+    }
+
+    #[test]
+    fn accepts_multiple_uci_list_entries_for_the_wan_zone() {
+        let firewall = r#"
+firewall.@zone[1].name='wan'
+firewall.@zone[1].network='wan'
+firewall.@zone[1].network='wan2'
+"#;
+        assert!(interface_in_wan_firewall_zone(firewall, "wan"));
+        assert!(interface_in_wan_firewall_zone(firewall, "wan2"));
     }
 
     #[test]

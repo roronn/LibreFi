@@ -1829,6 +1829,188 @@ mod tests {
     }
 
     #[test]
+    fn second_browser_linked_to_registered_device_does_not_consume_another_slot() {
+        use crate::utils::db::{
+            Session, VOUCHERS_TABLE, Voucher, create_session_without_device,
+            generate_browser_token, generate_secure_id, init_test_db_once,
+        };
+
+        init_test_db_once();
+        let now = current_timestamp();
+        let session_id = generate_secure_id().unwrap();
+        let first_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mut session = Session::new(
+            "Same physical device test".to_string(),
+            "192.0.2.70".to_string(),
+            now,
+        );
+        session.remaining_seconds = 900;
+        session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(&session_id, &session, &first_token).unwrap();
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 20.0,
+            time: 900,
+            used: true,
+            max_devices: 1,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(now),
+            session_id: Some(session_id.clone()),
+            redeemed_at: Some(now),
+            voucher_reference: None,
+        };
+        let encoded = serde_json::to_string(&voucher).unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(VOUCHERS_TABLE)
+                .unwrap()
+                .insert(voucher_code.as_str(), encoded.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        let first_signing_key = SigningKey::from_bytes(&[71u8; 32]);
+        let first_public_key = encode_hex(first_signing_key.verifying_key().as_bytes());
+        let (register_id, register_challenge, _) = issue_customer_challenge(
+            "register",
+            &first_public_key,
+            Some(&first_token),
+            None,
+            Some("192.0.2.71"),
+        )
+        .unwrap();
+        let register_signature = encode_hex(
+            &first_signing_key
+                .sign(&signature_message("register", &register_id, &register_challenge))
+                .to_bytes(),
+        );
+        complete_customer_challenge(
+            "register",
+            &register_id,
+            &first_public_key,
+            &register_signature,
+            Some(&first_token),
+            None,
+            Some("192.0.2.71"),
+        )
+        .unwrap();
+
+        // The gateway's MAC+voucher recovery path creates a fresh browser
+        // token and maps it to the already-registered logical device key.
+        let second_token = generate_browser_token().unwrap();
+        let second_token_hash = hash_recovery_token(&second_token);
+        let first_key_hash = hash_recovery_token(&first_public_key);
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(BROWSER_TOKENS_TABLE)
+                .unwrap()
+                .insert(second_token_hash.as_str(), session_id.as_str())
+                .unwrap();
+            txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(second_token_hash.as_str(), first_key_hash.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        // A new browser key presented with the recovered browser token is
+        // attached to the same logical device and does not consume a slot.
+        let second_signing_key = SigningKey::from_bytes(&[72u8; 32]);
+        let second_public_key = encode_hex(second_signing_key.verifying_key().as_bytes());
+        let (second_id, second_challenge, _) = issue_customer_challenge(
+            "register",
+            &second_public_key,
+            Some(&second_token),
+            None,
+            Some("192.0.2.72"),
+        )
+        .unwrap();
+        let second_signature = encode_hex(
+            &second_signing_key
+                .sign(&signature_message("register", &second_id, &second_challenge))
+                .to_bytes(),
+        );
+        complete_customer_challenge(
+            "register",
+            &second_id,
+            &second_public_key,
+            &second_signature,
+            Some(&second_token),
+            None,
+            Some("192.0.2.72"),
+        )
+        .unwrap();
+
+        let first_record = {
+            let txn = get_db().begin_read().unwrap();
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            let encoded = keys
+                .get(first_key_hash.as_str())
+                .unwrap()
+                .unwrap();
+            serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
+        };
+        let second_key_hash = hash_recovery_token(&second_public_key);
+        let second_record = {
+            let txn = get_db().begin_read().unwrap();
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            let encoded = keys
+                .get(second_key_hash.as_str())
+                .unwrap()
+                .unwrap();
+            serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
+        };
+        assert_eq!(
+            logical_device_identity(&first_record),
+            logical_device_identity(&second_record)
+        );
+
+        // A separate browser/device cannot exceed the single-device limit.
+        let third_signing_key = SigningKey::from_bytes(&[73u8; 32]);
+        let third_public_key = encode_hex(third_signing_key.verifying_key().as_bytes());
+        let third_token = generate_browser_token().unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(BROWSER_TOKENS_TABLE)
+                .unwrap()
+                .insert(
+                    hash_recovery_token(&third_token).as_str(),
+                    session_id.as_str(),
+                )
+                .unwrap();
+            txn.commit().unwrap();
+        }
+        let (third_id, third_challenge, _) = issue_customer_challenge(
+            "register",
+            &third_public_key,
+            Some(&third_token),
+            None,
+            Some("192.0.2.73"),
+        )
+        .unwrap();
+        let third_signature = encode_hex(
+            &third_signing_key
+                .sign(&signature_message("register", &third_id, &third_challenge))
+                .to_bytes(),
+        );
+        assert!(
+            complete_customer_challenge(
+                "register",
+                &third_id,
+                &third_public_key,
+                &third_signature,
+                Some(&third_token),
+                None,
+                Some("192.0.2.73"),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn multi_device_join_moves_key_from_empty_provisional_session_only() {
         use crate::utils::db::{
             Session, VOUCHERS_TABLE, Voucher, create_session_without_device,

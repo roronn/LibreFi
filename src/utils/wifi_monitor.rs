@@ -21,6 +21,8 @@ const MAX_INACTIVITY_TIMEOUT_SECONDS: u64 = 900;
 
 static ACTIVE_CUSTOMER_DEVICES: LazyLock<Mutex<HashMap<String, HashSet<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static CUSTOMER_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WifiDetectionSettings {
@@ -96,6 +98,21 @@ pub fn validate_settings(interval_seconds: u64, timeout_seconds: u64) -> Result<
         );
     }
     Ok(())
+}
+
+/// Records a real authenticated customer HTTP request for aggregate
+/// session connectivity. It is intentionally not attributed to every device.
+pub fn record_customer_activity(session_id: &str) {
+    if let Ok(mut activity) = CUSTOMER_REQUEST_ACTIVITY.lock() {
+        activity.insert(session_id.to_string(), db::current_timestamp());
+    }
+}
+
+fn take_customer_request_activity() -> HashMap<String, u64> {
+    CUSTOMER_REQUEST_ACTIVITY
+        .lock()
+        .map(|mut activity| std::mem::take(&mut *activity))
+        .unwrap_or_default()
 }
 
 /// Returns whether a different registered device for this session has recent
@@ -351,6 +368,7 @@ fn monitor_loop() {
     let mut clients = HashMap::<String, TrackedClient>::new();
     let mut previous_bytes = HashMap::<String, TrafficBytes>::new();
     let mut last_activity_at = HashMap::<String, u64>::new();
+    let mut last_session_request_activity_at = HashMap::<String, u64>::new();
     let mut reported_mac_mismatches = HashSet::<String>::new();
     let mut chain_ready = false;
 
@@ -485,6 +503,16 @@ fn monitor_loop() {
             settings.inactivity_timeout_seconds,
         );
 
+        for (session_id, request_at) in take_customer_request_activity() {
+            let last = last_session_request_activity_at
+                .entry(session_id)
+                .or_insert(request_at);
+            *last = (*last).max(request_at);
+        }
+        last_session_request_activity_at.retain(|_, last| {
+            !inactivity_timeout_elapsed(*last, now, settings.inactivity_timeout_seconds)
+        });
+
         let mut session_has_clients = HashSet::new();
         let mut session_has_active_device = HashSet::new();
         for (key, client) in &clients {
@@ -493,6 +521,13 @@ fn monitor_loop() {
             if !inactivity_timeout_elapsed(*last, now, settings.inactivity_timeout_seconds) {
                 session_has_active_device.insert(client.session_id.clone());
             }
+        }
+
+        // An authenticated customer request keeps the aggregate session alive,
+        // but does not mark every registered device individually active.
+        for session_id in last_session_request_activity_at.keys() {
+            session_has_clients.insert(session_id.clone());
+            session_has_active_device.insert(session_id.clone());
         }
 
         // Any active registered device keeps the shared voucher session connected.
@@ -515,6 +550,26 @@ fn monitor_loop() {
                         "Customer Wi-Fi inactivity detected: session={session_id}"
                     );
                 }
+            }
+        }
+
+        match db::auto_pause_disconnected_customer_sessions() {
+            Ok(paused_sessions) => {
+                for session_id in paused_sessions {
+                    crate::debug_println!(
+                        "Customer shared session automatically paused after disconnect grace: session={session_id}"
+                    );
+                    if let Err(error) =
+                        crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
+                    {
+                        eprintln!(
+                            "Customer Wi-Fi monitor could not refresh authorization after automatic pause for {session_id}: {error}"
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("Customer Wi-Fi monitor could not auto-pause disconnected sessions: {error}");
             }
         }
 

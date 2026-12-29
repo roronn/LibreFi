@@ -95,35 +95,34 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
 
     loop {
         match socket.recv().await {
-                Some(Ok(Message::Ping(payload))) => {
-                    if socket.send(Message::Pong(payload)).await.is_err() {
-                        break;
-                    }
+            Some(Ok(Message::Ping(payload))) => {
+                if socket.send(Message::Pong(payload)).await.is_err() {
+                    break;
                 }
-                Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Text(text))) => {
-                    if text.len() > MAX_MESSAGE_BYTES {
-                        close_socket(&mut socket).await;
-                        break;
-                    }
-
-                    match serde_json::from_str::<SessionMessage>(text.as_str()) {
-                        Ok(message) if message.msg_type == "ping" => {
-                            if send_json(&mut socket, json!({ "type": "pong" })).await.is_err() {
-                                break;
-                            }
-                        }
-                        _ => {
-                            close_socket(&mut socket).await;
-                            break;
-                        }
-                    }
-                }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                Some(Ok(_)) => {
+            }
+            Some(Ok(Message::Pong(_))) => {}
+            Some(Ok(Message::Text(text))) => {
+                if text.len() > MAX_MESSAGE_BYTES {
                     close_socket(&mut socket).await;
                     break;
                 }
+
+                match serde_json::from_str::<SessionMessage>(text.as_str()) {
+                    Ok(message) if message.msg_type == "ping" => {
+                        if send_json(&mut socket, json!({ "type": "pong" })).await.is_err() {
+                            break;
+                        }
+                    }
+                    _ => {
+                        close_socket(&mut socket).await;
+                        break;
+                    }
+                }
+            }
+            Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+            Some(Ok(_)) => {
+                close_socket(&mut socket).await;
+                break;
             }
         }
     }

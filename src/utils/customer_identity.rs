@@ -1042,13 +1042,30 @@ pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<Strin
     let token_hash = hash_recovery_token(token);
     let db = get_db();
     let txn = db.begin_read().map_err(|error| error.to_string())?;
-    let table = txn
-        .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+    let key_hash = {
+        let table = txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        table
+            .get(token_hash.as_str())
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+    let Some(key_hash) = key_hash else {
+        return Ok(None);
+    };
+    let keys = txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
         .map_err(|error| error.to_string())?;
-    table
-        .get(token_hash.as_str())
-        .map_err(|error| error.to_string())
-        .map(|value| value.map(|value| value.value().to_string()))
+    let record = keys
+        .get(key_hash.as_str())
+        .map_err(|error| error.to_string())?
+        .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    Ok(record
+        .filter(|record| record.revoked_at.is_none())
+        .map(|record| record.logical_device_id.unwrap_or(record.key_hash)))
 }
 
 /// Reconcile every registered device for one customer session with the
@@ -1201,7 +1218,12 @@ pub fn list_customer_device_clients()
             let record: CustomerDeviceKey =
                 serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
             Ok(match (record.revoked_at, record.last_ip) {
-                (None, Some(ip)) => Some((record.key_hash, record.session_id, ip, record.last_mac)),
+                (None, Some(ip)) => Some((
+                    record.logical_device_id.unwrap_or(record.key_hash),
+                    record.session_id,
+                    ip,
+                    record.last_mac,
+                )),
                 _ => None,
             })
         })

@@ -257,12 +257,19 @@ pub fn handle_vendos(server: &mut Server) {
             }),
             _ => None,
         };
+        let mut suggestion_error = None;
         let suggested_static_ip = match openwrt_dhcp_range.as_ref() {
-            Some(range) => match suggest_vendo_static_ip_in_range(range) {
-                Ok(ip) => ip,
+            Some(range) => match crate::utils::vendo_network::active_dhcp_lease_ips() {
+                Ok(leased_ips) => match suggest_vendo_static_ip_in_range(range, &leased_ips) {
+                    Ok(ip) => ip,
+                    Err(error) => {
+                        json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
+                        return;
+                    }
+                },
                 Err(error) => {
-                    json_response(res, 500, serde_json::json!({"ok": false, "error": error}));
-                    return;
+                    suggestion_error = Some(error);
+                    None
                 }
             },
             None => None,
@@ -273,7 +280,8 @@ pub fn handle_vendos(server: &mut Server) {
             serde_json::json!({
                 "ok": true,
                 "vendos": output,
-                "suggested_static_ip": suggested_static_ip
+                "suggested_static_ip": suggested_static_ip,
+                "suggestion_error": suggestion_error
             }),
         );
     });
@@ -481,11 +489,27 @@ pub fn handle_vendos(server: &mut Server) {
             }),
             _ => None,
         };
+        let active_dhcp_leases = if payload
+            .static_ip
+            .as_deref()
+            .is_some_and(|ip| !ip.trim().is_empty())
+        {
+            match crate::utils::vendo_network::active_dhcp_lease_ips() {
+                Ok(leases) => leases,
+                Err(error) => {
+                    json_response(res, 503, serde_json::json!({"ok": false, "error": error}));
+                    return;
+                }
+            }
+        } else {
+            std::collections::HashSet::new()
+        };
         match set_vendo_network_identity(
             &payload.vendo_id,
             payload.physical_mac.as_deref(),
             payload.static_ip.as_deref(),
             openwrt_dhcp_range.as_ref(),
+            &active_dhcp_leases,
         ) {
             Ok(vendo) => {
                 json_response(

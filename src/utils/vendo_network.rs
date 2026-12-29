@@ -1,5 +1,7 @@
+use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const VENDO_GATEWAY: &str = "10.40.0.1";
 pub const VENDO_VLAN_ID: u16 = 40;
@@ -12,6 +14,40 @@ fn uci_get(key: &str) -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn parse_active_dhcp_lease_ips(contents: &str, now: u64) -> HashSet<String> {
+    contents
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() < 3 {
+                return None;
+            }
+            let expires = fields[0].parse::<u64>().ok()?;
+            if expires != 0 && expires <= now {
+                return None;
+            }
+            fields[2].parse::<Ipv4Addr>().ok().map(|ip| ip.to_string())
+        })
+        .collect()
+}
+
+/// Read active IPv4 leases from the dnsmasq lease file used by OpenWrt.
+/// A missing/unreadable lease file is an error so callers can fail closed.
+pub fn active_dhcp_lease_ips() -> Result<HashSet<String>, String> {
+    let lease_file = uci_get("dhcp.@dnsmasq[0].leasefile")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/tmp/dhcp.leases".to_string());
+    let contents = std::fs::read_to_string(&lease_file).map_err(|_| {
+        "Unable to read the active OpenWrt DHCP lease file; IP availability cannot be verified."
+            .to_string()
+    })?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    Ok(parse_active_dhcp_lease_ips(&contents, now))
 }
 
 fn interface_status(name: &str) -> Option<serde_json::Value> {
@@ -80,6 +116,23 @@ pub fn network_status() -> serde_json::Value {
         )
     });
     let dhcp_configured = dhcp_range.is_some();
+    let active_leases = if dhcp_configured {
+        active_dhcp_lease_ips().ok()
+    } else {
+        None
+    };
+    let dhcp_leases_available = active_leases.is_some();
+    let active_dhcp_lease_count = active_leases.as_ref().map(|leases| {
+        leases
+            .iter()
+            .filter(|ip| {
+                ip.parse::<Ipv4Addr>().ok().is_some_and(|address| {
+                    let numeric = u32::from(address);
+                    range_offsets.is_some_and(|(start, end)| numeric >= start && numeric <= end)
+                })
+            })
+            .count()
+    });
 
     serde_json::json!({
         "configured": configured,
@@ -93,17 +146,40 @@ pub fn network_status() -> serde_json::Value {
         "dhcp_limit": dhcp_limit,
         "dhcp_range_start": dhcp_range.as_ref().map(|range| range.0.clone()),
         "dhcp_range_end": dhcp_range.as_ref().map(|range| range.1.clone()),
+        "dhcp_leases_available": dhcp_leases_available,
+        "active_dhcp_lease_count": active_dhcp_lease_count,
         "note": "Live Vendo interface and DHCP values read from OpenWrt. Change them in LuCI, then refresh this page."
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{VENDO_GATEWAY, VENDO_VLAN_ID};
+    use super::{VENDO_GATEWAY, VENDO_VLAN_ID, parse_active_dhcp_lease_ips};
 
     #[test]
     fn vendo_network_defaults_are_stable() {
         assert_eq!(VENDO_GATEWAY, "10.40.0.1");
         assert_eq!(VENDO_VLAN_ID, 40);
+    }
+
+    #[test]
+    fn active_dhcp_lease_parser_ignores_expired_and_invalid_entries() {
+        let leases = parse_active_dhcp_lease_ips(
+            concat!(
+                "999 aa:bb:cc:dd:ee:01 10.40.0.10 vendo-old *\n",
+                "1001 aa:bb:cc:dd:ee:02 10.40.0.11 vendo-live *\n",
+                "0 aa:bb:cc:dd:ee:03 10.40.0.12 static-vendo *\n",
+                "not-a-time aa:bb:cc:dd:ee:04 10.40.0.13 invalid *\n",
+                "1001 aa:bb:cc:dd:ee:05 not-an-ip invalid *\n"
+            ),
+            1000,
+        );
+
+        assert_eq!(
+            leases,
+            ["10.40.0.11".to_string(), "10.40.0.12".to_string()]
+                .into_iter()
+                .collect()
+        );
     }
 }

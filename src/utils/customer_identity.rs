@@ -3,8 +3,8 @@ use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::utils::db::{
-    BROWSER_TOKENS_TABLE, CONFIG_TABLE, CUSTOMERS_TABLE, Customer, SESSIONS_TABLE,
-    VOUCHERS_TABLE, Voucher, current_timestamp, generate_browser_token, generate_secure_id, get_db,
+    BROWSER_TOKENS_TABLE, CONFIG_TABLE, CUSTOMERS_TABLE, Customer, SESSIONS_TABLE, VOUCHERS_TABLE,
+    Voucher, current_timestamp, generate_browser_token, generate_secure_id, get_db,
     hash_recovery_token,
 };
 
@@ -87,8 +87,7 @@ fn is_empty_provisional_session(
             Some(encoded) => {
                 let customer: Customer =
                     serde_json::from_str(&encoded).map_err(|error| error.to_string())?;
-                customer.customer_id == customer_id
-                    && customer.active_session_id == session_id
+                customer.customer_id == customer_id && customer.active_session_id == session_id
             }
             None => false,
         }

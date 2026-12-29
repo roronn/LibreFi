@@ -87,7 +87,7 @@ fn handle_init(
     res: &mut crate::network::server::Response,
     device_mac: Option<String>,
 ) {
-    let device_mac = device_mac.map(|mac| mac.trim().to_ascii_lowercase());
+    let device_mac = device_mac.map(|mac| mac.replace('-', ":").trim().to_ascii_lowercase());
     let now = current_timestamp();
 
     let supplied_token = req

@@ -591,10 +591,9 @@ mod tests {
             );
 
             let reservations = txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
-            let retained_reservation: VendoReservation = serde_json::from_str(
-                reservations.get("drain-vendo").unwrap().unwrap().value(),
-            )
-            .unwrap();
+            let retained_reservation: VendoReservation =
+                serde_json::from_str(reservations.get("drain-vendo").unwrap().unwrap().value())
+                    .unwrap();
             assert!(retained_reservation.closing);
 
             let vouchers = txn.open_table(VOUCHERS_TABLE).unwrap();

@@ -109,7 +109,10 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
 
                 match serde_json::from_str::<SessionMessage>(text.as_str()) {
                     Ok(message) if message.msg_type == "ping" => {
-                        if send_json(&mut socket, json!({ "type": "pong" })).await.is_err() {
+                        if send_json(&mut socket, json!({ "type": "pong" }))
+                            .await
+                            .is_err()
+                        {
                             break;
                         }
                     }

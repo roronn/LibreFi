@@ -73,65 +73,6 @@ pub fn play_pause(server: &mut Server) {
             }
         };
 
-        let session_is_paused = match find_session_by_browser_token(&body.browser_token) {
-            Ok(Some(_)) => {
-                let db = get_db();
-                let txn = match db.begin_read() {
-                    Ok(txn) => txn,
-                    Err(_) => {
-                        res.status = 500;
-                        res.body = b"{\"error\":\"Could not read session\"}".to_vec();
-                        res.content_type = "application/json".to_string();
-                        return;
-                    }
-                };
-                let table = match txn.open_table(SESSIONS_TABLE) {
-                    Ok(table) => table,
-                    Err(_) => {
-                        res.status = 500;
-                        res.body = b"{\"error\":\"Could not read session\"}".to_vec();
-                        res.content_type = "application/json".to_string();
-                        return;
-                    }
-                };
-                match table.get(session_id.as_str()) {
-                    Ok(Some(value)) => match serde_json::from_str::<Session>(value.value()) {
-                        Ok(session) => session.paused,
-                        Err(_) => {
-                            res.status = 500;
-                            res.body = b"{\"error\":\"Corrupted session record\"}".to_vec();
-                            res.content_type = "application/json".to_string();
-                            return;
-                        }
-                    },
-                    _ => {
-                        res.status = 404;
-                        res.body = b"{\"error\":\"Session not found\"}".to_vec();
-                        res.content_type = "application/json".to_string();
-                        return;
-                    }
-                }
-            }
-            _ => {
-                res.status = 401;
-                res.body = b"{\"error\":\"Customer authentication required\"}".to_vec();
-                res.content_type = "application/json".to_string();
-                return;
-            }
-        };
-
-        if !session_is_paused
-            && crate::utils::wifi_monitor::has_other_active_device(
-                &session_id,
-                current_device_key.as_deref(),
-            )
-        {
-            res.status = 409;
-            res.body = b"{\"error\":\"Another registered device is currently connected. Disconnect it before pausing this shared session.\"}".to_vec();
-            res.content_type = "application/json".to_string();
-            return;
-        }
-
         // Capture the pause/resume time before any optional network lookup.
         // MAC is used only for local firewall enforcement, never to select
         // or authenticate the customer's session.
@@ -181,6 +122,18 @@ pub fn play_pause(server: &mut Server) {
                 }
             }
         };
+
+        if !session.paused
+            && crate::utils::wifi_monitor::has_other_active_device(
+                &session_id,
+                current_device_key.as_deref(),
+            )
+        {
+            res.status = 409;
+            res.body = b"{\"error\":\"Another registered device is currently connected. Disconnect it before pausing this shared session.\"}".to_vec();
+            res.content_type = "application/json".to_string();
+            return;
+        }
 
         let paused = !session.paused;
         let remaining_before = session.remaining_seconds;

@@ -675,7 +675,7 @@ pub fn init_db(db_path: &str) {
 }
 
 #[cfg(test)]
-pub(crate) fn init_test_db_once() {
+pub(crate) pub(crate) fn init_test_db_once() {
     static TEST_DB_INIT: OnceLock<()> = OnceLock::new();
 
     TEST_DB_INIT.get_or_init(|| {

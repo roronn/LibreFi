@@ -256,7 +256,10 @@ fn publish_active_devices(
             .collect();
         for session_id in all_sessions {
             let before = active.get(&session_id).cloned().unwrap_or_default();
-            let after = active_by_session.get(&session_id).cloned().unwrap_or_default();
+            let after = active_by_session
+                .get(&session_id)
+                .cloned()
+                .unwrap_or_default();
             if before != after {
                 changed_sessions.insert(session_id);
             }

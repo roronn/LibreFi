@@ -1324,9 +1324,16 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
                     target_macs.insert(normalized.clone());
                 }
 
-                let device_is_active = record.logical_device_id.as_deref().is_none_or(|logical_id| {
-                    crate::utils::wifi_monitor::is_device_active(&record.session_id, logical_id)
-                });
+                let device_is_active =
+                    record
+                        .logical_device_id
+                        .as_deref()
+                        .is_none_or(|logical_id| {
+                            crate::utils::wifi_monitor::is_device_active(
+                                &record.session_id,
+                                logical_id,
+                            )
+                        });
                 if device_is_active {
                     if let Some(Some(timeout)) = active_timeouts.get(&record.session_id) {
                         authorized_macs

@@ -667,12 +667,14 @@ mod tests {
         let devices = vec![
             (
                 "key-one".to_string(),
+                "logical-device-one".to_string(),
                 "shared-session".to_string(),
                 "192.168.1.10".to_string(),
                 Some("02:00:00:00:00:10".to_string()),
             ),
             (
                 "key-two".to_string(),
+                "logical-device-two".to_string(),
                 "shared-session".to_string(),
                 "192.168.1.11".to_string(),
                 Some("02:00:00:00:00:11".to_string()),
@@ -688,6 +690,8 @@ mod tests {
         );
         assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
         assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
+        assert!(clients.values().any(|client| client.logical_device_id.as_deref() == Some("logical-device-one")));
+        assert!(clients.values().any(|client| client.logical_device_id.as_deref() == Some("logical-device-two")));
     }
 
     #[test]

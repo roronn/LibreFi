@@ -171,7 +171,7 @@ function Voucher({
                     // A reconnect that is still inside the disconnect grace
                     // period must not fall through to device-join. Joining a
                     // browser key here would otherwise bypass recovery timing.
-                    if (/Voucher recovery requires a disconnected session|Voucher recovery grace period has not elapsed/i.test(serverErrorMessage)) {
+                    if (/Voucher recovery requires a disconnected session|Voucher recovery grace period has not elapsed|session is still connected|disconnect grace period has not elapsed/i.test(serverErrorMessage)) {
                         throw new Error(serverErrorMessage);
                     }
 

@@ -60,6 +60,19 @@ pub fn play_pause(server: &mut Server) {
             }
         };
 
+        // Resolve the physical device bound to this browser token. A device
+        // may pause the shared session only when no other registered device
+        // has recent gateway traffic.
+        let current_device_key = match crate::utils::customer_identity::customer_device_key_for_browser_token(&body.browser_token) {
+            Ok(key) => key,
+            Err(_) => {
+                res.status = 500;
+                res.body = b"{\"error\":\"Could not verify customer device\"}".to_vec();
+                res.content_type = "application/json".to_string();
+                return;
+            }
+        };
+
         // Capture the pause/resume time before any optional network lookup.
         // MAC is used only for local firewall enforcement, never to select
         // or authenticate the customer's session.
@@ -109,6 +122,18 @@ pub fn play_pause(server: &mut Server) {
                 }
             }
         };
+
+        if !session.paused
+            && crate::utils::wifi_monitor::has_other_active_device(
+                &session_id,
+                current_device_key.as_deref(),
+            )
+        {
+            res.status = 409;
+            res.body = b"{\"error\":\"Another registered device is currently connected. Disconnect it before pausing this shared session.\"}".to_vec();
+            res.content_type = "application/json".to_string();
+            return;
+        }
 
         let paused = !session.paused;
         let remaining_before = session.remaining_seconds;
@@ -242,7 +267,6 @@ pub fn play_pause(server: &mut Server) {
             return;
         }
 
-        crate::utils::wifi_monitor::record_customer_activity(&session_id);
         if let Err(error) = crate::utils::customer_identity::refresh_customer_session_authorization(&session_id) {
             crate::debug_eprintln!("Could not refresh customer device internet authorization after session state change: {error}");
         }

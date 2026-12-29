@@ -19,6 +19,8 @@ const MAX_INTERVAL_SECONDS: u64 = 60;
 const MIN_INACTIVITY_TIMEOUT_SECONDS: u64 = 60;
 const MAX_INACTIVITY_TIMEOUT_SECONDS: u64 = 900;
 
+static ACTIVE_CUSTOMER_DEVICES: LazyLock<Mutex<HashMap<String, HashSet<String>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static CUSTOMER_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -31,6 +33,7 @@ pub struct WifiDetectionSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TrackedClient {
     session_id: String,
+    device_key_hash: Option<String>,
     ip: String,
     mac: Option<String>,
 }
@@ -97,8 +100,8 @@ pub fn validate_settings(interval_seconds: u64, timeout_seconds: u64) -> Result<
     Ok(())
 }
 
-/// Records a real authenticated customer HTTP request. Browser WebSocket
-/// connects and closes deliberately do not call this function.
+/// Records a real authenticated customer HTTP request for aggregate
+/// session connectivity. It is intentionally not attributed to every device.
 pub fn record_customer_activity(session_id: &str) {
     if let Ok(mut activity) = CUSTOMER_REQUEST_ACTIVITY.lock() {
         activity.insert(session_id.to_string(), db::current_timestamp());
@@ -110,6 +113,67 @@ fn take_customer_request_activity() -> HashMap<String, u64> {
         .lock()
         .map(|mut activity| std::mem::take(&mut *activity))
         .unwrap_or_default()
+}
+
+/// Returns whether a different registered device for this session has recent
+/// gateway traffic. The current device is excluded by its stable key hash.
+fn device_is_active_in(
+    active: &HashMap<String, HashSet<String>>,
+    session_id: &str,
+    device_key_hash: &str,
+) -> bool {
+    active
+        .get(session_id)
+        .is_some_and(|keys| keys.contains(device_key_hash))
+}
+
+fn has_other_active_device_in(
+    active: &HashMap<String, HashSet<String>>,
+    session_id: &str,
+    current_device_key: Option<&str>,
+) -> bool {
+    active.get(session_id).is_some_and(|keys| {
+        keys.iter()
+            .any(|key| Some(key.as_str()) != current_device_key)
+    })
+}
+
+pub fn is_device_active(session_id: &str, device_key_hash: &str) -> bool {
+    ACTIVE_CUSTOMER_DEVICES
+        .lock()
+        .map(|active| device_is_active_in(&active, session_id, device_key_hash))
+        .unwrap_or(true)
+}
+
+pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
+    ACTIVE_CUSTOMER_DEVICES
+        .lock()
+        .map(|active| has_other_active_device_in(&active, session_id, current_device_key))
+        .unwrap_or(true)
+}
+
+fn publish_active_devices(
+    clients: &HashMap<String, TrackedClient>,
+    last_activity_at: &HashMap<String, u64>,
+    now: u64,
+    timeout_seconds: u64,
+) {
+    let mut active_by_session = HashMap::<String, HashSet<String>>::new();
+    for (counter_key, client) in clients {
+        let Some(device_key_hash) = client.device_key_hash.as_ref() else {
+            continue;
+        };
+        let last = last_activity_at.get(counter_key).copied().unwrap_or(now);
+        if !inactivity_timeout_elapsed(last, now, timeout_seconds) {
+            active_by_session
+                .entry(client.session_id.clone())
+                .or_default()
+                .insert(device_key_hash.clone());
+        }
+    }
+    if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        *active = active_by_session;
+    }
 }
 
 fn session_key(session_id: &str) -> String {
@@ -153,6 +217,7 @@ fn desired_clients(
             session_key(&format!("{session_id}:{key_hash}")),
             TrackedClient {
                 session_id: session_id.clone(),
+                device_key_hash: Some(key_hash.clone()),
                 ip,
                 mac: raw_mac.clone(),
             },
@@ -179,6 +244,7 @@ fn desired_clients(
             session_key(session_id),
             TrackedClient {
                 session_id: session_id.clone(),
+                device_key_hash: None,
                 ip,
                 mac: None,
             },
@@ -308,6 +374,7 @@ fn monitor_loop() {
     let mut clients = HashMap::<String, TrackedClient>::new();
     let mut previous_bytes = HashMap::<String, TrafficBytes>::new();
     let mut last_activity_at = HashMap::<String, u64>::new();
+    let mut last_session_request_activity_at = HashMap::<String, u64>::new();
     let mut reported_mac_mismatches = HashSet::<String>::new();
     let mut chain_ready = false;
 
@@ -433,15 +500,24 @@ fn monitor_loop() {
             }
         }
 
-        let request_activity = take_customer_request_activity();
-        for (session_id, request_at) in &request_activity {
-            for (key, client) in &clients {
-                if &client.session_id == session_id {
-                    let last = last_activity_at.entry(key.clone()).or_insert(now);
-                    *last = (*last).max(*request_at);
-                }
-            }
+        // Publish per-device activity separately from the aggregate session
+        // state. A request from one phone must not make every phone appear active.
+        publish_active_devices(
+            &clients,
+            &last_activity_at,
+            now,
+            settings.inactivity_timeout_seconds,
+        );
+
+        for (session_id, request_at) in take_customer_request_activity() {
+            let last = last_session_request_activity_at
+                .entry(session_id)
+                .or_insert(request_at);
+            *last = (*last).max(request_at);
         }
+        last_session_request_activity_at.retain(|_, last| {
+            !inactivity_timeout_elapsed(*last, now, settings.inactivity_timeout_seconds)
+        });
 
         let mut session_has_clients = HashSet::new();
         let mut session_has_active_device = HashSet::new();
@@ -451,6 +527,13 @@ fn monitor_loop() {
             if !inactivity_timeout_elapsed(*last, now, settings.inactivity_timeout_seconds) {
                 session_has_active_device.insert(client.session_id.clone());
             }
+        }
+
+        // An authenticated customer request keeps the aggregate session alive,
+        // but does not mark every registered device individually active.
+        for session_id in last_session_request_activity_at.keys() {
+            session_has_clients.insert(session_id.clone());
+            session_has_active_device.insert(session_id.clone());
         }
 
         // Any active registered device keeps the shared voucher session connected.
@@ -473,6 +556,30 @@ fn monitor_loop() {
                         "Customer Wi-Fi inactivity detected: session={session_id}"
                     );
                 }
+            }
+        }
+
+        match db::auto_pause_disconnected_customer_sessions() {
+            Ok(paused_sessions) => {
+                for session_id in paused_sessions {
+                    crate::debug_println!(
+                        "Customer shared session automatically paused after disconnect grace: session={session_id}"
+                    );
+                    if let Err(error) =
+                        crate::utils::customer_identity::refresh_customer_session_authorization(
+                            &session_id,
+                        )
+                    {
+                        eprintln!(
+                            "Customer Wi-Fi monitor could not refresh authorization after automatic pause for {session_id}: {error}"
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!(
+                    "Customer Wi-Fi monitor could not auto-pause disconnected sessions: {error}"
+                );
             }
         }
 
@@ -522,6 +629,46 @@ mod tests {
         );
         assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
         assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
+    }
+
+    #[test]
+    fn active_device_checks_are_scoped_to_the_registered_physical_device() {
+        let active = HashMap::from([(
+            "shared-session".to_string(),
+            HashSet::from(["device-one".to_string(), "device-two".to_string()]),
+        )]);
+
+        assert!(device_is_active_in(&active, "shared-session", "device-one"));
+        assert!(!device_is_active_in(
+            &active,
+            "shared-session",
+            "device-three"
+        ));
+        assert!(has_other_active_device_in(
+            &active,
+            "shared-session",
+            Some("device-one")
+        ));
+        assert!(has_other_active_device_in(
+            &active,
+            "shared-session",
+            Some("device-two")
+        ));
+        let only_device = HashMap::from([(
+            "shared-session".to_string(),
+            HashSet::from(["device-two".to_string()]),
+        )]);
+        assert!(!has_other_active_device_in(
+            &only_device,
+            "shared-session",
+            Some("device-two")
+        ));
+        assert!(has_other_active_device_in(&active, "shared-session", None));
+        assert!(!has_other_active_device_in(
+            &active,
+            "different-session",
+            Some("device-one")
+        ));
     }
 
     #[test]

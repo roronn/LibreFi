@@ -4,7 +4,7 @@ use crate::utils::db::{
     VOUCHERS_TABLE, Voucher, current_timestamp, get_db, hash_recovery_token,
     redeem_voucher_for_customer_session,
 };
-use redb::{ReadableDatabase, ReadableTable};
+use redb::ReadableDatabase;
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 

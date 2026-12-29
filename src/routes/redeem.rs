@@ -180,7 +180,7 @@ pub fn redeem(server: &mut Server) {
             // Prefer the browser token issued after registered-device
             // authentication. The token is hashed before lookup and is never
             // stored or logged in plaintext.
-            let mut recovery_device_key_hash: Option<String> = None;
+            let mut recovery_logical_device_id: Option<String> = None;
             let device_verified = if let Some(token) = body.browser_token.as_deref() {
                 let token = token.trim();
                 if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -195,10 +195,10 @@ pub fn redeem(server: &mut Server) {
                     .map_err(|e| e.to_string())?
                     .map(|value| value.value().to_string());
                 if token_session.as_deref() == Some(session_id.as_str()) {
-                    recovery_device_key_hash =
+                    recovery_logical_device_id =
                         crate::utils::customer_identity::customer_device_key_for_browser_token(&session_id, token)
                             .map_err(|error| error.to_string())?;
-                    voucher.max_devices <= 1 || recovery_device_key_hash.is_some()
+                    voucher.max_devices <= 1 || recovery_logical_device_id.is_some()
                 } else {
                     false
                 }
@@ -225,33 +225,14 @@ pub fn redeem(server: &mut Server) {
                 {
                     false
                 } else {
-                    let keys = read_txn
-                        .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
-                        .map_err(|e| e.to_string())?;
-                    recovery_device_key_hash = keys
-                        .iter()
-                        .map_err(|e| e.to_string())?
-                        .filter_map(|entry| {
-                            let (_, value) = entry.ok()?;
-                            let record: serde_json::Value =
-                                serde_json::from_str(value.value()).ok()?;
-                            if record.get("session_id").and_then(serde_json::Value::as_str)
-                                == Some(session_id.as_str())
-                                && record.get("revoked_at").is_some_and(serde_json::Value::is_null)
-                                && record.get("last_mac").and_then(serde_json::Value::as_str)
-                                    == Some(normalized_mac.as_str())
-                            {
-                                record
-                                    .get("logical_device_id")
-                                    .and_then(serde_json::Value::as_str)
-                                    .or_else(|| record.get("key_hash").and_then(serde_json::Value::as_str))
-                                    .map(str::to_string)
-                            } else {
-                                None
-                            }
-                        })
-                        .next();
-                    recovery_device_key_hash.is_some()
+                    recovery_logical_device_id =
+                        crate::utils::customer_identity::logical_device_identity_for_mac_in_read_transaction(
+                            &read_txn,
+                            &session_id,
+                            &normalized_mac,
+                        )
+                        .map_err(|error| error.to_string())?;
+                    recovery_logical_device_id.is_some()
                 }
             };
             if !device_verified {
@@ -291,7 +272,7 @@ pub fn redeem(server: &mut Server) {
             // Another registered phone may remain online without blocking this
             // phone from restoring its own authorization.
             if voucher.max_devices > 1 {
-                let Some(device_key_hash) = recovery_device_key_hash else {
+                let Some(device_key_hash) = recovery_logical_device_id else {
                     return Ok("device_mismatch");
                 };
                 if crate::utils::wifi_monitor::is_device_active(&session_id, &device_key_hash) {

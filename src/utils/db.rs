@@ -3993,7 +3993,7 @@ mod session_logic_tests {
 
     #[test]
     fn multi_device_mac_voucher_recovery_reuses_registered_logical_device_without_credit() {
-        use crate::utils::customer_identity::{CUSTOMER_DEVICE_KEYS_TABLE, hash_recovery_token};
+        use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
         use crate::utils::wifi_monitor::set_device_recovery_state_for_test;
 
         init_test_db_once();
@@ -4076,7 +4076,7 @@ mod session_logic_tests {
             Some(now.saturating_sub(configured_wifi_grace_seconds())),
         );
         let (recovered_id, recovered, credited, new_token) =
-            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac)).unwrap();
+            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac.as_str())).unwrap();
         assert_eq!(recovered_id, session_id);
         assert!(!credited, "used-voucher recovery must not add credit");
         assert!(recovered.wifi_connected);
@@ -4097,7 +4097,7 @@ mod session_logic_tests {
             Some(current_timestamp().saturating_sub(configured_wifi_grace_seconds())),
         );
         let (repeated_id, repeated, repeated_credit, _) =
-            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac)).unwrap();
+            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac.as_str())).unwrap();
         assert_eq!(repeated_id, session_id);
         assert!(!repeated_credit);
         assert!(repeated.wifi_connected);

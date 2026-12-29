@@ -748,12 +748,14 @@ mod tests {
         let devices = vec![
             (
                 "key-one".to_string(),
+                "logical-one".to_string(),
                 "first-session".to_string(),
                 "192.168.1.10".to_string(),
                 None,
             ),
             (
                 "key-two".to_string(),
+                "logical-two".to_string(),
                 "second-session".to_string(),
                 "192.168.1.10".to_string(),
                 None,

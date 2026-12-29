@@ -1479,8 +1479,16 @@ mod tests {
         {
             let txn = get_db().begin_write().unwrap();
             let mut keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
-            keys.insert(first.key_hash.as_str(), serde_json::to_string(&first).unwrap().as_str()).unwrap();
-            keys.insert(second.key_hash.as_str(), serde_json::to_string(&second).unwrap().as_str()).unwrap();
+            keys.insert(
+                first.key_hash.as_str(),
+                serde_json::to_string(&first).unwrap().as_str(),
+            )
+            .unwrap();
+            keys.insert(
+                second.key_hash.as_str(),
+                serde_json::to_string(&second).unwrap().as_str(),
+            )
+            .unwrap();
             drop(keys);
             txn.commit().unwrap();
         }
@@ -1503,7 +1511,11 @@ mod tests {
                 logical_device_id: Some("logical-two".to_string()),
             };
             let mut keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
-            keys.insert(third.key_hash.as_str(), serde_json::to_string(&third).unwrap().as_str()).unwrap();
+            keys.insert(
+                third.key_hash.as_str(),
+                serde_json::to_string(&third).unwrap().as_str(),
+            )
+            .unwrap();
             drop(keys);
             txn.commit().unwrap();
         }

@@ -100,25 +100,37 @@ pub fn validate_settings(interval_seconds: u64, timeout_seconds: u64) -> Result<
 
 /// Returns whether a different registered device for this session has recent
 /// gateway traffic. The current device is excluded by its stable key hash.
+fn device_is_active_in(
+    active: &HashMap<String, HashSet<String>>,
+    session_id: &str,
+    device_key_hash: &str,
+) -> bool {
+    active
+        .get(session_id)
+        .is_some_and(|keys| keys.contains(device_key_hash))
+}
+
+fn has_other_active_device_in(
+    active: &HashMap<String, HashSet<String>>,
+    session_id: &str,
+    current_device_key: Option<&str>,
+) -> bool {
+    active.get(session_id).is_some_and(|keys| {
+        keys.iter().any(|key| Some(key.as_str()) != current_device_key)
+    })
+}
+
 pub fn is_device_active(session_id: &str, device_key_hash: &str) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
-        .map(|active| {
-            active
-                .get(session_id)
-                .is_some_and(|keys| keys.contains(device_key_hash))
-        })
+        .map(|active| device_is_active_in(&active, session_id, device_key_hash))
         .unwrap_or(true)
 }
 
 pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
-        .map(|active| {
-            active.get(session_id).is_some_and(|keys| {
-                keys.iter().any(|key| Some(key.as_str()) != current_device_key)
-            })
-        })
+        .map(|active| has_other_active_device_in(&active, session_id, current_device_key))
         .unwrap_or(true)
 }
 
@@ -552,6 +564,37 @@ mod tests {
         );
         assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
         assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
+    }
+
+    #[test]
+    fn active_device_checks_are_scoped_to_the_registered_physical_device() {
+        let active = HashMap::from([(
+            "shared-session".to_string(),
+            HashSet::from(["device-one".to_string(), "device-two".to_string()]),
+        )]);
+
+        assert!(device_is_active_in(&active, "shared-session", "device-one"));
+        assert!(!device_is_active_in(&active, "shared-session", "device-three"));
+        assert!(has_other_active_device_in(
+            &active,
+            "shared-session",
+            Some("device-one")
+        ));
+        assert!(!has_other_active_device_in(
+            &active,
+            "shared-session",
+            Some("device-two")
+        ));
+        assert!(has_other_active_device_in(
+            &active,
+            "shared-session",
+            None
+        ));
+        assert!(!has_other_active_device_in(
+            &active,
+            "different-session",
+            Some("device-one")
+        ));
     }
 
     #[test]

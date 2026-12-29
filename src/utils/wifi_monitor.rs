@@ -19,7 +19,7 @@ const MAX_INTERVAL_SECONDS: u64 = 60;
 const MIN_INACTIVITY_TIMEOUT_SECONDS: u64 = 60;
 const MAX_INACTIVITY_TIMEOUT_SECONDS: u64 = 900;
 
-static CUSTOMER_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
+static ACTIVE_CUSTOMER_DEVICES: LazyLock<Mutex<HashMap<String, HashSet<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +31,7 @@ pub struct WifiDetectionSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TrackedClient {
     session_id: String,
+    device_key_hash: Option<String>,
     ip: String,
     mac: Option<String>,
 }
@@ -97,19 +98,36 @@ pub fn validate_settings(interval_seconds: u64, timeout_seconds: u64) -> Result<
     Ok(())
 }
 
-/// Records a real authenticated customer HTTP request. Browser WebSocket
-/// connects and closes deliberately do not call this function.
-pub fn record_customer_activity(session_id: &str) {
-    if let Ok(mut activity) = CUSTOMER_REQUEST_ACTIVITY.lock() {
-        activity.insert(session_id.to_string(), db::current_timestamp());
-    }
+/// Returns whether a different registered device for this session has recent
+/// gateway traffic. The current device is excluded by its stable key hash.
+pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
+    ACTIVE_CUSTOMER_DEVICES
+        .lock()
+        .map(|active| {
+            active.get(session_id).is_some_and(|keys| {
+                keys.iter().any(|key| Some(key.as_str()) != current_device_key)
+            })
+        })
+        .unwrap_or(true)
 }
 
-fn take_customer_request_activity() -> HashMap<String, u64> {
-    CUSTOMER_REQUEST_ACTIVITY
-        .lock()
-        .map(|mut activity| std::mem::take(&mut *activity))
-        .unwrap_or_default()
+fn publish_active_devices(clients: &HashMap<String, TrackedClient>, last_activity_at: &HashMap<String, u64>, now: u64, timeout_seconds: u64) {
+    let mut active_by_session = HashMap::<String, HashSet<String>>::new();
+    for (counter_key, client) in clients {
+        let Some(device_key_hash) = client.device_key_hash.as_ref() else {
+            continue;
+        };
+        let last = last_activity_at.get(counter_key).copied().unwrap_or(now);
+        if !inactivity_timeout_elapsed(last, now, timeout_seconds) {
+            active_by_session
+                .entry(client.session_id.clone())
+                .or_default()
+                .insert(device_key_hash.clone());
+        }
+    }
+    if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        *active = active_by_session;
+    }
 }
 
 fn session_key(session_id: &str) -> String {
@@ -153,6 +171,7 @@ fn desired_clients(
             session_key(&format!("{session_id}:{key_hash}")),
             TrackedClient {
                 session_id: session_id.clone(),
+                device_key_hash: Some(key_hash.clone()),
                 ip,
                 mac: raw_mac.clone(),
             },
@@ -179,6 +198,7 @@ fn desired_clients(
             session_key(session_id),
             TrackedClient {
                 session_id: session_id.clone(),
+                device_key_hash: None,
                 ip,
                 mac: None,
             },
@@ -433,15 +453,14 @@ fn monitor_loop() {
             }
         }
 
-        let request_activity = take_customer_request_activity();
-        for (session_id, request_at) in &request_activity {
-            for (key, client) in &clients {
-                if &client.session_id == session_id {
-                    let last = last_activity_at.entry(key.clone()).or_insert(now);
-                    *last = (*last).max(*request_at);
-                }
-            }
-        }
+        // Publish per-device activity separately from the aggregate session
+        // state. A request from one phone must not make every phone appear active.
+        publish_active_devices(
+            &clients,
+            &last_activity_at,
+            now,
+            settings.inactivity_timeout_seconds,
+        );
 
         let mut session_has_clients = HashSet::new();
         let mut session_has_active_device = HashSet::new();

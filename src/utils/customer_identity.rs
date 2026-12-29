@@ -18,19 +18,19 @@ pub const CUSTOMER_BROWSER_DEVICE_KEYS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("customer_browser_device_keys");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct CustomerDeviceKey {
-    key_hash: String,
-    session_id: String,
-    public_key: String,
-    created_at: u64,
-    revoked_at: Option<u64>,
+pub(crate) struct CustomerDeviceKey {
+    pub(crate) key_hash: String,
+    pub(crate) session_id: String,
+    pub(crate) public_key: String,
+    pub(crate) created_at: u64,
+    pub(crate) revoked_at: Option<u64>,
     #[serde(default)]
-    last_ip: Option<String>,
+    pub(crate) last_ip: Option<String>,
     #[serde(default)]
-    last_mac: Option<String>,
+    pub(crate) last_mac: Option<String>,
     // Legacy keys without this field remain distinct by falling back to key_hash.
     #[serde(default)]
-    logical_device_id: Option<String>,
+    pub(crate) logical_device_id: Option<String>,
 }
 
 fn logical_device_identity(record: &CustomerDeviceKey) -> String {

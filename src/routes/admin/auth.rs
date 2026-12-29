@@ -110,9 +110,9 @@ fn record_login_failure(ip: &str) -> u64 {
                         return (0, 0, 0);
                     }
                     (
-                        parts[0].parse().unwrap_or(0),
-                        parts[1].parse().unwrap_or(0),
-                        parts[2].parse().unwrap_or(0),
+                        parts[0].parse::<u32>().unwrap_or(0),
+                        parts[1].parse::<u64>().unwrap_or(0),
+                        parts[2].parse::<u64>().unwrap_or(0),
                     )
                 })
                 .unwrap_or((0, 0, 0));

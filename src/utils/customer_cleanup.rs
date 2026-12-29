@@ -300,8 +300,8 @@ fn cleanup_stale_customer_sessions_with_db(
             .map_err(|e| e.to_string())?
             .map(|entry| {
                 let (token_hash, key_hash) = entry.map_err(|e| e.to_string())?;
-                Ok(if browser_token_keys.iter().any(|key| key == token_hash.value())
-                    || customer_device_key_hashes.iter().any(|key| key == key_hash.value())
+                Ok(if browser_token_keys.iter().any(|key| key.as_str() == token_hash.value())
+                    || customer_device_key_hashes.iter().any(|key| key.as_str() == key_hash.value())
                 {
                     Some(token_hash.value().to_string())
                 } else {

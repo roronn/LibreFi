@@ -1403,6 +1403,21 @@ mod tests {
     }
 
     #[test]
+    fn legacy_key_records_without_logical_ids_remain_readable() {
+        let encoded = r#"{
+            "key_hash":"legacy-browser-key",
+            "session_id":"legacy-session",
+            "public_key":"legacy-public-key",
+            "created_at":1,
+            "revoked_at":null,
+            "last_ip":null,
+            "last_mac":null
+        }"#;
+        let record: CustomerDeviceKey = serde_json::from_str(encoded).unwrap();
+        assert_eq!(logical_device_identity(&record), "legacy-browser-key");
+    }
+
+    #[test]
     fn legacy_browser_keys_remain_separate_logical_devices() {
         let first = CustomerDeviceKey {
             key_hash: "legacy-key-one".to_string(),

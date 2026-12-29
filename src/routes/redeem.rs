@@ -392,7 +392,8 @@ pub fn redeem(server: &mut Server) {
             fail_count = 0;
         }
 
-        let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
+        let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip)
+            .map(|mac| mac.replace('-', ":").to_ascii_lowercase());
         match redeem_voucher_for_customer_session(
             code,
             body.browser_token.as_deref(),

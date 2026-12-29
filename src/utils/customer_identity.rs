@@ -595,10 +595,17 @@ pub fn complete_customer_challenge(
                     .map_err(|error| error.to_string())?
                     .map(|value| value.value().to_string())
             };
+            let mapped_record = if let Some(mapped_key_hash) = mapped_key_hash {
+                keys.get(mapped_key_hash.as_str())
+                    .map_err(|error| error.to_string())?
+                    .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+            } else {
+                None
+            };
             let current_mac = current_client_mac(client_ip);
-            mapped_key_hash.and_then(|mapped_key_hash| {
-                let encoded = keys.get(mapped_key_hash.as_str()).ok().flatten()?;
-                let record = serde_json::from_str::<CustomerDeviceKey>(encoded.value()).ok()?;
+            mapped_record.and_then(|record| {
                 (record.session_id == challenge.session_id
                     && record.revoked_at.is_none()
                     && current_mac.as_deref().is_some_and(|mac| record.last_mac.as_deref() == Some(mac)))

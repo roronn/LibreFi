@@ -110,6 +110,20 @@ pub fn record_customer_activity(session_id: &str) {
     }
 }
 
+/// Marks only the cryptographically or token-authenticated logical device as
+/// active. This does not mark the other phones sharing the voucher as active.
+pub fn record_device_activity(session_id: &str, logical_device_id: &str) {
+    if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        active
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(logical_device_id.to_string());
+    }
+    if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+        disconnected.remove(&format!("{session_id}:{logical_device_id}"));
+    }
+}
+
 fn take_customer_request_activity() -> HashMap<String, u64> {
     CUSTOMER_REQUEST_ACTIVITY
         .lock()
@@ -199,7 +213,7 @@ fn publish_active_devices(
     last_activity_at: &HashMap<String, u64>,
     now: u64,
     timeout_seconds: u64,
-) {
+) -> HashSet<String> {
     let previous_disconnected = DEVICE_DISCONNECTED_AT
         .lock()
         .map(|disconnected| disconnected.clone())
@@ -233,12 +247,26 @@ fn publish_active_devices(
         }
     }
 
+    let mut changed_sessions = HashSet::new();
     if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        let all_sessions: HashSet<String> = active
+            .keys()
+            .chain(active_by_session.keys())
+            .cloned()
+            .collect();
+        for session_id in all_sessions {
+            let before = active.get(&session_id).cloned().unwrap_or_default();
+            let after = active_by_session.get(&session_id).cloned().unwrap_or_default();
+            if before != after {
+                changed_sessions.insert(session_id);
+            }
+        }
         *active = active_by_session;
     }
     if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
         *disconnected = disconnected_by_device;
     }
+    changed_sessions
 }
 
 fn session_key(session_id: &str) -> String {
@@ -590,12 +618,21 @@ fn monitor_loop() {
 
         // Publish per-device activity separately from the aggregate session
         // state. A request from one phone must not make every phone appear active.
-        publish_active_devices(
+        let device_state_changes = publish_active_devices(
             &clients,
             &last_activity_at,
             now,
             settings.inactivity_timeout_seconds,
         );
+        for session_id in device_state_changes {
+            if let Err(error) =
+                crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
+            {
+                eprintln!(
+                    "Customer Wi-Fi monitor could not refresh per-device authorization for {session_id}: {error}"
+                );
+            }
+        }
 
         for (session_id, request_at) in take_customer_request_activity() {
             let last = last_session_request_activity_at

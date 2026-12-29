@@ -936,6 +936,33 @@ pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<Strin
 /// legacy USERS_TABLE is not populated by the multi-device voucher flow.
 static CUSTOMER_AUTHORIZATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Reapply gateway authorization for every stored customer session after the
+/// captive-portal nftables table is rebuilt. The per-session helper preserves
+/// MAC addresses shared by other currently authorized sessions.
+pub fn refresh_all_customer_session_authorizations() -> Result<(), String> {
+    let db = get_db();
+    let read_txn = db.begin_read().map_err(|error| error.to_string())?;
+    let session_ids = {
+        let sessions = read_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .iter()
+            .map_err(|error| error.to_string())?
+            .map(|entry| {
+                let (key, _) = entry.map_err(|error| error.to_string())?;
+                Ok(key.value().to_string())
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    };
+    drop(read_txn);
+
+    for session_id in session_ids {
+        refresh_customer_session_authorization(&session_id)?;
+    }
+    Ok(())
+}
+
 pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), String> {
     #[cfg(windows)]
     {

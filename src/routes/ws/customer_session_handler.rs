@@ -77,12 +77,9 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
         return;
     }
 
-    // This socket is for browser-side status notifications only. Gateway
-    // traffic monitoring, not browser lifetime, determines Wi-Fi connectivity.
-    let (customer_tx, mut customer_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (connection_id, _) =
-        crate::routes::ws::state::register_customer_connection(&session_id, customer_tx);
-
+    // This socket only tracks browser-side session status. It must not be
+    // registered as an open coin-insertion flow: the acceptor is controlled
+    // exclusively by the authenticated /ws socket opened by Insert Coin.
     if send_json(
         &mut socket,
         json!({
@@ -93,54 +90,45 @@ async fn handle_customer_session_socket(mut socket: WebSocket) {
     .await
     .is_err()
     {
-        crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id);
         return;
     }
 
     loop {
-        tokio::select! {
-            incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Ping(payload))) => {
-                    if socket.send(Message::Pong(payload)).await.is_err() {
-                        break;
-                    }
-                }
-                Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Text(text))) => {
-                    if text.len() > MAX_MESSAGE_BYTES {
-                        close_socket(&mut socket).await;
-                        break;
-                    }
-
-                    match serde_json::from_str::<SessionMessage>(text.as_str()) {
-                        Ok(message) if message.msg_type == "ping" => {
-                            if send_json(&mut socket, json!({ "type": "pong" })).await.is_err() {
-                                break;
-                            }
-                        }
-                        _ => {
-                            close_socket(&mut socket).await;
-                            break;
-                        }
-                    }
-                }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
-                Some(Ok(_)) => {
-                    close_socket(&mut socket).await;
-                    break;
-                }
-            },
-            notification = customer_rx.recv() => {
-                // Payment notifications are delivered to the coin-insertion
-                // socket; this tracking socket only maintains connectivity.
-                if notification.is_none() {
+        match socket.recv().await {
+            Some(Ok(Message::Ping(payload))) => {
+                if socket.send(Message::Pong(payload)).await.is_err() {
                     break;
                 }
             }
+            Some(Ok(Message::Pong(_))) => {}
+            Some(Ok(Message::Text(text))) => {
+                if text.len() > MAX_MESSAGE_BYTES {
+                    close_socket(&mut socket).await;
+                    break;
+                }
+
+                match serde_json::from_str::<SessionMessage>(text.as_str()) {
+                    Ok(message) if message.msg_type == "ping" => {
+                        if send_json(&mut socket, json!({ "type": "pong" }))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    _ => {
+                        close_socket(&mut socket).await;
+                        break;
+                    }
+                }
+            }
+            Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+            Some(Ok(_)) => {
+                close_socket(&mut socket).await;
+                break;
+            }
         }
     }
-
-    crate::routes::ws::state::unregister_customer_connection(&session_id, connection_id);
 }
 
 #[cfg(test)]
@@ -226,6 +214,10 @@ mod tests {
             sleep(Duration::from_millis(20)).await;
         }
         assert!(get_session(&session_id).unwrap().unwrap().wifi_connected);
+        assert!(
+            !crate::routes::ws::state::is_customer_session_connected(&session_id),
+            "The status-tracking socket must not authorize coin acceptor opening"
+        );
         assert!(
             crate::utils::db::get_vendo_reservation_for_session(&session_id)
                 .unwrap()

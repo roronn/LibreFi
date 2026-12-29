@@ -133,11 +133,11 @@ fn device_is_active_in(
 fn has_other_active_device_in(
     active: &HashMap<String, HashSet<String>>,
     session_id: &str,
-    current_device_key: Option<&str>,
+    current_logical_device_id: Option<&str>,
 ) -> bool {
     active.get(session_id).is_some_and(|keys| {
         keys.iter()
-            .any(|key| Some(key.as_str()) != current_device_key)
+            .any(|key| Some(key.as_str()) != current_logical_device_id)
     })
 }
 
@@ -159,10 +159,10 @@ pub fn device_disconnected_at(session_id: &str, logical_device_id: &str) -> Opti
         .and_then(|disconnected| disconnected.get(&key).copied())
 }
 
-pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
+pub fn has_other_active_device(session_id: &str, current_logical_device_id: Option<&str>) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
-        .map(|active| has_other_active_device_in(&active, session_id, current_device_key))
+        .map(|active| has_other_active_device_in(&active, session_id, current_logical_device_id))
         .unwrap_or(true)
 }
 

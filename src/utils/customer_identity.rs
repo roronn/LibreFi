@@ -1013,7 +1013,7 @@ pub fn registered_device_key_for_browser_token_in_transaction(
 
 /// Find the active registered device key that was last observed with this MAC.
 /// The MAC is only a lookup hint; callers must also require the original used
-////// voucher before using this result to recover a session.
+/// voucher before using this result to recover a session.
 pub fn registered_device_key_for_mac_in_transaction(
     write_txn: &redb::WriteTransaction,
     session_id: &str,
@@ -1023,24 +1023,19 @@ pub fn registered_device_key_for_mac_in_transaction(
     let keys = write_txn
         .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
         .map_err(|error| error.to_string())?;
-    keys.iter()
+    let matching_key = keys
+        .iter()
         .map_err(|error| error.to_string())?
         .filter_map(|entry| {
-            let (key, value) = match entry {
-                Ok(entry) => entry,
-                Err(_) => return None,
-            };
-            let record = match serde_json::from_str::<CustomerDeviceKey>(value.value()) {
-                Ok(record) => record,
-                Err(_) => return None,
-            };
+            let (key, value) = entry.ok()?;
+            let record = serde_json::from_str::<CustomerDeviceKey>(value.value()).ok()?;
             (record.session_id == session_id
                 && record.revoked_at.is_none()
                 && record.last_mac.as_deref() == Some(normalized_mac.as_str()))
                 .then(|| key.value().to_string())
         })
-        .next()
-        .pipe(Ok)
+        .next();
+    Ok(matching_key)
 }
 
 pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<String>, String> {

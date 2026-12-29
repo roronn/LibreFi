@@ -3619,19 +3619,27 @@ pub fn redeem_voucher_for_customer_session(
                     .map_err(|error| error.to_string())?
                     .map(|value| value.value().to_string())
             };
-            if associated_session.as_deref() != Some(session_id.as_str()) {
-                return Err(
-                    "Voucher recovery is only available from the originally registered device"
-                        .to_string(),
-                );
-            }
-
             let registered_key_hash =
                 crate::utils::customer_identity::registered_device_key_for_mac_in_transaction(
                     &write_txn,
                     &session_id,
                     &normalized_mac,
                 )?;
+            match associated_session.as_deref() {
+                Some(associated) if associated != session_id => {
+                    return Err(
+                        "Voucher recovery is only available from the originally registered device"
+                            .to_string(),
+                    );
+                }
+                None if voucher.max_devices <= 1 => {
+                    return Err(
+                        "Voucher recovery is only available from the originally registered device"
+                            .to_string(),
+                    );
+                }
+                _ => {}
+            }
             if voucher.max_devices > 1 && registered_key_hash.is_none() {
                 return Err(
                     "Voucher recovery is only available from a registered device identity"

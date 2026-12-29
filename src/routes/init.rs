@@ -524,22 +524,23 @@ mod tests {
 
         handle_init(&req, &mut res, Some(mac));
 
-        assert_eq!(res.status, 200);
+        assert_eq!(res.status, 409);
         let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
-        assert_eq!(body["session_id"], original_session);
-        let resolved_token = body["browser_token"].as_str().unwrap();
-        assert_ne!(resolved_token, empty_token);
-        assert_eq!(
-            find_session_by_browser_token(resolved_token)
-                .unwrap()
-                .as_deref(),
-            Some(original_session.as_str())
-        );
+        assert!(body["error"]
+            .as_str()
+            .unwrap()
+            .contains("original used voucher"));
         assert_eq!(
             find_session_by_browser_token(&empty_token)
                 .unwrap()
                 .as_deref(),
             Some(empty_session.as_str())
+        );
+        assert_eq!(
+            find_session_by_browser_token(&original_token)
+                .unwrap()
+                .as_deref(),
+            Some(original_session.as_str())
         );
     }
 
@@ -556,12 +557,14 @@ mod tests {
         let mut res = response();
         handle_init(&req, &mut res, Some(mac));
 
-        assert_eq!(res.status, 200);
+        assert_eq!(res.status, 409);
         let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
-        assert_eq!(body["session_id"], original_session);
-        let resolved_token = body["browser_token"].as_str().unwrap();
+        assert!(body["error"]
+            .as_str()
+            .unwrap()
+            .contains("original used voucher"));
         assert_eq!(
-            find_session_by_browser_token(resolved_token)
+            find_session_by_browser_token(&original_token)
                 .unwrap()
                 .as_deref(),
             Some(original_session.as_str())

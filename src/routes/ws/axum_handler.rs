@@ -726,7 +726,7 @@ mod auth_smoke_tests {
                 crate::utils::db::current_timestamp(),
             );
             session.remaining_seconds = 100;
-            session.paused = true;
+            session.last_accounted_at = crate::utils::db::current_timestamp() + 60;
 
             create_session(&session_id, &session, &mac, &token).unwrap();
             devices.push((vendo, credential, session_id));
@@ -1021,7 +1021,7 @@ mod auth_smoke_tests {
                 crate::utils::db::current_timestamp(),
             );
             session.remaining_seconds = 100;
-            session.paused = true;
+            session.last_accounted_at = crate::utils::db::current_timestamp() + 60;
             create_session(&session_id, &session, &mac, &token).unwrap();
             customers.push((session_id, token));
         }
@@ -1437,7 +1437,7 @@ mod auth_smoke_tests {
             current_timestamp(),
         );
         session.remaining_seconds = 100;
-        session.paused = true;
+        session.last_accounted_at = current_timestamp() + 60;
         create_session(
             &session_id,
             &session,

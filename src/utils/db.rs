@@ -1582,13 +1582,14 @@ pub fn set_vendo_ip_range(range: VendoIpRange) -> Result<VendoIpRange, String> {
     Ok(range)
 }
 
-pub fn suggest_vendo_static_ip_in_range(range: &VendoIpRange) -> Result<Option<String>, String> {
+pub fn suggest_vendo_static_ip_in_range(range: &VendoIpRange, leased_ips: &std::collections::HashSet<String>) -> Result<Option<String>, String> {
     let (start, end) = validate_vendo_ip_range(range)?;
     let txn = get_db().begin_read().map_err(|error| error.to_string())?;
     let table = txn
         .open_table(VENDOS_TABLE)
         .map_err(|error| error.to_string())?;
     let mut used = std::collections::HashSet::new();
+    used.extend(leased_ips.iter().cloned());
     for entry in table.iter().map_err(|error| error.to_string())? {
         let (_, value) = entry.map_err(|error| error.to_string())?;
         let vendo: Vendo =
@@ -1613,6 +1614,7 @@ pub fn set_vendo_network_identity(
     physical_mac: Option<&str>,
     static_ip: Option<&str>,
     openwrt_dhcp_range: Option<&VendoIpRange>,
+    leased_ips: &std::collections::HashSet<String>,
 ) -> Result<Vendo, String> {
     let normalized_mac = match physical_mac
         .map(str::trim)
@@ -1673,6 +1675,9 @@ pub fn set_vendo_network_identity(
                 "Vendo IP must be within the OpenWrt DHCP range {}–{}",
                 range.start_ip, range.end_ip
             ));
+        }
+        if leased_ips.contains(ip) {
+            return Err("That IP address currently has an active DHCP lease. Choose an unused address.".to_string());
         }
     }
 

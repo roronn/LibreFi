@@ -720,6 +720,11 @@ pub fn complete_customer_challenge(
                 .map_err(|error| error.to_string())?;
         }
         write_txn.commit().map_err(|error| error.to_string())?;
+        if let Ok(Some(logical_id)) =
+            customer_device_key_for_browser_token(&challenge.session_id, token)
+        {
+            crate::utils::wifi_monitor::record_device_activity(&challenge.session_id, &logical_id);
+        }
         if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
             crate::debug_eprintln!("Could not authorize registered customer devices: {error}");
         }
@@ -958,6 +963,11 @@ pub fn complete_customer_challenge(
                 .map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
+        if let Ok(Some(logical_id)) =
+            customer_device_key_for_browser_token(&challenge.session_id, &browser_token)
+        {
+            crate::utils::wifi_monitor::record_device_activity(&challenge.session_id, &logical_id);
+        }
         if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
             crate::debug_eprintln!("Could not authorize joined customer devices: {error}");
         }
@@ -1030,6 +1040,11 @@ pub fn complete_customer_challenge(
     }
 
     write_txn.commit().map_err(|error| error.to_string())?;
+    if let Ok(Some(logical_id)) =
+        customer_device_key_for_browser_token(&challenge.session_id, &browser_token)
+    {
+        crate::utils::wifi_monitor::record_device_activity(&challenge.session_id, &logical_id);
+    }
     if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
         crate::debug_eprintln!("Could not authorize authenticated customer devices: {error}");
     }
@@ -1309,11 +1324,16 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
                     target_macs.insert(normalized.clone());
                 }
 
-                if let Some(Some(timeout)) = active_timeouts.get(&record.session_id) {
-                    authorized_macs
-                        .entry(normalized)
-                        .and_modify(|existing| *existing = (*existing).max(*timeout))
-                        .or_insert(*timeout);
+                let device_is_active = record.logical_device_id.as_deref().is_none_or(|logical_id| {
+                    crate::utils::wifi_monitor::is_device_active(&record.session_id, logical_id)
+                });
+                if device_is_active {
+                    if let Some(Some(timeout)) = active_timeouts.get(&record.session_id) {
+                        authorized_macs
+                            .entry(normalized)
+                            .and_modify(|existing| *existing = (*existing).max(*timeout))
+                            .or_insert(*timeout);
+                    }
                 }
             }
 

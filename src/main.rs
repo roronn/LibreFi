@@ -5,8 +5,11 @@ mod utils;
 use network::server::Server;
 use routes::index::index;
 
+#[cfg(debug_assertions)]
+use routes::debug::debug;
+
 use crate::routes::{
-    admin::admin, coin::coin, customer_identity::customer_identity, debug::debug, init::init,
+    admin::admin, coin::coin, customer_identity::customer_identity, init::init,
     play_pause::play_pause, rates::rates, redeem::redeem,
 };
 
@@ -187,6 +190,7 @@ fn main() {
     utils::wifi_monitor::start();
     utils::usb_backup::start_scheduler();
 
+    #[cfg(debug_assertions)]
     if std::env::var("LIBREFI_DEBUG").unwrap_or_default() == "true" {
         debug(&mut server);
     }

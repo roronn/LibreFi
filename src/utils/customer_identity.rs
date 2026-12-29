@@ -1003,7 +1003,8 @@ pub fn complete_customer_challenge(
     })
 }
 
-/// Resolve the registered device key associated with an authenticated browser token.
+/// Resolve the logical device identity associated with an authenticated browser token.
+/// Multiple browser keys mapped to one physical device return the same identity.
 /// Legacy tokens without a device mapping return None.
 /// Resolve a browser token to an active registered device key while the
 /// caller already owns the database write transaction.

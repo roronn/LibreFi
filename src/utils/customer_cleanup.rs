@@ -417,7 +417,7 @@ mod tests {
         cleanup_stale_customer_sessions_with_db, customer_device_key_is_stale,
         strip_expired_voucher_sales_details, voucher_protects_recovery_session,
     };
-    use crate::utils::db::Voucher;
+    use crate::utils::db::{VendoReservation, Voucher};
     use std::collections::HashSet;
 
     #[test]

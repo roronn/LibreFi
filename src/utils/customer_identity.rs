@@ -14,6 +14,8 @@ pub const CUSTOMER_DEVICE_KEYS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("customer_device_keys");
 pub const CUSTOMER_AUTH_CHALLENGES_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("customer_auth_challenges");
+pub const CUSTOMER_BROWSER_DEVICE_KEYS_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("customer_browser_device_keys");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CustomerDeviceKey {
@@ -628,6 +630,12 @@ pub fn complete_customer_challenge(
             write_txn.commit().map_err(|error| error.to_string())?;
             return Err("Customer key is already assigned or revoked".to_string());
         }
+        {
+            let mut device_tokens = write_txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                .map_err(|error| error.to_string())?;
+            device_tokens.insert(token_hash.as_str(), key_hash.as_str())
+                .map_err(|error| error.to_string())?;
+        }
         write_txn.commit().map_err(|error| error.to_string())?;
         if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
             crate::debug_eprintln!("Could not authorize registered customer devices: {error}");
@@ -815,6 +823,12 @@ pub fn complete_customer_challenge(
             .insert(token_hash.as_str(), challenge.session_id.as_str())
             .map_err(|e| e.to_string())?;
         drop(tokens);
+        {
+            let mut device_tokens = write_txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                .map_err(|e| e.to_string())?;
+            device_tokens.insert(token_hash.as_str(), key_hash.as_str())
+                .map_err(|e| e.to_string())?;
+        }
         write_txn.commit().map_err(|e| e.to_string())?;
         if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
             crate::debug_eprintln!("Could not authorize joined customer devices: {error}");
@@ -878,6 +892,12 @@ pub fn complete_customer_challenge(
         .insert(token_hash.as_str(), challenge.session_id.as_str())
         .map_err(|error| error.to_string())?;
     drop(tokens);
+    {
+        let mut device_tokens = write_txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        device_tokens.insert(token_hash.as_str(), key_hash.as_str())
+            .map_err(|error| error.to_string())?;
+    }
 
     write_txn.commit().map_err(|error| error.to_string())?;
     if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
@@ -888,6 +908,18 @@ pub fn complete_customer_challenge(
         session_id: challenge.session_id,
         browser_token: Some(browser_token),
     })
+}
+
+/// Resolve the registered device key associated with an authenticated browser token.
+/// Legacy tokens without a device mapping return None.
+pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<String>, String> {
+    let token_hash = hash_recovery_token(token);
+    let db = get_db();
+    let txn = db.begin_read().map_err(|error| error.to_string())?;
+    let table = txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+    table.get(token_hash.as_str()).map_err(|error| error.to_string())
+        .map(|value| value.map(|value| value.value().to_string()))
 }
 
 /// Reconcile every registered device for one customer session with the

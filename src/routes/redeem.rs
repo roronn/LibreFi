@@ -380,6 +380,19 @@ pub fn redeem(server: &mut Server) {
             device_mac.as_deref(),
         ) {
             Ok((session_id, session, credited, new_browser_token)) => {
+                if let Some(token) = new_browser_token.as_deref() {
+                    if let Ok(Some(logical_device_id)) =
+                        crate::utils::customer_identity::customer_device_key_for_browser_token(
+                            &session_id,
+                            token,
+                        )
+                    {
+                        crate::utils::wifi_monitor::record_device_activity(
+                            &session_id,
+                            &logical_device_id,
+                        );
+                    }
+                }
                 if let Err(error) =
                     crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
                 {

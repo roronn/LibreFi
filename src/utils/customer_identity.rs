@@ -408,22 +408,8 @@ pub fn issue_customer_challenge(
                 }
             };
             let matching_mac_is_registered = if let Some(mac) = current_client_mac(client_ip) {
-                let keys = write_txn
-                    .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
-                    .map_err(|e| e.to_string())?;
-                keys.iter()
-                    .map_err(|e| e.to_string())?
-                    .any(|entry| {
-                        entry.ok().is_some_and(|(_, value)| {
-                            serde_json::from_str::<CustomerDeviceKey>(value.value())
-                                .ok()
-                                .is_some_and(|record| {
-                                    record.session_id == session_id
-                                        && record.revoked_at.is_none()
-                                        && record.last_mac.as_deref() == Some(mac.as_str())
-                                })
-                        })
-                    })
+                registered_device_key_for_mac_in_transaction(&write_txn, &session_id, &mac)?
+                    .is_some()
             } else {
                 false
             };
@@ -761,20 +747,20 @@ pub fn complete_customer_challenge(
         };
         let matching_logical_device_id = if existing_json.is_none() {
             if let Some(mac) = current_client_mac(client_ip) {
-                let keys = write_txn
-                    .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
-                    .map_err(|e| e.to_string())?;
-                keys.iter()
-                    .map_err(|e| e.to_string())?
-                    .filter_map(|entry| {
-                        let (_, value) = entry.ok()?;
-                        let record: CustomerDeviceKey = serde_json::from_str(value.value()).ok()?;
-                        (record.session_id == challenge.session_id
-                            && record.revoked_at.is_none()
-                            && record.last_mac.as_deref() == Some(mac.as_str()))
-                            .then(|| logical_device_identity(&record))
-                    })
-                    .next()
+                let key_hash = registered_device_key_for_mac_in_transaction(
+                    &write_txn,
+                    &challenge.session_id,
+                    &mac,
+                )?;
+                if let Some(key_hash) = key_hash {
+                    logical_device_identity_for_key_in_transaction(
+                        &write_txn,
+                        &challenge.session_id,
+                        &key_hash,
+                    )?
+                } else {
+                    None
+                }
             } else {
                 None
             }
@@ -1072,19 +1058,18 @@ pub fn registered_device_key_for_mac_in_transaction(
     let keys = write_txn
         .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
         .map_err(|error| error.to_string())?;
-    let matching_key = keys
-        .iter()
-        .map_err(|error| error.to_string())?
-        .filter_map(|entry| {
-            let (key, value) = entry.ok()?;
-            let record = serde_json::from_str::<CustomerDeviceKey>(value.value()).ok()?;
-            (record.session_id == session_id
-                && record.revoked_at.is_none()
-                && record.last_mac.as_deref() == Some(normalized_mac.as_str()))
-                .then(|| key.value().to_string())
-        })
-        .next();
-    Ok(matching_key)
+    for entry in keys.iter().map_err(|error| error.to_string())? {
+        let (key, value) = entry.map_err(|error| error.to_string())?;
+        let record: CustomerDeviceKey =
+            serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        if record.session_id == session_id
+            && record.revoked_at.is_none()
+            && record.last_mac.as_deref() == Some(normalized_mac.as_str())
+        {
+            return Ok(Some(key.value().to_string()));
+        }
+    }
+    Ok(None)
 }
 
 pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<String>, String> {

@@ -3755,14 +3755,10 @@ pub fn redeem_voucher_for_customer_session(
                 .as_deref()
                 .ok_or_else(|| "Registered device identity could not be verified".to_string())?;
             if crate::utils::wifi_monitor::is_device_active(&session_id, logical_device_id) {
-                return Err("Voucher recovery requires a disconnected session".to_string());
+                return Err("This registered device is already connected".to_string());
             }
-            let disconnected_at =
-                crate::utils::wifi_monitor::device_disconnected_at(&session_id, logical_device_id)
-                    .ok_or_else(|| "Voucher recovery grace period has not elapsed".to_string())?;
-            if !disconnect_grace_elapsed(disconnected_at, now, configured_wifi_grace_seconds()) {
-                return Err("Voucher recovery grace period has not elapsed".to_string());
-            }
+            // The seven-minute grace governs shared-session auto-pause, not
+            // whether an individually recognized phone may reconnect.
         } else {
             if session.wifi_connected || session.disconnected_at.is_none() {
                 return Err("Voucher recovery requires a disconnected session".to_string());
@@ -3772,9 +3768,12 @@ pub fn redeem_voucher_for_customer_session(
             }
         }
 
-        // Recovery reconnects the existing session only after the full
-        // configured grace period. Settle first, then clear the disconnect
-        // timestamp and resume the remaining countdown.
+        // Recovery never adds credit. If the shared session was paused
+        // after every phone disconnected, resume only the existing remaining
+        // balance after the registered device has been verified.
+        if session.paused {
+            session.set_paused(false, now);
+        }
         session.set_wifi_connected(true, now);
 
         // Preserve existing browser tokens and registered device keys.

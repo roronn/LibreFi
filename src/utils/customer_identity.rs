@@ -1495,7 +1495,8 @@ mod tests {
         }
         {
             let txn = get_db().begin_write().unwrap();
-            let resolved = registered_device_key_for_mac_in_transaction(&txn, &session_id, mac).unwrap();
+            let resolved =
+                registered_device_key_for_mac_in_transaction(&txn, &session_id, mac).unwrap();
             assert!(resolved.is_some());
             txn.commit().unwrap();
         }
@@ -1522,12 +1523,20 @@ mod tests {
         }
         {
             let txn = get_db().begin_write().unwrap();
-            assert!(registered_device_key_for_mac_in_transaction(&txn, &session_id, mac).unwrap().is_none());
+            assert!(
+                registered_device_key_for_mac_in_transaction(&txn, &session_id, mac)
+                    .unwrap()
+                    .is_none()
+            );
             txn.commit().unwrap();
         }
         {
             let txn = get_db().begin_read().unwrap();
-            assert!(logical_device_identity_for_mac_in_read_transaction(&txn, &session_id, mac).unwrap().is_none());
+            assert!(
+                logical_device_identity_for_mac_in_read_transaction(&txn, &session_id, mac)
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
 

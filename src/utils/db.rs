@@ -3844,6 +3844,19 @@ pub fn redeem_voucher_for_customer_session(
 mod session_logic_tests {
     use super::*;
 
+    fn backdate_disconnect_grace(session_id: &str) {
+        let now = current_timestamp();
+        let mut session = get_session(session_id).unwrap().unwrap();
+        session.disconnected_at = Some(now.saturating_sub(configured_wifi_grace_seconds()));
+        let encoded = serde_json::to_string(&session).unwrap();
+        let txn = get_db().begin_write().unwrap();
+        {
+            let mut sessions = txn.open_table(SESSIONS_TABLE).unwrap();
+            sessions.insert(session_id, encoded.as_str()).unwrap();
+        }
+        txn.commit().unwrap();
+    }
+
     #[test]
     fn vendo_ip_range_accepts_default_pool_and_rejects_outside_subnet() {
         let default_range = VendoIpRange::default();
@@ -4170,10 +4183,11 @@ mod session_logic_tests {
             assert_eq!(customer.active_session_id, "test-voucher-session");
         }
 
-        // 4. Recovering a used retail voucher is allowed immediately after
-        // disconnection, consumes no additional credit, and reconnects the
-        // existing session so its countdown resumes.
+        // 4. Recovering a used retail voucher is allowed only after the full
+        // configured disconnect grace, consumes no additional credit, and
+        // reconnects the existing session so its countdown resumes.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         let (recovered_id, recovered_session, credited_again, recovery_token) =
             redeem_voucher_for_customer_session(
                 "TESTVOUCHER1",
@@ -4201,6 +4215,7 @@ mod session_logic_tests {
         // The same recovery code remains reusable after a subsequent
         // disconnect from the same registered device.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         assert!(
             redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some("02:00:00:00:00:12"),)
                 .is_err(),
@@ -4239,10 +4254,11 @@ mod session_logic_tests {
             .expect("Voucher-to-coin payment must issue a coin recovery voucher");
         assert_ne!(coin_recovery_code, "TESTVOUCHER1");
 
-        // The current coin recovery code is also usable immediately after
-        // disconnection, restores only the remaining balance, reconnects the
-        // existing session, and remains reusable after another disconnect.
+        // The current coin recovery code is also usable after the configured
+        // disconnect grace, restores only the remaining balance, reconnects
+        // the existing session, and remains reusable after another disconnect.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         let (_, recovered_coin_session, coin_credited, returned_token) =
             redeem_voucher_for_customer_session(
                 coin_recovery_code.as_str(),
@@ -4264,6 +4280,7 @@ mod session_logic_tests {
         );
 
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         let (_, repeated_coin_recovery, repeated_coin_credited, _) =
             redeem_voucher_for_customer_session(
                 coin_recovery_code.as_str(),

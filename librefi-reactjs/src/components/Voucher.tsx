@@ -207,7 +207,8 @@ function Voucher({
 
                 await onRedeemed(
                     typeof json.browser_token === "string" ? json.browser_token : undefined,
-                    normalizedCode
+                    normalizedCode,
+                    json.recovered === true
                 );
 
                 setCode("");

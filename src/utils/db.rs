@@ -8,6 +8,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const WIFI_GRACE_SECONDS: u64 = 7 * 60;
 
+pub fn disconnect_grace_elapsed(disconnected_at: u64, now: u64, grace_seconds: u64) -> bool {
+    now >= disconnected_at.saturating_add(grace_seconds)
+}
+
+pub fn session_recovery_grace_elapsed(session: &Session, now: u64) -> bool {
+    session.disconnected_at.is_some_and(|disconnected_at| {
+        disconnect_grace_elapsed(disconnected_at, now, configured_wifi_grace_seconds())
+    })
+}
+
 pub fn configured_wifi_grace_seconds() -> u64 {
     let Some(db) = DB.get() else {
         return WIFI_GRACE_SECONDS;
@@ -3440,9 +3450,9 @@ pub struct Voucher {
 /// Voucher crediting and voucher association are committed in one transaction.
 /// Redeem an unused voucher for the session authenticated by its browser token,
 /// or recover an existing session with its current used voucher while the session
-/// still has credit. Recovery is allowed immediately after disconnection; the
-/// seven-minute grace period limits disconnected-time credit consumption only.
-/// A matching original device association is required for used-voucher recovery.
+/// still has credit. Recovery is permitted only after the configured disconnect
+/// grace period has elapsed. A matching original device association is required
+/// for used-voucher recovery.
 pub fn redeem_voucher_for_customer_session(
     code: &str,
     browser_token: Option<&str>,
@@ -3582,10 +3592,13 @@ pub fn redeem_voucher_for_customer_session(
         if session.wifi_connected || session.disconnected_at.is_none() {
             return Err("Voucher recovery requires a disconnected session".to_string());
         }
+        if !session_recovery_grace_elapsed(&session, now) {
+            return Err("Voucher recovery grace period has not elapsed".to_string());
+        }
 
-        // Recovery reconnects the existing session. Settle first so only
-        // disconnected time within the configured grace period is consumed,
-        // then clear the old disconnect timestamp and resume its countdown.
+        // Recovery reconnects the existing session only after the full
+        // configured grace period. Settle first, then clear the disconnect
+        // timestamp and resume the remaining countdown.
         session.set_wifi_connected(true, now);
 
         // Preserve existing browser tokens and registered device keys.
@@ -5160,4 +5173,17 @@ pub fn set_switch_port_label(interface: &str, label: Option<&str>) -> Result<(),
             .map_err(|e| e.to_string())?;
     }
     txn.commit().map_err(|e| e.to_string())
+}
+
+
+#[cfg(test)]
+mod recovery_grace_tests {
+    use super::disconnect_grace_elapsed;
+
+    #[test]
+    fn recovery_grace_requires_the_full_configured_interval() {
+        assert!(!disconnect_grace_elapsed(1_000, 1_419, 420));
+        assert!(disconnect_grace_elapsed(1_000, 1_420, 420));
+        assert!(disconnect_grace_elapsed(1_000, 1_421, 420));
+    }
 }

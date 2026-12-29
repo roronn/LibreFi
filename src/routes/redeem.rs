@@ -1,8 +1,8 @@
 use crate::network::server::{Response, Server};
 use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session,
-    VOUCHERS_TABLE, Voucher, current_timestamp, get_db, hash_recovery_token,
-    redeem_voucher_for_customer_session,
+    VOUCHERS_TABLE, Voucher, configured_wifi_grace_seconds, current_timestamp,
+    disconnect_grace_elapsed, get_db, hash_recovery_token, redeem_voucher_for_customer_session,
 };
 use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
@@ -259,12 +259,27 @@ pub fn redeem(server: &mut Server) {
                 if crate::utils::wifi_monitor::is_device_active(&session_id, &device_key_hash) {
                     return Ok("pending");
                 }
+                let Some(disconnected_at) =
+                    crate::utils::wifi_monitor::device_disconnected_at(&session_id, &device_key_hash)
+                else {
+                    return Ok("pending");
+                };
+                if !disconnect_grace_elapsed(
+                    disconnected_at,
+                    status_now,
+                    configured_wifi_grace_seconds(),
+                ) {
+                    return Ok("pending");
+                }
                 return Ok("recoverable");
             }
 
             // Single-device legacy recovery continues to use the shared
             // session's disconnect state.
             if session.wifi_connected || session.disconnected_at.is_none() {
+                return Ok("pending");
+            }
+            if !crate::utils::db::session_recovery_grace_elapsed(&session, status_now) {
                 return Ok("pending");
             }
 
@@ -426,6 +441,12 @@ pub fn redeem(server: &mut Server) {
                     json_error(
                         409,
                         "Your session is still connected. No recovery is needed.",
+                        res,
+                    );
+                } else if error == "Voucher recovery grace period has not elapsed" {
+                    json_error(
+                        409,
+                        "Please wait until the disconnect grace period has elapsed before recovering your session.",
                         res,
                     );
                 } else if error == "Voucher session expired"

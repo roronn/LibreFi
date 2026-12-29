@@ -21,6 +21,8 @@ const MAX_INACTIVITY_TIMEOUT_SECONDS: u64 = 900;
 
 static ACTIVE_CUSTOMER_DEVICES: LazyLock<Mutex<HashMap<String, HashSet<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static DEVICE_DISCONNECTED_AT: LazyLock<Mutex<HashMap<String, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static CUSTOMER_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -145,6 +147,17 @@ pub fn is_device_active(session_id: &str, device_key_hash: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// Returns the time this registered device was first observed inactive by the
+/// gateway traffic monitor. A missing value means disconnection is not yet
+/// established, so recovery must remain pending.
+pub fn device_disconnected_at(session_id: &str, device_key_hash: &str) -> Option<u64> {
+    let key = format!("{session_id}:{device_key_hash}");
+    DEVICE_DISCONNECTED_AT
+        .lock()
+        .ok()
+        .and_then(|disconnected| disconnected.get(&key).copied())
+}
+
 pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
@@ -158,7 +171,13 @@ fn publish_active_devices(
     now: u64,
     timeout_seconds: u64,
 ) {
+    let previous_disconnected = DEVICE_DISCONNECTED_AT
+        .lock()
+        .map(|disconnected| disconnected.clone())
+        .unwrap_or_default();
     let mut active_by_session = HashMap::<String, HashSet<String>>::new();
+    let mut disconnected_by_device = HashMap::<String, u64>::new();
+
     for (counter_key, client) in clients {
         let Some(device_key_hash) = client.device_key_hash.as_ref() else {
             continue;
@@ -169,10 +188,18 @@ fn publish_active_devices(
                 .entry(client.session_id.clone())
                 .or_default()
                 .insert(device_key_hash.clone());
+        } else {
+            let key = format!("{}:{}", client.session_id, device_key_hash);
+            let disconnected_at = previous_disconnected.get(&key).copied().unwrap_or(now);
+            disconnected_by_device.insert(key, disconnected_at);
         }
     }
+
     if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
         *active = active_by_session;
+    }
+    if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+        *disconnected = disconnected_by_device;
     }
 }
 

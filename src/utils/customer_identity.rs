@@ -1085,7 +1085,10 @@ pub fn registered_device_key_for_mac_in_transaction(
     Ok(None)
 }
 
-pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<String>, String> {
+pub fn customer_device_key_for_browser_token(
+    session_id: &str,
+    token: &str,
+) -> Result<Option<String>, String> {
     let token_hash = hash_recovery_token(token);
     let db = get_db();
     let txn = db.begin_read().map_err(|error| error.to_string())?;
@@ -1111,7 +1114,7 @@ pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<Strin
         .transpose()
         .map_err(|error| error.to_string())?;
     Ok(record
-        .filter(|record| record.revoked_at.is_none())
+        .filter(|record| record.session_id == session_id && record.revoked_at.is_none())
         .map(|record| logical_device_identity(&record)))
 }
 

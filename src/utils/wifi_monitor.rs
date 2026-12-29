@@ -223,7 +223,7 @@ fn session_key(session_id: &str) -> String {
 
 fn desired_clients(
     sessions: &[(String, Session)],
-    device_clients: &[(String, String, String, Option<String>)],
+    device_clients: &[(String, String, String, String, Option<String>)],
 ) -> HashMap<String, TrackedClient> {
     let sessions_by_id: HashMap<&str, &Session> = sessions
         .iter()
@@ -233,7 +233,7 @@ fn desired_clients(
     let mut sessions_with_device_ip = HashSet::new();
     let mut ip_owners = HashMap::<String, HashSet<String>>::new();
 
-    for (key_hash, session_id, raw_ip, raw_mac) in device_clients {
+    for (key_hash, logical_device_id, session_id, raw_ip, raw_mac) in device_clients {
         let Some(session) = sessions_by_id.get(session_id.as_str()) else {
             continue;
         };
@@ -253,7 +253,7 @@ fn desired_clients(
             session_key(&format!("{session_id}:{key_hash}")),
             TrackedClient {
                 session_id: session_id.clone(),
-                logical_device_id: Some(key_hash.clone()),
+                logical_device_id: Some(logical_device_id.clone()),
                 ip,
                 mac: raw_mac.clone(),
             },

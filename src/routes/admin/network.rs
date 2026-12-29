@@ -259,6 +259,7 @@ pub fn handle_network(server: &mut Server) {
             )?;
             crate::utils::network_config::set_active_network_config(config);
             crate::utils::setup_captive_portal::authorize_active_users();
+            crate::utils::customer_identity::refresh_all_customer_session_authorizations()?;
 
             let status = NetworkApplyStatus {
                 status: "applied".to_string(),

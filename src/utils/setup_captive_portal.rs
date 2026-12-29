@@ -196,6 +196,26 @@ fn setup_captive_portal_inner(
 
     ];
 
+    // Management DHCP advertises the router address as DNS. If dnsmasq is
+    // configured on a non-standard port (for example 5353), redirect client
+    // DNS requests arriving on the management interface to that listener.
+    if portal_dns_port != 53 {
+        let management_device = resolve_optional_interface_device("lan").ok_or_else(|| {
+            "Management LAN interface could not be resolved for DNS redirection".to_string()
+        })?;
+        let management_ip = resolve_optional_interface_ipv4("lan").ok_or_else(|| {
+            "Management LAN IPv4 address could not be resolved for DNS redirection".to_string()
+        })?;
+        for command in management_dns_redirect_commands(
+            &management_device,
+            &management_ip,
+            lan_iface,
+            portal_dns_port,
+        ) {
+            commands.push((command, false));
+        }
+    }
+
     // Vendo DNS is redirected only when the manually configured OpenWrt
     // logical interface exists. The interface's DNS service must listen on
     // 10.40.0.1 on the same configured DNS listener port.
@@ -214,6 +234,55 @@ fn setup_captive_portal_inner(
         run_sh_cmd(&command, ignore_errors)?;
     }
     Ok(())
+}
+
+fn management_dns_redirect_commands(
+    management_device: &str,
+    management_ip: &str,
+    customer_device: &str,
+    dns_port: u16,
+) -> Vec<String> {
+    if dns_port == 0
+        || dns_port == 53
+        || management_device == customer_device
+        || !valid_linux_interface_name(management_device)
+        || management_ip.parse::<std::net::Ipv4Addr>().is_err()
+    {
+        return Vec::new();
+    }
+
+    vec![
+        format!(
+            r#"nft add rule inet librefi captive_nat iifname "{}" udp dport 53 dnat ip to "{}:{}" comment "librefi-management-dns-udp""#,
+            management_device, management_ip, dns_port
+        ),
+        format!(
+            r#"nft add rule inet librefi captive_nat iifname "{}" tcp dport 53 dnat ip to "{}:{}" comment "librefi-management-dns-tcp""#,
+            management_device, management_ip, dns_port
+        ),
+    ]
+}
+
+fn resolve_optional_interface_ipv4(logical_iface: &str) -> Option<String> {
+    let output = Command::new("ubus")
+        .args([
+            "call",
+            &format!("network.interface.{logical_iface}"),
+            "status",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    value
+        .get("ipv4-address")?
+        .as_array()?
+        .iter()
+        .filter_map(|item| item.get("address").and_then(serde_json::Value::as_str))
+        .find(|address| address.parse::<std::net::Ipv4Addr>().is_ok())
+        .map(str::to_string)
 }
 
 fn resolve_optional_interface_device(logical_iface: &str) -> Option<String> {
@@ -239,6 +308,24 @@ fn resolve_optional_interface_device(logical_iface: &str) -> Option<String> {
 #[cfg(test)]
 mod runtime_tests {
     use super::valid_linux_interface_name;
+
+    #[test]
+    fn management_dns_redirect_targets_router_dns_listener_only_when_needed() {
+        let commands =
+            super::management_dns_redirect_commands("br-lan", "192.168.1.1", "br-lan.30", 5353);
+        assert_eq!(commands.len(), 2);
+        assert!(commands[0].contains("udp dport 53 dnat ip to \"192.168.1.1:5353\""));
+        assert!(commands[1].contains("tcp dport 53 dnat ip to \"192.168.1.1:5353\""));
+
+        assert!(
+            super::management_dns_redirect_commands("br-lan", "192.168.1.1", "br-lan.30", 53,)
+                .is_empty()
+        );
+        assert!(
+            super::management_dns_redirect_commands("br-lan.30", "192.168.1.1", "br-lan.30", 5353,)
+                .is_empty()
+        );
+    }
 
     #[test]
     fn interface_names_are_strictly_validated() {

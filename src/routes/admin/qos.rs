@@ -58,7 +58,7 @@ chain forward_qos_egress {{
     type filter hook forward priority filter - 1; policy accept;
 EOF
 
-ip -o -f inet addr show | awk '/br-lan/ {{print $2, $4}}' | while read -r iface subnet; do
+ip -o -f inet addr show dev '{4}' | awk '{{print $2, $4}}' | while read -r iface subnet; do
     ul_kbps={1}
     ul_global={3}
     if [ "$ul_kbps" -gt 0 ]; then

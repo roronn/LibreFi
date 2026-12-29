@@ -39,6 +39,48 @@ pub fn run_sh_cmd(cmd: &str, ignore_errors: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Apply a group of LibreFi nftables set changes as one kernel transaction.
+/// Commands are passed directly to nft over stdin (never through a shell).
+pub fn run_nft_batch(commands: &[String]) -> Result<(), String> {
+    if commands.is_empty() {
+        return Ok(());
+    }
+
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let script = format!("{}\n", commands.join("\n"));
+    let mut child = Command::new("nft")
+        .args(["-exist", "-f", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Failed to start atomic nftables transaction: {error}"))?;
+
+    let write_result = {
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "Could not open nftables transaction input".to_string())?;
+        stdin.write_all(script.as_bytes())
+    };
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("Failed to wait for nftables transaction: {error}"))?;
+    write_result.map_err(|error| format!("Failed to send nftables transaction: {error}"))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "Atomic nftables transaction failed with status {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    Ok(())
+}
+
 /// Install only LibreFi's runtime captive-portal redirect and access-control rules.
 /// OpenWrt network, DHCP, DNS, firewall/NAT, LuCI and mwan3 configuration
 /// must be provisioned manually and are never rewritten by this function.

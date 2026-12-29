@@ -105,9 +105,6 @@ export default function CreateEditVoucher({
         const numericTime =
             numericDays * 86400 + numericHours * 3600 + numericMinutes * 60;
         const numericQuantity = Number(quantity);
-        const selectedRate = mode === "rates"
-            ? rates.find((rate) => String(rate.id) === selectedRateId)
-            : undefined;
         // Rate Max Users is display-only and must never set voucher device limits.
         const numericMaxDevices = 1;
 

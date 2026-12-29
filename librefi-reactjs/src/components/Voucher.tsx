@@ -168,10 +168,16 @@ function Voucher({
                         );
                     }
 
-                    // Only six-character retail vouchers can authorize a
-                    // multi-device join. Seven-character coin recovery codes
-                    // are single-device recovery credentials and use the
-                    // ordinary backend recovery path above.
+                    // A reconnect that is still inside the disconnect grace
+                    // period must not fall through to device-join. Joining a
+                    // browser key here would otherwise bypass recovery timing.
+                    if (/Voucher recovery requires a disconnected session|Voucher recovery grace period has not elapsed/i.test(serverErrorMessage)) {
+                        throw new Error(serverErrorMessage);
+                    }
+
+                    // Six-character retail vouchers may add a new logical
+                    // device when a slot is available. Seven-character coin
+                    // recovery codes use the ordinary recovery path only.
                     if (/^[a-z0-9]{6}$/.test(normalizedCode)) {
                         try {
                             const joinedBrowserToken = await joinCustomerSession(normalizedCode);

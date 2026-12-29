@@ -841,6 +841,52 @@ mod per_device_disconnect_grace_tests {
     use std::collections::HashMap;
 
     #[test]
+    fn active_browser_path_prevents_logical_device_disconnect_and_restarts_grace() {
+        use super::is_device_active;
+
+        let session_id = "logical-aggregate-session";
+        let logical_device_id = "logical-aggregate-device";
+        let first = "logical-aggregate-browser-one";
+        let second = "logical-aggregate-browser-two";
+        let clients = HashMap::from([
+            (
+                first.to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(logical_device_id.to_string()),
+                    ip: "10.0.0.51".to_string(),
+                    mac: None,
+                },
+            ),
+            (
+                second.to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(logical_device_id.to_string()),
+                    ip: "10.0.0.52".to_string(),
+                    mac: None,
+                },
+            ),
+        ]);
+
+        let activity = HashMap::from([
+            (first.to_string(), 1_000_u64),
+            (second.to_string(), 1_110_u64),
+        ]);
+        publish_active_devices(&clients, &activity, 1_120, 120);
+        assert!(is_device_active(session_id, logical_device_id));
+        assert_eq!(device_disconnected_at(session_id, logical_device_id), None);
+
+        let idle_activity = HashMap::from([
+            (first.to_string(), 1_000_u64),
+            (second.to_string(), 1_000_u64),
+        ]);
+        publish_active_devices(&clients, &idle_activity, 1_300, 120);
+        assert!(!is_device_active(session_id, logical_device_id));
+        assert_eq!(device_disconnected_at(session_id, logical_device_id), Some(1_300));
+    }
+
+    #[test]
     fn device_disconnect_timestamp_is_stable_until_gateway_traffic_returns() {
         let session_id = "per-device-grace-test-session";
         let logical_device_id = "per-device-grace-test-key";

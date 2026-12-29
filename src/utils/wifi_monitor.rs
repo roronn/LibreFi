@@ -571,7 +571,10 @@ fn monitor_loop() {
                     // the inactivity baseline for every tracked client rather
                     // than risk a false disconnect from an unobserved sample.
                     for key in desired.keys() {
-                        last_activity_at.insert(key.clone(), now);
+                        // Preserve each existing phone's inactivity clock when
+                        // another phone joins or disconnects. Only a newly
+                        // observed client receives a fresh baseline.
+                        last_activity_at.entry(key.clone()).or_insert(now);
                     }
                     last_activity_at.retain(|key, _| desired.contains_key(key));
                     previous_bytes.clear();

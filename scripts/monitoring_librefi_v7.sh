@@ -356,6 +356,19 @@ for zone in customer vendo; do
     uci set "firewall.librefi_http_$zone.target=ACCEPT"
 done
 
+# Management DHCP advertises the router on standard DNS port 53. dnsmasq
+# listens on the shared non-conflicting port 5353, so redirect management
+# clients' standard DNS requests to the management address and listener.
+uci -q delete firewall.librefi_dns_management || true
+uci set firewall.librefi_dns_management='redirect'
+uci set firewall.librefi_dns_management.name='Redirect-DNS-Management'
+uci set firewall.librefi_dns_management.src='lan'
+uci set firewall.librefi_dns_management.src_dport='53'
+uci set firewall.librefi_dns_management.dest_ip="$MGMT_IP"
+uci set firewall.librefi_dns_management.dest_port="$DNS_PORT"
+uci set firewall.librefi_dns_management.proto='tcp udp'
+uci set firewall.librefi_dns_management.target='DNAT'
+
 echo "Moving LuCI to management-only HTTP port $LUCI_PORT..."
 uci -q delete uhttpd.main.listen_http || true
 uci add_list uhttpd.main.listen_http="$MGMT_IP:$LUCI_PORT"

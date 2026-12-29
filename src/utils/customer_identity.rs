@@ -604,11 +604,11 @@ pub fn complete_customer_challenge(
             } else {
                 None
             };
-            let current_mac = current_client_mac(client_ip);
+            // The browser token is already mapped server-side to this active
+            // key, so it remains a valid logical-device link even if the
+            // gateway now observes a different randomized MAC address.
             mapped_record.and_then(|record| {
-                (record.session_id == challenge.session_id
-                    && record.revoked_at.is_none()
-                    && current_mac.as_deref().is_some_and(|mac| record.last_mac.as_deref() == Some(mac)))
+                (record.session_id == challenge.session_id && record.revoked_at.is_none())
                     .then(|| logical_device_identity(&record))
             })
         } else {

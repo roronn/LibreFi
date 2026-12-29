@@ -1069,6 +1069,20 @@ pub fn revoke_customer_credentials_in_transaction(
         }
     }
 
+    // Remove the companion browser-token -> device-key entries at the same
+    // time as the browser tokens. This prevents stale identity mappings from
+    // accumulating after a session's credentials are revoked.
+    {
+        let mut mappings = write_txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for token_hash in &token_hashes {
+            mappings
+                .remove(token_hash.as_str())
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
     let matching_keys = {
         let keys = write_txn
             .open_table(CUSTOMER_DEVICE_KEYS_TABLE)

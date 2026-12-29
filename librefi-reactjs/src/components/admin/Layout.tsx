@@ -1,4 +1,6 @@
 import { Link, useLocation } from "wouter";
+import { useEffect, useState } from "react";
+import { adminQuery } from "#lib/utils";
 import {
     MonitorSmartphone,
     Cpu,
@@ -23,6 +25,27 @@ import { toggleTheme } from "#lib/theme";
 
 function AdminLayout({ children }: { children: React.ReactNode }) {
     const [location] = useLocation();
+    const [luciUrl, setLuciUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+        let active = true;
+        const query = adminQuery({ action: "get" });
+        fetch(`/api/admin/network?payload=${encodeURIComponent(query)}`)
+            .then(response => response.ok ? response.json() : null)
+            .then(data => {
+                if (active) {
+                    setLuciUrl(
+                        data && typeof data.luci_url === "string" && data.luci_url.trim()
+                            ? data.luci_url
+                            : null
+                    );
+                }
+            })
+            .catch(() => {
+                if (active) setLuciUrl(null);
+            });
+        return () => { active = false; };
+    }, []);
 
     const navItems = [
         { path: "/sales", icon: Coins, label: "Sales" },
@@ -78,15 +101,26 @@ function AdminLayout({ children }: { children: React.ReactNode }) {
                                     <span className="grow">Toggle Theme</span>
                                     <Shuffle size="17" className="mt-px" />
                                 </button>
-                                <a
-                                    href={`http://${window.location.hostname}:8081/cgi-bin/luci/`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="w-full text-left p-3 flex gap-4 cursor-pointer hover:bg-primary/5 transition-colors duration-75"
-                                >
-                                    <Cog size="17" />
-                                    <span className="grow">OpenWrt Management</span>
-                                </a>
+                                {luciUrl ? (
+                                    <a
+                                        href={luciUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="w-full text-left p-3 flex gap-4 cursor-pointer hover:bg-primary/5 transition-colors duration-75"
+                                    >
+                                        <Cog size="17" />
+                                        <span className="grow">OpenWrt Management</span>
+                                    </a>
+                                ) : (
+                                    <span
+                                        aria-disabled="true"
+                                        title="OpenWrt management address is not available"
+                                        className="w-full text-left p-3 flex gap-4 opacity-50"
+                                    >
+                                        <Cog size="17" />
+                                        <span className="grow">OpenWrt Management</span>
+                                    </span>
+                                )}
                             </div>
                         </PopoverContent>
                     </Popover>

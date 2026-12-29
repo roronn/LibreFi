@@ -35,7 +35,7 @@ pub struct WifiDetectionSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TrackedClient {
     session_id: String,
-    device_key_hash: Option<String>,
+    logical_device_id: Option<String>,
     ip: String,
     mac: Option<String>,
 }
@@ -122,11 +122,11 @@ fn take_customer_request_activity() -> HashMap<String, u64> {
 fn device_is_active_in(
     active: &HashMap<String, HashSet<String>>,
     session_id: &str,
-    device_key_hash: &str,
+    logical_device_id: &str,
 ) -> bool {
     active
         .get(session_id)
-        .is_some_and(|keys| keys.contains(device_key_hash))
+        .is_some_and(|keys| keys.contains(logical_device_id))
 }
 
 fn has_other_active_device_in(
@@ -140,18 +140,18 @@ fn has_other_active_device_in(
     })
 }
 
-pub fn is_device_active(session_id: &str, device_key_hash: &str) -> bool {
+pub fn is_device_active(session_id: &str, logical_device_id: &str) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
-        .map(|active| device_is_active_in(&active, session_id, device_key_hash))
+        .map(|active| device_is_active_in(&active, session_id, logical_device_id))
         .unwrap_or(true)
 }
 
 /// Returns the time this registered device was first observed inactive by the
 /// gateway traffic monitor. A missing value means disconnection is not yet
 /// established, so recovery must remain pending.
-pub fn device_disconnected_at(session_id: &str, device_key_hash: &str) -> Option<u64> {
-    let key = format!("{session_id}:{device_key_hash}");
+pub fn device_disconnected_at(session_id: &str, logical_device_id: &str) -> Option<u64> {
+    let key = format!("{session_id}:{logical_device_id}");
     DEVICE_DISCONNECTED_AT
         .lock()
         .ok()
@@ -179,7 +179,7 @@ fn publish_active_devices(
     let mut disconnected_by_device = HashMap::<String, u64>::new();
 
     for (counter_key, client) in clients {
-        let Some(device_key_hash) = client.device_key_hash.as_ref() else {
+        let Some(logical_device_id) = client.logical_device_id.as_ref() else {
             continue;
         };
         let last = last_activity_at.get(counter_key).copied().unwrap_or(now);
@@ -187,11 +187,20 @@ fn publish_active_devices(
             active_by_session
                 .entry(client.session_id.clone())
                 .or_default()
-                .insert(device_key_hash.clone());
+                .insert(logical_device_id.clone());
         } else {
-            let key = format!("{}:{}", client.session_id, device_key_hash);
+            let key = format!("{}:{}", client.session_id, logical_device_id);
             let disconnected_at = previous_disconnected.get(&key).copied().unwrap_or(now);
             disconnected_by_device.insert(key, disconnected_at);
+        }
+    }
+
+    // A logical device may have several browser keys/IPs. If any one of
+    // those browser paths is still active, clear its disconnect marker so a
+    // later idle transition starts a fresh grace period.
+    for (session_id, active_ids) in &active_by_session {
+        for logical_device_id in active_ids {
+            disconnected_by_device.remove(&format!("{session_id}:{logical_device_id}"));
         }
     }
 
@@ -244,7 +253,7 @@ fn desired_clients(
             session_key(&format!("{session_id}:{key_hash}")),
             TrackedClient {
                 session_id: session_id.clone(),
-                device_key_hash: Some(key_hash.clone()),
+                logical_device_id: Some(key_hash.clone()),
                 ip,
                 mac: raw_mac.clone(),
             },
@@ -271,7 +280,7 @@ fn desired_clients(
             session_key(session_id),
             TrackedClient {
                 session_id: session_id.clone(),
-                device_key_hash: None,
+                logical_device_id: None,
                 ip,
                 mac: None,
             },
@@ -819,13 +828,13 @@ mod per_device_disconnect_grace_tests {
     #[test]
     fn device_disconnect_timestamp_is_stable_until_gateway_traffic_returns() {
         let session_id = "per-device-grace-test-session";
-        let device_key_hash = "per-device-grace-test-key";
+        let logical_device_id = "per-device-grace-test-key";
         let counter_key = "per-device-grace-counter";
         let clients = HashMap::from([(
             counter_key.to_string(),
             TrackedClient {
                 session_id: session_id.to_string(),
-                device_key_hash: Some(device_key_hash.to_string()),
+                logical_device_id: Some(logical_device_id.to_string()),
                 ip: "10.0.0.50".to_string(),
                 mac: None,
             },
@@ -834,13 +843,13 @@ mod per_device_disconnect_grace_tests {
         let mut activity = HashMap::from([(counter_key.to_string(), 1_000_u64)]);
         publish_active_devices(&clients, &activity, 1_120, 120);
         assert_eq!(
-            device_disconnected_at(session_id, device_key_hash),
+            device_disconnected_at(session_id, logical_device_id),
             Some(1_120)
         );
 
         publish_active_devices(&clients, &activity, 1_135, 120);
         assert_eq!(
-            device_disconnected_at(session_id, device_key_hash),
+            device_disconnected_at(session_id, logical_device_id),
             Some(1_120),
             "repeated idle samples must not restart the grace period"
         );
@@ -848,7 +857,7 @@ mod per_device_disconnect_grace_tests {
         activity.insert(counter_key.to_string(), 1_140);
         publish_active_devices(&clients, &activity, 1_140, 120);
         assert_eq!(
-            device_disconnected_at(session_id, device_key_hash),
+            device_disconnected_at(session_id, logical_device_id),
             None,
             "gateway traffic must clear the previous disconnect timestamp"
         );

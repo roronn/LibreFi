@@ -4903,7 +4903,6 @@ mod session_logic_tests {
             current_timestamp(),
         );
         first.remaining_seconds = 120;
-        first.paused = true;
         create_session(
             &session_one,
             &first,
@@ -4918,7 +4917,6 @@ mod session_logic_tests {
             current_timestamp(),
         );
         second.remaining_seconds = 120;
-        second.paused = true;
         create_session(
             &session_two,
             &second,
@@ -5008,7 +5006,7 @@ mod session_logic_tests {
             "10.0.0.41".into(),
             now,
         );
-        expired_session.remaining_seconds = 1;
+        expired_session.remaining_seconds = 10;
         expired_session.last_accounted_at = now;
         create_session(
             &expired_session_id,
@@ -5020,7 +5018,7 @@ mod session_logic_tests {
 
         reserve_vendo_for_customer_session(&vendo.vendo_id, &expired_session_id).unwrap();
 
-        let settled = settle_and_get_session(&expired_session_id, now + 2)
+        let settled = settle_and_get_session(&expired_session_id, now + 11)
             .unwrap()
             .expect("Expired session should still be retrievable");
         assert_eq!(settled.remaining_seconds, 0);
@@ -5038,7 +5036,7 @@ mod session_logic_tests {
             sequence: 1,
             amount: 1,
             pulse_count: 1,
-            device_timestamp: now + 2,
+            device_timestamp: now + 11,
         };
         let credited = credit_vendo_payment_for_session(&expired_session_id, 60, event.clone())
             .expect("A durable pending payment must still be credited while closing");
@@ -5091,7 +5089,6 @@ mod session_logic_tests {
             now + 2,
         );
         replacement_session.remaining_seconds = 120;
-        replacement_session.paused = true;
         create_session(
             &replacement_session_id,
             &replacement_session,
@@ -5145,7 +5142,7 @@ mod session_logic_tests {
                 current_timestamp(),
             );
             session.remaining_seconds = 100;
-            session.paused = true;
+            session.last_accounted_at = current_timestamp() + 60;
 
             create_session(&session_id, &session, &mac, &token)
                 .expect("customer session creation should succeed");

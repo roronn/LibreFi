@@ -140,38 +140,11 @@ fn handle_init(
                         return;
                     }
                 };
-                let browser_session_needs_recovery = match existing_session_id.as_deref() {
-                    None => true,
-                    Some(browser_session_id) => {
-                        match settle_and_get_session(browser_session_id, now) {
-                            Ok(Some(session)) => {
-                                session.remaining_seconds == 0 || session.expired_at.is_some()
-                            }
-                            Ok(None) => {
-                                json_error(409, "This browser session is unavailable", res);
-                                return;
-                            }
-                            Err(_) => {
-                                json_error(500, "Could not check this browser session", res);
-                                return;
-                            }
-                        }
-                    }
-                };
-                let within_disconnect_grace = linked_session.disconnected_at.is_some_and(|at| {
-                    now.saturating_sub(at) < crate::utils::db::configured_wifi_grace_seconds()
-                });
-                if browser_session_needs_recovery
-                    && (linked_session.remaining_seconds > 0 && linked_session.expired_at.is_none()
-                        || within_disconnect_grace)
-                {
-                    json_error(
-                        409,
-                        "This device requires its original used voucher for recovery.",
-                        res,
-                    );
-                    return;
-                }
+                // A unique server-observed MAC association is sufficient to
+                // recognize this previously registered device. The seven-minute
+                // grace controls shared-session auto-pause, not device reconnection.
+                let _linked_session_is_valid =
+                    linked_session.remaining_seconds > 0 && linked_session.expired_at.is_none();
             }
             Ok(_) => {}
             Err(_) => {
@@ -302,23 +275,7 @@ fn handle_init(
 
                 // A stale wifi_connected flag must not keep a zero-credit
                 // session locked to its old device mapping indefinitely.
-                let within_disconnect_grace =
-                    session.disconnected_at.is_some_and(|disconnected_at| {
-                        now.saturating_sub(disconnected_at)
-                            < crate::utils::db::configured_wifi_grace_seconds()
-                    });
-                let session_active = session.wifi_connected || within_disconnect_grace;
-
                 if session.expired_at.is_some() || session.remaining_seconds == 0 {
-                    if within_disconnect_grace {
-                        json_error(
-                            409,
-                            "This session requires its original used voucher for recovery.",
-                            res,
-                        );
-                        return;
-                    }
-
                     let Some(mac) = device_mac.as_deref() else {
                         json_error(409, "Device recognition is unavailable", res);
                         return;
@@ -358,15 +315,6 @@ fn handle_init(
                         }
                     }
                 } else {
-                    if !session_active {
-                        json_error(
-                            409,
-                            "This session requires its original used voucher for recovery.",
-                            res,
-                        );
-                        return;
-                    }
-
                     let token = match generate_browser_token() {
                         Ok(token) => token,
                         Err(_) => {

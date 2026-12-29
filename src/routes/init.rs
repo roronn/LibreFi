@@ -424,8 +424,27 @@ fn handle_init(
 
     let _ = crate::utils::db::update_customer_session_ip(&session_id, &req.ip);
     crate::utils::wifi_monitor::record_customer_activity(&session_id);
-    if let Err(error) = crate::utils::db::set_session_wifi_connected(&session_id, true) {
-        eprintln!("Failed to refresh customer gateway connectivity: {}", error);
+    if let Err(error) =
+        crate::utils::db::reconnect_authenticated_customer_session(&session_id, now)
+    {
+        json_error(409, &error, res);
+        return;
+    }
+    if let Ok(Some(logical_device_id)) =
+        crate::utils::customer_identity::customer_device_key_for_browser_token(
+            &session_id,
+            &browser_token,
+        )
+    {
+        crate::utils::wifi_monitor::record_device_activity(&session_id, &logical_device_id);
+        if let Err(error) =
+            crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
+        {
+            eprintln!(
+                "Failed to refresh authenticated customer device authorization: {}",
+                error
+            );
+        }
     }
 
     let session = match settle_and_get_session(&session_id, now) {

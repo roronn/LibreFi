@@ -2675,6 +2675,48 @@ pub fn set_session_wifi_connected(session_id: &str, connected: bool) -> Result<(
     Ok(())
 }
 
+/// Reconnect a session after the caller has authenticated its existing
+/// browser token or registered device identity. A paused session is resumed
+/// only while it still has valid, unexpired voucher time.
+pub fn reconnect_authenticated_customer_session(
+    session_id: &str,
+    now: u64,
+) -> Result<Session, String> {
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let mut session = {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        let value = sessions
+            .get(session_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Customer session not found".to_string())?;
+        serde_json::from_str::<Session>(value.value()).map_err(|error| error.to_string())?
+    };
+
+    session.settle(now);
+    if session.paused {
+        if session.remaining_seconds == 0 || session.expired_at.is_some() {
+            return Err("Customer session has expired and cannot be resumed".to_string());
+        }
+        session.set_paused(false, now);
+    }
+    session.set_wifi_connected(true, now);
+
+    let encoded = serde_json::to_string(&session).map_err(|error| error.to_string())?;
+    {
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .insert(session_id, encoded.as_str())
+            .map_err(|error| error.to_string())?;
+    }
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(session)
+}
+
 /// Automatically pause a shared customer session after every registered
 /// device has remained inactive for the full configured Wi-Fi grace period.
 /// Session::set_paused settles the remaining grace-period charge exactly once.

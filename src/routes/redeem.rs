@@ -196,7 +196,7 @@ pub fn redeem(server: &mut Server) {
                     .map(|value| value.value().to_string());
                 if token_session.as_deref() == Some(session_id.as_str()) {
                     recovery_device_key_hash =
-                        crate::utils::customer_identity::customer_device_key_for_browser_token(token)
+                        crate::utils::customer_identity::customer_device_key_for_browser_token(&session_id, token)
                             .map_err(|error| error.to_string())?;
                     voucher.max_devices <= 1 || recovery_device_key_hash.is_some()
                 } else {

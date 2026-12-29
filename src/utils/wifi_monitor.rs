@@ -118,7 +118,8 @@ fn take_customer_request_activity() -> HashMap<String, u64> {
 }
 
 /// Returns whether a different registered device for this session has recent
-/// gateway traffic. The current device is excluded by its stable key hash.
+/// gateway traffic. All browser keys belonging to the current logical device
+/// are excluded together.
 fn device_is_active_in(
     active: &HashMap<String, HashSet<String>>,
     session_id: &str,

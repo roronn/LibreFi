@@ -104,9 +104,9 @@ fn handle_init(
         .next()
         .filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
 
-    // Prefer the browser's own token. If another browser on the same
-    // network device has no token, best-effort MAC recognition can attach
-    // a fresh browser token to the one existing session.
+    // Prefer the browser's own token. MAC recognition alone must never
+    // attach a token-less browser to a credited session; the customer must
+    // present the original used voucher through /api/redeem.
     let mut existing_session_id = if let Some(token) = supplied_token {
         match find_session_by_browser_token(token) {
             Ok(id) => id,

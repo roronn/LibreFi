@@ -1,12 +1,12 @@
+use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
 use crate::utils::db::{
     ACCESS_POINTS_TABLE, ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, BROWSER_TOKENS_TABLE,
-    CONFIG_TABLE, CUSTOMERS_TABLE, CUSTOMER_BROWSER_DEVICE_KEYS_TABLE, DEVICE_SESSIONS_TABLE, RATES_TABLE, SALES_TABLE, SESSIONS_TABLE,
-    SYSTEM_LOGS_TABLE, SYSTEM_TELEMETRY_TABLE, USERS_TABLE, VENDO_COIN_CONFIG_TABLE,
-    VENDO_CREDENTIALS_TABLE, VENDO_PAYMENT_DEDUP_TABLE, VENDO_RESERVATIONS_TABLE,
-    VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE, VENDOS_TABLE,
-    VOUCHERS_TABLE, get_db,
+    CONFIG_TABLE, CUSTOMER_BROWSER_DEVICE_KEYS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE,
+    RATES_TABLE, SALES_TABLE, SESSIONS_TABLE, SYSTEM_LOGS_TABLE, SYSTEM_TELEMETRY_TABLE,
+    USERS_TABLE, VENDO_COIN_CONFIG_TABLE, VENDO_CREDENTIALS_TABLE, VENDO_PAYMENT_DEDUP_TABLE,
+    VENDO_RESERVATIONS_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE,
+    VENDO_TRANSACTIONS_TABLE, VENDOS_TABLE, VOUCHERS_TABLE, get_db,
 };
-use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
 use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable};
 use std::{
     fs,
@@ -694,12 +694,20 @@ mod tests {
         let txn = restored.begin_read().unwrap();
         let device_keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
         assert_eq!(
-            device_keys.get(device_key.as_str()).unwrap().unwrap().value(),
+            device_keys
+                .get(device_key.as_str())
+                .unwrap()
+                .unwrap()
+                .value(),
             "registered-device-record"
         );
         let browser_keys = txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE).unwrap();
         assert_eq!(
-            browser_keys.get(browser_key.as_str()).unwrap().unwrap().value(),
+            browser_keys
+                .get(browser_key.as_str())
+                .unwrap()
+                .unwrap()
+                .value(),
             "browser-device-association"
         );
         drop(browser_keys);

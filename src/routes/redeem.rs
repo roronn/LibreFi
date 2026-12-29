@@ -1,8 +1,8 @@
 use crate::network::server::{Response, Server};
 use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session,
-    VOUCHERS_TABLE, Voucher, configured_wifi_grace_seconds, current_timestamp,
-    get_db, hash_recovery_token, redeem_voucher_for_customer_session,
+    VOUCHERS_TABLE, Voucher, configured_wifi_grace_seconds, current_timestamp, get_db,
+    hash_recovery_token, redeem_voucher_for_customer_session,
 };
 use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;

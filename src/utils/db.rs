@@ -3992,6 +3992,117 @@ mod session_logic_tests {
     }
 
     #[test]
+    fn multi_device_mac_voucher_recovery_reuses_registered_logical_device_without_credit() {
+        use crate::utils::customer_identity::{
+            CUSTOMER_DEVICE_KEYS_TABLE, hash_recovery_token,
+        };
+        use crate::utils::wifi_monitor::set_device_recovery_state_for_test;
+
+        init_test_db_once();
+        let now = current_timestamp();
+        let session_id = generate_secure_id().unwrap();
+        let browser_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mac = "02:00:00:00:10:21";
+        let logical_device_id = "logical-device-multi-recovery";
+        let public_key = "11".repeat(32);
+        let key_hash = hash_recovery_token(&public_key);
+
+        let mut session = Session::new(
+            "Multi-device MAC recovery".to_string(),
+            "192.0.2.121".to_string(),
+            now,
+        );
+        session.remaining_seconds = 900;
+        session.last_accounted_at = now;
+        session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(&session_id, &session, &browser_token).unwrap();
+        let customer_id = get_session(&session_id)
+            .unwrap()
+            .unwrap()
+            .customer_id
+            .expect("created customer session must have a customer ID");
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 20.0,
+            time: 900,
+            used: true,
+            max_devices: 2,
+            customer_id: Some(customer_id),
+            pdf_download_count: 0,
+            created_at: Some(now),
+            session_id: Some(session_id.clone()),
+            redeemed_at: Some(now),
+            voucher_reference: None,
+        };
+        let voucher_json = serde_json::to_string(&voucher).unwrap();
+        let key_json = serde_json::json!({
+            "key_hash": key_hash,
+            "session_id": session_id,
+            "public_key": public_key,
+            "created_at": now,
+            "revoked_at": null,
+            "last_ip": "192.0.2.121",
+            "last_mac": mac,
+            "logical_device_id": logical_device_id
+        }).to_string();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(VOUCHERS_TABLE)
+                .unwrap()
+                .insert(voucher_code.as_str(), voucher_json.as_str())
+                .unwrap();
+            txn.open_table(DEVICE_SESSIONS_TABLE)
+                .unwrap()
+                .insert(mac, session_id.as_str())
+                .unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(key_hash.as_str(), key_json.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        set_device_recovery_state_for_test(
+            &session_id,
+            logical_device_id,
+            false,
+            Some(now.saturating_sub(configured_wifi_grace_seconds())),
+        );
+        let (recovered_id, recovered, credited, new_token) =
+            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac)).unwrap();
+        assert_eq!(recovered_id, session_id);
+        assert!(!credited, "used-voucher recovery must not add credit");
+        assert!(recovered.wifi_connected);
+        assert!(recovered.remaining_seconds <= 900);
+        let new_token = new_token.expect("MAC recovery must issue a browser token");
+        assert_eq!(
+            find_session_by_browser_token(&new_token).unwrap(),
+            Some(session_id.clone())
+        );
+
+        // Simulate a later disconnect of the same logical device and recover
+        // again with the original voucher and unchanged MAC.
+        let before_repeat = recovered.remaining_seconds;
+        set_device_recovery_state_for_test(
+            &session_id,
+            logical_device_id,
+            false,
+            Some(current_timestamp().saturating_sub(configured_wifi_grace_seconds())),
+        );
+        let (repeated_id, repeated, repeated_credit, _) =
+            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac)).unwrap();
+        assert_eq!(repeated_id, session_id);
+        assert!(!repeated_credit);
+        assert!(repeated.wifi_connected);
+        assert!(
+            repeated.remaining_seconds <= before_repeat,
+            "repeated recovery must never increase the customer's remaining credit"
+        );
+    }
+
+    #[test]
     fn vendo_ip_range_accepts_default_pool_and_rejects_outside_subnet() {
         let default_range = VendoIpRange::default();
         assert!(validate_vendo_ip_range(&default_range).is_ok());

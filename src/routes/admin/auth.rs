@@ -1,5 +1,5 @@
 use crate::network::server::{Request, Response, Server};
-use crate::utils::db::{ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, generate_secure_id, get_db};
+use crate::utils::db::{ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, CONFIG_TABLE, generate_secure_id, get_db};
 use crate::utils::network_config::active_network_config;
 use argon2::{
     Argon2,
@@ -44,6 +44,84 @@ fn is_allowed_admin_ip(ip: &str) -> bool {
 
     is_in_subnet(client_ip, &config.portal_ip, &config.lan_netmask)
         || is_in_subnet(client_ip, &config.management_ip, &config.management_netmask)
+}
+
+fn is_allowed_admin_setup_ip(ip: &str) -> bool {
+    if ip == "127.0.0.1" || ip == "::1" {
+        return true;
+    }
+    let Ok(client_ip) = ip.parse::<std::net::Ipv4Addr>() else {
+        return false;
+    };
+    let config = active_network_config();
+    is_in_subnet(
+        client_ip,
+        &config.management_ip,
+        &config.management_netmask,
+    )
+}
+
+const LOGIN_FAILURE_WINDOW_SECONDS: u64 = 60;
+
+fn login_block_seconds(failures: u32) -> u64 {
+    match failures {
+        0..=4 => 0,
+        5..=7 => 30,
+        8..=11 => 120,
+        _ => 300,
+    }
+}
+
+fn login_throttle_state(ip: &str) -> (u32, u64, u64) {
+    let key = format!("admin_login_fail:{ip}");
+    let db = get_db();
+    let Ok(txn) = db.begin_read() else { return (0, 0, 0); };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return (0, 0, 0); };
+    let Some(value) = table.get(key.as_str()).ok().flatten() else {
+        return (0, 0, 0);
+    };
+    let parts: Vec<&str> = value.value().splitn(3, ':').collect();
+    if parts.len() != 3 { return (0, 0, 0); }
+    (
+        parts[0].parse().unwrap_or(0),
+        parts[1].parse().unwrap_or(0),
+        parts[2].parse().unwrap_or(0),
+    )
+}
+
+fn record_login_failure(ip: &str) -> u64 {
+    let now = now();
+    let (previous, last_failure, blocked_until) = login_throttle_state(ip);
+    let failures = if now.saturating_sub(last_failure) > LOGIN_FAILURE_WINDOW_SECONDS {
+        1
+    } else {
+        previous.saturating_add(1)
+    };
+    let block_seconds = login_block_seconds(failures);
+    let blocked_until = if block_seconds == 0 {
+        blocked_until
+    } else {
+        now.saturating_add(block_seconds)
+    };
+    let key = format!("admin_login_fail:{ip}");
+    if let Ok(txn) = get_db().begin_write() {
+        if let Ok(mut table) = txn.open_table(CONFIG_TABLE) {
+            let value = format!("{failures}:{now}:{blocked_until}");
+            let _ = table.insert(key.as_str(), value.as_str());
+        }
+        let _ = txn.commit();
+    }
+    blocked_until.saturating_sub(now)
+}
+
+fn clear_login_failures(ip: &str) {
+    let key = format!("admin_login_fail:{ip}");
+    if let Ok(txn) = get_db().begin_write() {
+        if let Ok(mut table) = txn.open_table(CONFIG_TABLE) {
+            let _ = table.remove(key.as_str());
+        }
+        let _ = txn.commit();
+    }
 }
 
 fn is_same_origin(req: &Request) -> bool {
@@ -276,8 +354,8 @@ pub fn handle_auth(server: &mut Server) {
             json_response(res, 403, serde_json::json!({"error":"Admin requests must come from the same origin"}));
             return;
         }
-        if !is_allowed_admin_ip(&req.ip) {
-            json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
+        if !is_allowed_admin_setup_ip(&req.ip) {
+            json_response(res, 403, serde_json::json!({"error":"Initial Admin setup is available only from the management network or local console"}));
             return;
         }
         let payload: PasswordPayload = match read_json(req) {
@@ -318,6 +396,16 @@ pub fn handle_auth(server: &mut Server) {
             json_response(res, 403, serde_json::json!({"error":"Admin access is restricted to the local device and LibreFi LAN"}));
             return;
         }
+        let (_, _, blocked_until) = login_throttle_state(&req.ip);
+        if blocked_until > now() {
+            let retry = blocked_until.saturating_sub(now());
+            res.headers.insert("Retry-After".to_string(), retry.to_string());
+            json_response(res, 429, serde_json::json!({
+                "error": "Too many failed Admin login attempts. Please wait before trying again.",
+                "retry_after_seconds": retry
+            }));
+            return;
+        }
         let payload: PasswordPayload = match read_json(req) {
             Ok(value) => value,
             Err(error) => { json_response(res, 400, serde_json::json!({"error":error})); return; }
@@ -327,10 +415,20 @@ pub fn handle_auth(server: &mut Server) {
             return;
         };
         if !verify_password(&payload.password, &encoded) {
+            let retry = record_login_failure(&req.ip);
             crate::utils::system_logs::log_event("Warning", "Admin and security", "Admin login failed", "admin_auth", "Rejected", "Admin login rejected: incorrect password", None);
-            json_response(res, 401, serde_json::json!({"error":"Incorrect admin password"}));
+            if retry > 0 {
+                res.headers.insert("Retry-After".to_string(), retry.to_string());
+                json_response(res, 429, serde_json::json!({
+                    "error": "Too many failed Admin login attempts. Please wait before trying again.",
+                    "retry_after_seconds": retry
+                }));
+            } else {
+                json_response(res, 401, serde_json::json!({"error":"Incorrect admin password"}));
+            }
             return;
         }
+        clear_login_failures(&req.ip);
         match issue_session(res) {
             Ok(()) => { crate::utils::system_logs::log_event("Info", "Admin and security", "Admin login successful", "admin_auth", "Success", "Admin authenticated successfully", None); json_response(res, 200, serde_json::json!({"ok":true})) },
             Err(error) => json_response(res, 500, serde_json::json!({"error":error})),
@@ -531,6 +629,15 @@ mod tests {
             "10.0.0.1",
             customer_mask
         ));
+    }
+
+    #[test]
+    fn login_throttle_escalates_after_repeated_failures() {
+        assert_eq!(login_block_seconds(1), 0);
+        assert_eq!(login_block_seconds(4), 0);
+        assert_eq!(login_block_seconds(5), 30);
+        assert_eq!(login_block_seconds(8), 120);
+        assert_eq!(login_block_seconds(12), 300);
     }
 
     #[test]

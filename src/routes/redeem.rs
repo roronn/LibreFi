@@ -232,13 +232,20 @@ pub fn redeem(server: &mut Server) {
                             let (_, value) = entry.ok()?;
                             let record: serde_json::Value =
                                 serde_json::from_str(value.value()).ok()?;
-                            (record.get("session_id").and_then(serde_json::Value::as_str)
+                            if record.get("session_id").and_then(serde_json::Value::as_str)
                                 == Some(session_id.as_str())
                                 && record.get("revoked_at").is_some_and(serde_json::Value::is_null)
                                 && record.get("last_mac").and_then(serde_json::Value::as_str)
-                                    == Some(normalized_mac.as_str()))
-                                .then(|| record.get("key_hash")?.as_str().map(str::to_string))
-                                .flatten()
+                                    == Some(normalized_mac.as_str())
+                            {
+                                record
+                                    .get("logical_device_id")
+                                    .and_then(serde_json::Value::as_str)
+                                    .or_else(|| record.get("key_hash").and_then(serde_json::Value::as_str))
+                                    .map(str::to_string)
+                            } else {
+                                None
+                            }
                         })
                         .next();
                     recovery_device_key_hash.is_some()

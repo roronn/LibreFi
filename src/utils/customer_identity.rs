@@ -860,16 +860,22 @@ pub fn complete_customer_challenge(
             }
         }
 
-        let mut record = existing_record.take().unwrap_or_else(|| CustomerDeviceKey {
-            key_hash: key_hash.clone(),
-            session_id: challenge.session_id.clone(),
-            public_key: canonical_public_key.clone(),
-            created_at: now,
-            revoked_at: None,
-            last_ip: None,
-            last_mac: None,
-            logical_device_id: matching_logical_device_id.clone().or(Some(generate_secure_id()?)),
-        });
+        let mut record = if let Some(existing) = existing_record.take() {
+            existing
+        } else {
+            CustomerDeviceKey {
+                key_hash: key_hash.clone(),
+                session_id: challenge.session_id.clone(),
+                public_key: canonical_public_key.clone(),
+                created_at: now,
+                revoked_at: None,
+                last_ip: None,
+                last_mac: None,
+                logical_device_id: matching_logical_device_id
+                    .clone()
+                    .or(Some(generate_secure_id()?)),
+            }
+        };
         if can_reauthorize_revoked_key {
             // Re-enroll a device whose previous customer account was deleted.
             record.session_id = challenge.session_id.clone();

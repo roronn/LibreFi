@@ -1310,12 +1310,8 @@ mod tests {
         );
         target_session.remaining_seconds = 900;
         target_session.recovery_voucher_code = Some(voucher_code.clone());
-        create_session_without_device(
-            &target_session_id,
-            &target_session,
-            &target_browser_token,
-        )
-        .unwrap();
+        create_session_without_device(&target_session_id, &target_session, &target_browser_token)
+            .unwrap();
 
         let voucher = Voucher {
             code: voucher_code.clone(),
@@ -1343,14 +1339,9 @@ mod tests {
         let join = |seed: u8, ip: &str| {
             let signing_key = SigningKey::from_bytes(&[seed; 32]);
             let public_key = encode_hex(signing_key.verifying_key().as_bytes());
-            let (challenge_id, challenge, _) = issue_customer_challenge(
-                "join",
-                &public_key,
-                None,
-                Some(&voucher_code),
-                Some(ip),
-            )
-            .unwrap();
+            let (challenge_id, challenge, _) =
+                issue_customer_challenge("join", &public_key, None, Some(&voucher_code), Some(ip))
+                    .unwrap();
             let signature = encode_hex(
                 &signing_key
                     .sign(&signature_message("join", &challenge_id, &challenge))
@@ -1383,8 +1374,7 @@ mod tests {
         )
         .unwrap();
         let provisional_signing_key = SigningKey::from_bytes(&[62u8; 32]);
-        let provisional_public_key =
-            encode_hex(provisional_signing_key.verifying_key().as_bytes());
+        let provisional_public_key = encode_hex(provisional_signing_key.verifying_key().as_bytes());
         let provisional_key_hash = hash_recovery_token(&provisional_public_key);
         {
             let txn = get_db().begin_write().unwrap();
@@ -1457,12 +1447,8 @@ mod tests {
         );
         protected_session.remaining_seconds = 600;
         protected_session.recovery_voucher_code = Some(protected_code);
-        create_session_without_device(
-            &protected_session_id,
-            &protected_session,
-            &protected_token,
-        )
-        .unwrap();
+        create_session_without_device(&protected_session_id, &protected_session, &protected_token)
+            .unwrap();
         let protected_signing_key = SigningKey::from_bytes(&[63u8; 32]);
         let protected_public_key = encode_hex(protected_signing_key.verifying_key().as_bytes());
         let protected_key_hash = hash_recovery_token(&protected_public_key);
@@ -1494,7 +1480,11 @@ mod tests {
         .unwrap();
         let protected_signature = encode_hex(
             &protected_signing_key
-                .sign(&signature_message("join", &protected_join_id, &protected_challenge))
+                .sign(&signature_message(
+                    "join",
+                    &protected_join_id,
+                    &protected_challenge,
+                ))
                 .to_bytes(),
         );
         assert!(

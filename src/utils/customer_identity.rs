@@ -33,6 +33,13 @@ struct CustomerDeviceKey {
     logical_device_id: Option<String>,
 }
 
+fn logical_device_identity(record: &CustomerDeviceKey) -> String {
+    record
+        .logical_device_id
+        .clone()
+        .unwrap_or_else(|| record.key_hash.clone())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CustomerAuthChallenge {
     challenge_id: String,
@@ -601,7 +608,7 @@ pub fn complete_customer_challenge(
                     let record: CustomerDeviceKey =
                         serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
                     Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() {
-                        Some(record.logical_device_id.unwrap_or(record.key_hash))
+                        Some(logical_device_identity(&record))
                     } else {
                         None
                     })
@@ -742,7 +749,7 @@ pub fn complete_customer_challenge(
                         (record.session_id == challenge.session_id
                             && record.revoked_at.is_none()
                             && record.last_mac.as_deref() == Some(mac.as_str()))
-                            .then(|| record.logical_device_id.unwrap_or(record.key_hash))
+                            .then(|| logical_device_identity(&record))
                     })
                     .next()
             } else {
@@ -820,7 +827,7 @@ pub fn complete_customer_challenge(
                         let record: CustomerDeviceKey =
                             serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
                         Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() {
-                            Some(record.logical_device_id.unwrap_or(record.key_hash))
+                            Some(logical_device_identity(&record))
                         } else {
                             None
                         })
@@ -1065,7 +1072,7 @@ pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<Strin
         .map_err(|error| error.to_string())?;
     Ok(record
         .filter(|record| record.revoked_at.is_none())
-        .map(|record| record.logical_device_id.unwrap_or(record.key_hash)))
+        .map(|record| logical_device_identity(&record)))
 }
 
 /// Reconcile every registered device for one customer session with the
@@ -1220,7 +1227,7 @@ pub fn list_customer_device_clients()
             Ok(match (record.revoked_at, record.last_ip) {
                 (None, Some(ip)) => Some((
                     record.key_hash.clone(),
-                    record.logical_device_id.unwrap_or(record.key_hash),
+                    logical_device_identity(&record),
                     record.session_id,
                     ip,
                     record.last_mac,
@@ -1326,6 +1333,56 @@ pub fn revoke_customer_credentials_in_transaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_keys_for_one_logical_device_share_one_identity() {
+        let first = CustomerDeviceKey {
+            key_hash: "browser-key-one".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-one".to_string(),
+            created_at: 1,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: Some("physical-device-one".to_string()),
+        };
+        let second = CustomerDeviceKey {
+            key_hash: "browser-key-two".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-two".to_string(),
+            created_at: 2,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: Some("physical-device-one".to_string()),
+        };
+        assert_eq!(logical_device_identity(&first), logical_device_identity(&second));
+    }
+
+    #[test]
+    fn legacy_browser_keys_remain_separate_logical_devices() {
+        let first = CustomerDeviceKey {
+            key_hash: "legacy-key-one".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-one".to_string(),
+            created_at: 1,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: None,
+        };
+        let second = CustomerDeviceKey {
+            key_hash: "legacy-key-two".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-two".to_string(),
+            created_at: 2,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: None,
+        };
+        assert_ne!(logical_device_identity(&first), logical_device_identity(&second));
+    }
     use ed25519_dalek::{Signer, SigningKey};
 
     #[test]

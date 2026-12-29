@@ -47,6 +47,39 @@ pub struct CustomerAuthResult {
     pub browser_token: Option<String>,
 }
 
+fn is_empty_provisional_session(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+) -> Result<bool, String> {
+    let session_json = {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .get(session_id)
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+    let Some(session_json) = session_json else {
+        return Ok(false);
+    };
+    let session: crate::utils::db::Session =
+        serde_json::from_str(&session_json).map_err(|error| error.to_string())?;
+
+    // /api/init creates an empty, unnamed session before a customer redeems
+    // a voucher. A proven device key may move from that placeholder only;
+    // any session carrying customer identity, voucher history, or credit
+    // remains protected from cross-session reassignment.
+    Ok(session.name.trim().is_empty()
+        && session.remaining_seconds == 0
+        && session.credits.is_empty()
+        && session.recovery_voucher_code.is_none()
+        && session.session_voucher_reference.is_none()
+        && session.customer_id.is_none()
+        && session.expired_at.is_none()
+        && !session.paused)
+}
+
 fn max_devices_for_session(
     write_txn: &redb::WriteTransaction,
     session_id: &str,
@@ -654,8 +687,17 @@ pub fn complete_customer_challenge(
         let can_reauthorize_revoked_key = existing_record
             .as_ref()
             .is_some_and(|record| record.revoked_at.is_some() && voucher.max_devices > 1);
+        let can_move_from_provisional_session = if let Some(record) = existing_record.as_ref() {
+            record.session_id != challenge.session_id
+                && record.revoked_at.is_none()
+                && is_empty_provisional_session(&write_txn, &record.session_id)?
+        } else {
+            false
+        };
         if existing_record.as_ref().is_some_and(|record| {
-            record.session_id != challenge.session_id && !can_reauthorize_revoked_key
+            record.session_id != challenge.session_id
+                && !can_reauthorize_revoked_key
+                && !can_move_from_provisional_session
         }) {
             if let Some(record) = existing_record.as_ref() {
                 let prior_session_exists = {
@@ -677,7 +719,10 @@ pub fn complete_customer_challenge(
             return Err("Customer key is already assigned or revoked".to_string());
         }
 
-        if can_reauthorize_revoked_key || existing_record.is_none() {
+        if can_reauthorize_revoked_key
+            || can_move_from_provisional_session
+            || existing_record.is_none()
+        {
             let count = {
                 let keys = write_txn
                     .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -714,11 +759,14 @@ pub fn complete_customer_challenge(
         });
         if can_reauthorize_revoked_key {
             // Re-enroll a device whose previous customer account was deleted.
-            // Active keys remain bound to their existing session.
             record.session_id = challenge.session_id.clone();
             record.public_key = canonical_public_key;
             record.created_at = now;
             record.revoked_at = None;
+        } else if can_move_from_provisional_session {
+            // The key proves possession of this device identity. Move it only
+            // from its own empty /api/init placeholder into the voucher session.
+            record.session_id = challenge.session_id.clone();
         }
         record.last_ip = client_ip
             .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())

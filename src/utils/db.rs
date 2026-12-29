@@ -5175,7 +5175,6 @@ pub fn set_switch_port_label(interface: &str, label: Option<&str>) -> Result<(),
     txn.commit().map_err(|e| e.to_string())
 }
 
-
 #[cfg(test)]
 mod recovery_grace_tests {
     use super::disconnect_grace_elapsed;

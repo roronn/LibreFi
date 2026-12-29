@@ -788,12 +788,9 @@ fn inactivity_timeout_elapsed(last_activity_at: u64, now: u64, timeout_seconds: 
     now.saturating_sub(last_activity_at) >= timeout_seconds
 }
 
-
 #[cfg(test)]
 mod per_device_disconnect_grace_tests {
-    use super::{
-        TrackedClient, device_disconnected_at, publish_active_devices,
-    };
+    use super::{TrackedClient, device_disconnected_at, publish_active_devices};
     use std::collections::HashMap;
 
     #[test]

@@ -259,9 +259,10 @@ pub fn redeem(server: &mut Server) {
                 if crate::utils::wifi_monitor::is_device_active(&session_id, &device_key_hash) {
                     return Ok("pending");
                 }
-                let Some(disconnected_at) =
-                    crate::utils::wifi_monitor::device_disconnected_at(&session_id, &device_key_hash)
-                else {
+                let Some(disconnected_at) = crate::utils::wifi_monitor::device_disconnected_at(
+                    &session_id,
+                    &device_key_hash,
+                ) else {
                     return Ok("pending");
                 };
                 if !disconnect_grace_elapsed(

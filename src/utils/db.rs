@@ -3557,6 +3557,7 @@ pub fn redeem_voucher_for_customer_session(
         // customer browser retains this token between reconnects.
         // Do not rotate or revoke it during recovery: the same device must be
         // able to reuse this original recovery code after a later disconnect.
+        let mut recovery_logical_device_id: Option<String> = None;
         let new_browser_token = if let Some(token) = browser_token {
             let token = token.trim();
             if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -3574,14 +3575,22 @@ pub fn redeem_voucher_for_customer_session(
             };
             match token_session.as_deref() {
                 Some(associated) if associated == session_id => {
-                    if voucher.max_devices > 1
-                        && crate::utils::customer_identity::registered_device_key_for_browser_token_in_transaction(
+                    let key_hash =
+                        crate::utils::customer_identity::registered_device_key_for_browser_token_in_transaction(
                             &write_txn,
                             &session_id,
                             token,
-                        )?.is_none()
-                    {
+                        )?;
+                    if voucher.max_devices > 1 && key_hash.is_none() {
                         return Err("Reconnect using a registered device identity for this multi-device voucher".to_string());
+                    }
+                    if let Some(key_hash) = key_hash {
+                        recovery_logical_device_id =
+                            crate::utils::customer_identity::logical_device_identity_for_key_in_transaction(
+                                &write_txn,
+                                &session_id,
+                                &key_hash,
+                            )?;
                     }
                     Some(token.to_string())
                 },
@@ -3628,6 +3637,14 @@ pub fn redeem_voucher_for_customer_session(
                     "Voucher recovery is only available from a registered device identity"
                         .to_string(),
                 );
+            }
+            if let Some(key_hash) = registered_key_hash.as_deref() {
+                recovery_logical_device_id =
+                    crate::utils::customer_identity::logical_device_identity_for_key_in_transaction(
+                        &write_txn,
+                        &session_id,
+                        key_hash,
+                    )?;
             }
 
             let token = generate_browser_token()?;
@@ -3683,11 +3700,26 @@ pub fn redeem_voucher_for_customer_session(
             return Err("Voucher session expired".to_string());
         }
 
-        if session.wifi_connected || session.disconnected_at.is_none() {
-            return Err("Voucher recovery requires a disconnected session".to_string());
-        }
-        if !session_recovery_grace_elapsed(&session, now) {
-            return Err("Voucher recovery grace period has not elapsed".to_string());
+        if voucher.max_devices > 1 {
+            let logical_device_id = recovery_logical_device_id
+                .as_deref()
+                .ok_or_else(|| "Registered device identity could not be verified".to_string())?;
+            if crate::utils::wifi_monitor::is_device_active(&session_id, logical_device_id) {
+                return Err("Voucher recovery requires a disconnected session".to_string());
+            }
+            let disconnected_at =
+                crate::utils::wifi_monitor::device_disconnected_at(&session_id, logical_device_id)
+                    .ok_or_else(|| "Voucher recovery grace period has not elapsed".to_string())?;
+            if !disconnect_grace_elapsed(disconnected_at, now, configured_wifi_grace_seconds()) {
+                return Err("Voucher recovery grace period has not elapsed".to_string());
+            }
+        } else {
+            if session.wifi_connected || session.disconnected_at.is_none() {
+                return Err("Voucher recovery requires a disconnected session".to_string());
+            }
+            if !session_recovery_grace_elapsed(&session, now) {
+                return Err("Voucher recovery grace period has not elapsed".to_string());
+            }
         }
 
         // Recovery reconnects the existing session only after the full

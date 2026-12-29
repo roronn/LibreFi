@@ -186,19 +186,8 @@ fn handle_init(
                             return;
                         }
                     };
-                    let within_disconnect_grace =
-                        device_session
-                            .disconnected_at
-                            .is_some_and(|disconnected_at| {
-                                now.saturating_sub(disconnected_at)
-                                    < crate::utils::db::configured_wifi_grace_seconds()
-                            });
-                    let device_session_active =
-                        device_session.wifi_connected || within_disconnect_grace;
-
                     if device_session.remaining_seconds > 0
                         && device_session.expired_at.is_none()
-                        && device_session_active
                     {
                         let token = match generate_browser_token() {
                             Ok(token) => token,

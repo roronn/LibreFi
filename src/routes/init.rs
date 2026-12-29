@@ -424,8 +424,7 @@ fn handle_init(
 
     let _ = crate::utils::db::update_customer_session_ip(&session_id, &req.ip);
     crate::utils::wifi_monitor::record_customer_activity(&session_id);
-    if let Err(error) =
-        crate::utils::db::reconnect_authenticated_customer_session(&session_id, now)
+    if let Err(error) = crate::utils::db::reconnect_authenticated_customer_session(&session_id, now)
     {
         json_error(409, &error, res);
         return;

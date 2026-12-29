@@ -1204,7 +1204,7 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
 
 /// Returns active device addresses for gateway-side traffic monitoring.
 pub fn list_customer_device_clients()
--> Result<Vec<(String, String, String, Option<String>)>, String> {
+-> Result<Vec<(String, String, String, String, Option<String>)>, String> {
     let db = get_db();
     let txn = db.begin_read().map_err(|error| error.to_string())?;
     let keys = txn
@@ -1219,6 +1219,7 @@ pub fn list_customer_device_clients()
                 serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
             Ok(match (record.revoked_at, record.last_ip) {
                 (None, Some(ip)) => Some((
+                    record.key_hash.clone(),
                     record.logical_device_id.unwrap_or(record.key_hash),
                     record.session_id,
                     ip,

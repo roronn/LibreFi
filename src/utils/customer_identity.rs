@@ -1192,6 +1192,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(registered.session_id, session_id);
+        assert_eq!(
+            customer_device_key_for_browser_token(&browser_token).unwrap().as_deref(),
+            Some(hash_recovery_token(&public_key).as_str())
+        );
         assert!(
             complete_customer_challenge(
                 "register",
@@ -1222,6 +1226,10 @@ mod tests {
         .unwrap();
         assert_eq!(authenticated.session_id, session_id);
         let recovered_token = authenticated.browser_token.unwrap();
+        assert_eq!(
+            customer_device_key_for_browser_token(&recovered_token).unwrap().as_deref(),
+            Some(hash_recovery_token(&public_key).as_str())
+        );
         assert_eq!(
             find_session_by_browser_token(&recovered_token)
                 .unwrap()

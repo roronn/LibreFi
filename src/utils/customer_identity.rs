@@ -1044,6 +1044,25 @@ pub fn registered_device_key_for_browser_token_in_transaction(
 /// Find the active registered device key that was last observed with this MAC.
 /// The MAC is only a lookup hint; callers must also require the original used
 /// voucher before using this result to recover a session.
+pub fn logical_device_identity_for_key_in_transaction(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+    key_hash: &str,
+) -> Result<Option<String>, String> {
+    let keys = write_txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+    let record = keys
+        .get(key_hash)
+        .map_err(|error| error.to_string())?
+        .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    Ok(record
+        .filter(|record| record.session_id == session_id && record.revoked_at.is_none())
+        .map(|record| logical_device_identity(&record)))
+}
+
 pub fn registered_device_key_for_mac_in_transaction(
     write_txn: &redb::WriteTransaction,
     session_id: &str,

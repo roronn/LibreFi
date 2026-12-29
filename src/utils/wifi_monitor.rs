@@ -151,6 +151,30 @@ pub fn is_device_active(session_id: &str, logical_device_id: &str) -> bool {
 /// Returns the time this registered device was first observed inactive by the
 /// gateway traffic monitor. A missing value means disconnection is not yet
 /// established, so recovery must remain pending.
+#[cfg(test)]
+pub(crate) fn set_device_recovery_state_for_test(
+    session_id: &str,
+    logical_device_id: &str,
+    active: bool,
+    disconnected_at: Option<u64>,
+) {
+    let key = format!("{session_id}:{logical_device_id}");
+    if let Ok(mut devices) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        let entry = devices.entry(session_id.to_string()).or_default();
+        if active {
+            entry.insert(logical_device_id.to_string());
+        } else {
+            entry.remove(logical_device_id);
+        }
+    }
+    if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+        match disconnected_at {
+            Some(timestamp) => { disconnected.insert(key, timestamp); }
+            None => { disconnected.remove(&key); }
+        }
+    }
+}
+
 pub fn device_disconnected_at(session_id: &str, logical_device_id: &str) -> Option<u64> {
     let key = format!("{session_id}:{logical_device_id}");
     DEVICE_DISCONNECTED_AT

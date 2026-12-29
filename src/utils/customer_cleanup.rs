@@ -449,7 +449,8 @@ fn cleanup_stale_customer_sessions_with_db(
 #[cfg(test)]
 mod tests {
     use super::{
-        CUSTOMER_DEVICE_KEYS_TABLE, USED_SESSION_RETENTION_SECONDS,
+        CUSTOMER_BROWSER_DEVICE_KEYS_TABLE, CUSTOMER_DEVICE_KEYS_TABLE,
+        USED_SESSION_RETENTION_SECONDS,
         cleanup_stale_customer_sessions_with_db, customer_device_key_is_stale,
         strip_expired_voucher_sales_details, voucher_protects_recovery_session,
     };
@@ -584,9 +585,24 @@ mod tests {
                     )
                     .unwrap();
             }
-            txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
+            {
+                let mut tokens = txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
+                tokens.insert("stale-token-hash", "old-session").unwrap();
+            }
             txn.open_table(DEVICE_SESSIONS_TABLE).unwrap();
-            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            {
+                let mut keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+                keys.insert("stale-key-hash", r#"{"session_id":"old-session"}"#)
+                    .unwrap();
+            }
+            {
+                let mut mappings = txn
+                    .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                    .unwrap();
+                mappings
+                    .insert("stale-token-hash", "stale-key-hash")
+                    .unwrap();
+            }
             txn.open_table(CUSTOMERS_TABLE).unwrap();
             {
                 let mut reservations = txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
@@ -621,6 +637,14 @@ mod tests {
             let sessions = txn.open_table(SESSIONS_TABLE).unwrap();
             assert!(sessions.get("legacy-session").unwrap().is_some());
             assert!(sessions.get("old-session").unwrap().is_none());
+            let tokens = txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
+            assert!(tokens.get("stale-token-hash").unwrap().is_none());
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            assert!(keys.get("stale-key-hash").unwrap().is_none());
+            let mappings = txn
+                .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                .unwrap();
+            assert!(mappings.get("stale-token-hash").unwrap().is_none());
             assert!(
                 sessions.get("drain-session").unwrap().is_some(),
                 "A stale session must remain while its vendo has an unacknowledged payment drain"

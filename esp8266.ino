@@ -493,7 +493,7 @@ void failClosed(const char *reason) {
   Serial.println(reason);
 }
 
-bool createPendingEventFromQueue() {
+bool createPendingEventFromQueue(bool persist = true) {
   if (deviceState.pending || deviceState.queuedPulseCount == 0) return true;
   if (strlen(deviceState.reservationSessionId) == 0 ||
       deviceState.nextSequence == 0 ||
@@ -517,7 +517,7 @@ bool createPendingEventFromQueue() {
   if (eventId.length() >= sizeof(deviceState.pendingEventId)) return false;
   memset(deviceState.pendingEventId, 0, sizeof(deviceState.pendingEventId));
   eventId.toCharArray(deviceState.pendingEventId, sizeof(deviceState.pendingEventId));
-  return saveState();
+  return persist ? saveState() : true;
 }
 
 void processPulseBatch() {
@@ -552,12 +552,19 @@ void processPulseBatch() {
                   (unsigned long)uncommittedPulseCount);
     uncommittedPulseCount = 0;
     forceBatch = false;
-    if (!saveState()) return;
-  }
 
-  if (!deviceState.pending && deviceState.queuedPulseCount > 0) {
+    // Persist queued pulses and a newly created pending event in one commit.
+    if (!deviceState.pending && deviceState.queuedPulseCount > 0) {
+      if (!createPendingEventFromQueue(false)) {
+        failClosed("Could not create a payment event from the pulse batch.");
+        return;
+      }
+    }
+    if (!saveState()) return;
+  } else if (!deviceState.pending && deviceState.queuedPulseCount > 0) {
     if (!createPendingEventFromQueue()) {
       failClosed("Could not create or persist a payment event.");
+      return;
     }
   }
   if (forceBatch && uncommittedPulseCount == 0) forceBatch = false;
@@ -657,8 +664,14 @@ void handleReservationStatus(const JsonDocument &doc) {
     return;
   }
 
+  uint32_t bufferedPulses = 0;
+  noInterrupts();
+  bufferedPulses = pulseBuffer;
+  interrupts();
+
   const bool hasQueuedPayments =
-      deviceState.pending || deviceState.queuedPulseCount > 0;
+      deviceState.pending || deviceState.queuedPulseCount > 0 ||
+      uncommittedPulseCount > 0 || bufferedPulses > 0;
   const bool sameReservation =
       strcmp(deviceState.reservationSessionId, serverSession) == 0;
 
@@ -682,13 +695,27 @@ void handleReservationStatus(const JsonDocument &doc) {
     return;
   }
 
+  bool stateChanged = !sameReservation;
   if (!hasQueuedPayments) {
-    deviceState.coinValuePerPulse = configuredCoinValue;
-    deviceState.pulseDebounceMs = configuredDebounce;
-    deviceState.pulseBatchDelayMs = configuredBatchDelay;
+    if (deviceState.coinValuePerPulse != configuredCoinValue) {
+      deviceState.coinValuePerPulse = configuredCoinValue;
+      stateChanged = true;
+    }
+    if (deviceState.pulseDebounceMs != configuredDebounce) {
+      deviceState.pulseDebounceMs = configuredDebounce;
+      stateChanged = true;
+    }
+    if (deviceState.pulseBatchDelayMs != configuredBatchDelay) {
+      deviceState.pulseBatchDelayMs = configuredBatchDelay;
+      stateChanged = true;
+    }
   }
-  deviceState.reservationClosing = closingCommand ? 1 : 0;
-  if (!saveState()) return;
+  const uint8_t nextReservationClosing = closingCommand ? 1 : 0;
+  if (deviceState.reservationClosing != nextReservationClosing) {
+    deviceState.reservationClosing = nextReservationClosing;
+    stateChanged = true;
+  }
+  if (stateChanged && !saveState()) return;
   configuredDebounceMs = deviceState.pulseDebounceMs;
   configuredBatchDelayMs = deviceState.pulseBatchDelayMs;
 

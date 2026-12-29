@@ -40,7 +40,7 @@ fn normalize_mac(value: &str) -> Option<String> {
     Some(mac)
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn mac_from_dhcp_leases(contents: &str, target_ip: &str, now: u64) -> Option<String> {
     let target: std::net::Ipv4Addr = target_ip.parse().ok()?;
 

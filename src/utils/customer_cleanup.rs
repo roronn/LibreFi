@@ -90,7 +90,7 @@ fn cleanup_stale_customer_sessions_with_db(
             .collect::<std::collections::HashSet<_>>()
     };
 
-    let stale_session_ids = {
+    let stale_session_candidates = {
         let sessions = write_txn
             .open_table(SESSIONS_TABLE)
             .map_err(|e| e.to_string())?;
@@ -124,6 +124,45 @@ fn cleanup_stale_customer_sessions_with_db(
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
+    };
+
+    // A vendo may still have payment events durably queued on its controller.
+    // Never delete the matching session while that reservation exists. Mark it
+    // closing so the controller shuts the acceptor, drains its queue, and
+    // explicitly acknowledges RESERVATION_DRAINED. A later weekly cleanup can
+    // remove the now-unreserved stale session.
+    let (stale_session_ids, _reservations_marked_closing) = {
+        let mut reservations = write_txn
+            .open_table(VENDO_RESERVATIONS_TABLE)
+            .map_err(|e| e.to_string())?;
+        let mut protected_session_ids = std::collections::HashSet::new();
+        let mut updates = Vec::new();
+
+        for entry in reservations.iter().map_err(|e| e.to_string())? {
+            let (key, value) = entry.map_err(|e| e.to_string())?;
+            let mut reservation: VendoReservation =
+                serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+            if stale_session_candidates.contains(&reservation.session_id) {
+                protected_session_ids.insert(reservation.session_id.clone());
+                if !reservation.closing {
+                    reservation.closing = true;
+                    updates.push((key.value().to_string(), reservation));
+                }
+            }
+        }
+
+        for (vendo_id, reservation) in &updates {
+            let encoded = serde_json::to_string(reservation).map_err(|e| e.to_string())?;
+            reservations
+                .insert(vendo_id.as_str(), encoded.as_str())
+                .map_err(|e| e.to_string())?;
+        }
+
+        let stale = stale_session_candidates
+            .into_iter()
+            .filter(|session_id| !protected_session_ids.contains(session_id))
+            .collect::<Vec<_>>();
+        (stale, updates.len())
     };
 
     let stale_ids: std::collections::HashSet<String> = stale_session_ids.iter().cloned().collect();
@@ -409,6 +448,7 @@ mod tests {
 
         let legacy_session = stale_session("Legacy recovery customer");
         let old_session = stale_session("Old voucher customer");
+        let drain_session = stale_session("Pending payment drain customer");
         let mut retained_session = Session::new(
             "Recovery customer with old sales data".to_string(),
             "127.0.0.1".to_string(),
@@ -476,6 +516,12 @@ mod tests {
                     .unwrap();
                 sessions
                     .insert(
+                        "drain-session",
+                        serde_json::to_string(&drain_session).unwrap().as_str(),
+                    )
+                    .unwrap();
+                sessions
+                    .insert(
                         "retained-session",
                         serde_json::to_string(&retained_session).unwrap().as_str(),
                     )
@@ -506,7 +552,25 @@ mod tests {
             txn.open_table(DEVICE_SESSIONS_TABLE).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
             txn.open_table(CUSTOMERS_TABLE).unwrap();
-            txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
+            {
+                let mut reservations = txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
+                let reservation = VendoReservation {
+                    vendo_id: "drain-vendo".to_string(),
+                    session_id: "drain-session".to_string(),
+                    mac: String::new(),
+                    reserved_at: 1,
+                    closing: false,
+                    coin_value_per_pulse: 1,
+                    pulse_debounce_ms: 50,
+                    pulse_batch_delay_ms: 200,
+                };
+                reservations
+                    .insert(
+                        "drain-vendo",
+                        serde_json::to_string(&reservation).unwrap().as_str(),
+                    )
+                    .unwrap();
+            }
             txn.commit().unwrap();
         }
 
@@ -521,6 +585,17 @@ mod tests {
             let sessions = txn.open_table(SESSIONS_TABLE).unwrap();
             assert!(sessions.get("legacy-session").unwrap().is_some());
             assert!(sessions.get("old-session").unwrap().is_none());
+            assert!(
+                sessions.get("drain-session").unwrap().is_some(),
+                "A stale session must remain while its vendo has an unacknowledged payment drain"
+            );
+
+            let reservations = txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
+            let retained_reservation: VendoReservation = serde_json::from_str(
+                reservations.get("drain-vendo").unwrap().unwrap().value(),
+            )
+            .unwrap();
+            assert!(retained_reservation.closing);
 
             let vouchers = txn.open_table(VOUCHERS_TABLE).unwrap();
             let retained: Voucher =
@@ -542,6 +617,24 @@ mod tests {
             assert_eq!(sanitized.session_id.as_deref(), Some("retained-session"));
             assert_eq!(sanitized.redeemed_at, Some(1));
             assert_eq!(sanitized.voucher_reference.as_deref(), Some("VCH-RETAINED"));
+        }
+
+        // Simulate the controller's RESERVATION_DRAINED acknowledgement.
+        {
+            let txn = db.begin_write().unwrap();
+            txn.open_table(VENDO_RESERVATIONS_TABLE)
+                .unwrap()
+                .remove("drain-vendo")
+                .unwrap();
+            txn.commit().unwrap();
+        }
+        let after_drain = cleanup_stale_customer_sessions_with_db(&db, now)
+            .expect("cleanup should remove the stale session after drain acknowledgement");
+        assert_eq!(after_drain.deleted_sessions, 1);
+        {
+            let txn = db.begin_read().unwrap();
+            let sessions = txn.open_table(SESSIONS_TABLE).unwrap();
+            assert!(sessions.get("drain-session").unwrap().is_none());
         }
 
         drop(db);

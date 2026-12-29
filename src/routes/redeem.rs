@@ -2,7 +2,7 @@ use crate::network::server::{Response, Server};
 use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session,
     VOUCHERS_TABLE, Voucher, configured_wifi_grace_seconds, current_timestamp,
-    disconnect_grace_elapsed, get_db, hash_recovery_token, redeem_voucher_for_customer_session,
+    get_db, hash_recovery_token, redeem_voucher_for_customer_session,
 };
 use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
@@ -278,17 +278,16 @@ pub fn redeem(server: &mut Server) {
                 if crate::utils::wifi_monitor::is_device_active(&session_id, &device_key_hash) {
                     return Ok("pending");
                 }
-                let Some(disconnected_at) = crate::utils::wifi_monitor::device_disconnected_at(
-                    &session_id,
-                    &device_key_hash,
-                ) else {
-                    return Ok("pending");
-                };
-                if !disconnect_grace_elapsed(
-                    disconnected_at,
-                    status_now,
-                    configured_wifi_grace_seconds(),
-                ) {
+                // The shared seven-minute timer is only for automatic pause.
+                // A registered phone may recover as soon as its own inactivity
+                // has been observed, or after the shared session is paused.
+                if !session.paused
+                    && crate::utils::wifi_monitor::device_disconnected_at(
+                        &session_id,
+                        &device_key_hash,
+                    )
+                    .is_none()
+                {
                     return Ok("pending");
                 }
                 return Ok("recoverable");

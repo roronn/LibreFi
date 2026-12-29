@@ -137,9 +137,11 @@ fn main() {
                 eprintln!(
                     "Live OpenWrt customer network detection failed. LibreFi will not apply stale database network settings: {error}"
                 );
-                utils::network_config::set_active_network_config(
-                    utils::network_config::NetworkConfig::default(),
-                );
+                let mut unavailable_config = utils::network_config::NetworkConfig::default();
+                // An empty customer interface makes the Wi-Fi monitor fail closed
+                // until Admin successfully refreshes live OpenWrt network settings.
+                unavailable_config.lan_iface.clear();
+                utils::network_config::set_active_network_config(unavailable_config);
                 let status = utils::network_config::NetworkApplyStatus {
                     status: "failed".to_string(),
                     message: error,

@@ -397,7 +397,7 @@ fn read_counter_snapshot() -> Result<HashMap<String, TrafficBytes>, String> {
 }
 
 fn monitor_loop() {
-    let lan_interface = network_config::active_network_config().lan_iface;
+    let mut lan_interface = String::new();
     let mut clients = HashMap::<String, TrackedClient>::new();
     let mut previous_bytes = HashMap::<String, TrafficBytes>::new();
     let mut last_activity_at = HashMap::<String, u64>::new();
@@ -406,8 +406,29 @@ fn monitor_loop() {
     let mut chain_ready = false;
 
     loop {
+        let configured_interface = network_config::active_network_config().lan_iface;
+        if configured_interface != lan_interface {
+            lan_interface = configured_interface;
+            chain_ready = false;
+            clients.clear();
+            previous_bytes.clear();
+            last_activity_at.clear();
+            last_session_request_activity_at.clear();
+            if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+                active.clear();
+            }
+            if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+                disconnected.clear();
+            }
+        }
+
         let settings = configured_settings();
         let now = db::current_timestamp();
+        if lan_interface.is_empty() {
+            eprintln!("Customer Wi-Fi monitor is waiting for live OpenWrt customer-interface configuration");
+            thread::sleep(Duration::from_secs(settings.interval_seconds));
+            continue;
+        }
         let interface_available = Command::new("ip")
             .args(["link", "show", "dev", lan_interface.as_str()])
             .output()

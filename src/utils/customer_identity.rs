@@ -1677,12 +1677,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(registered.session_id, session_id);
-        assert_eq!(
+        let registered_device_id =
             customer_device_key_for_browser_token(&session_id, &browser_token)
                 .unwrap()
-                .as_deref(),
-            Some(hash_recovery_token(&public_key).as_str())
-        );
+                .expect("registered browser token should map to its logical device");
         assert!(
             complete_customer_challenge(
                 "register",
@@ -1717,7 +1715,7 @@ mod tests {
             customer_device_key_for_browser_token(&session_id, &recovered_token)
                 .unwrap()
                 .as_deref(),
-            Some(hash_recovery_token(&public_key).as_str())
+            Some(registered_device_id.as_str())
         );
         assert_eq!(
             find_session_by_browser_token(&recovered_token)

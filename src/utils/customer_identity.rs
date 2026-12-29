@@ -206,9 +206,10 @@ fn current_client_mac(client_ip: Option<&str>) -> Option<String> {
     #[cfg(test)]
     if let Some(ip) = client_ip {
         if let Some(mac) = TEST_CLIENT_MAC.with(|value| {
-            value.borrow().as_ref().and_then(|(test_ip, mac)| {
-                (test_ip == ip).then(|| mac.clone())
-            })
+            value
+                .borrow()
+                .as_ref()
+                .and_then(|(test_ip, mac)| (test_ip == ip).then(|| mac.clone()))
         }) {
             return Some(mac);
         }

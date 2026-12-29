@@ -1,4 +1,6 @@
-use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
+use crate::utils::customer_identity::{
+    CUSTOMER_BROWSER_DEVICE_KEYS_TABLE, CUSTOMER_DEVICE_KEYS_TABLE,
+};
 use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CUSTOMERS_TABLE, Customer, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE,
     Session, VENDO_RESERVATIONS_TABLE, VOUCHERS_TABLE, VendoReservation, Voucher, get_db,
@@ -286,6 +288,32 @@ fn cleanup_stale_customer_sessions_with_db(
             .collect::<Vec<_>>()
     };
 
+    // Browser-token -> device-key links must be removed whenever either
+    // side is deleted, otherwise stale mappings accumulate and can point at
+    // identities that no longer exist.
+    let browser_device_mapping_keys = {
+        let mappings = write_txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        mappings
+            .iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (token_hash, key_hash) = entry.map_err(|e| e.to_string())?;
+                Ok(if browser_token_keys.iter().any(|key| key == token_hash.value())
+                    || customer_device_key_hashes.iter().any(|key| key == key_hash.value())
+                {
+                    Some(token_hash.value().to_string())
+                } else {
+                    None
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
     let customer_keys = {
         let customers = write_txn
             .open_table(CUSTOMERS_TABLE)
@@ -367,6 +395,14 @@ fn cleanup_stale_customer_sessions_with_db(
             .map_err(|e| e.to_string())?;
         for key in &device_keys {
             devices.remove(key.as_str()).map_err(|e| e.to_string())?;
+        }
+    }
+    {
+        let mut mappings = write_txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        for key in &browser_device_mapping_keys {
+            mappings.remove(key.as_str()).map_err(|e| e.to_string())?;
         }
     }
     {

@@ -189,7 +189,31 @@ fn valid_browser_token(token: &str) -> bool {
 /// Resolve the current IPv4 neighbor entry when the gateway has one. A missing
 /// or incomplete ARP entry is deliberately non-fatal; it must never prevent
 /// customer registration or reconnection.
+#[cfg(test)]
+thread_local! {
+    static TEST_CLIENT_MAC: std::cell::RefCell<Option<(String, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn set_test_client_mac(client_ip: &str, mac: Option<&str>) {
+    TEST_CLIENT_MAC.with(|value| {
+        *value.borrow_mut() = mac.map(|mac| (client_ip.to_string(), mac.to_ascii_lowercase()));
+    });
+}
+
 fn current_client_mac(client_ip: Option<&str>) -> Option<String> {
+    #[cfg(test)]
+    if let Some(ip) = client_ip {
+        if let Some(mac) = TEST_CLIENT_MAC.with(|value| {
+            value.borrow().as_ref().and_then(|(test_ip, mac)| {
+                (test_ip == ip).then(|| mac.clone())
+            })
+        }) {
+            return Some(mac);
+        }
+    }
+
     let ip = client_ip?.parse::<std::net::Ipv4Addr>().ok()?.to_string();
     let mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&ip)?
         .replace('-', ":")
@@ -1773,7 +1797,8 @@ mod tests {
             txn.commit().unwrap();
         }
 
-        let register = |seed: u8, ip: &str| {
+        let register = |seed: u8, ip: &str, mac: &str| {
+            set_test_client_mac(ip, Some(mac));
             let signing_key = SigningKey::from_bytes(&[seed; 32]);
             let public_key = encode_hex(signing_key.verifying_key().as_bytes());
             let (challenge_id, challenge, _) = issue_customer_challenge(
@@ -1801,10 +1826,19 @@ mod tests {
             (public_key, result)
         };
 
-        let (first_key, first) = register(31, "192.168.1.21");
+        let first_mac = "02:00:00:00:01:01";
+        let second_device_mac = "02:00:00:00:01:02";
+        let (first_key, first) = register(31, "192.168.1.21", first_mac);
         assert!(first.unwrap().browser_token.is_some());
-        let (_, second) = register(32, "192.168.1.22");
-        assert!(second.unwrap().browser_token.is_some());
+
+        // A second browser with the same observed MAC joins the existing
+        // logical device instead of consuming another max_devices slot.
+        let (_, second_browser) = register(32, "192.168.1.22", first_mac);
+        assert!(second_browser.unwrap().browser_token.is_some());
+
+        // A different MAC is a distinct logical device and consumes slot two.
+        let (_, second_device) = register(33, "192.168.1.23", second_device_mac);
+        assert!(second_device.unwrap().browser_token.is_some());
 
         // Rejoining with the first key does not consume another device slot.
         let signing_key = SigningKey::from_bytes(&[31u8; 32]);
@@ -1836,8 +1870,10 @@ mod tests {
             .is_some()
         );
 
-        let (_, third) = register(33, "192.168.1.24");
-        assert!(third.is_err());
+        // A third distinct device must be rejected once both slots are used.
+        let (_, third_device) = register(34, "192.168.1.24", "02:00:00:00:01:03");
+        assert!(third_device.is_err());
+        set_test_client_mac("192.168.1.24", None);
         let registered_for_session = list_customer_device_clients()
             .unwrap()
             .into_iter()

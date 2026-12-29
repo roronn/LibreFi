@@ -51,7 +51,7 @@ pub fn run_nft_batch(commands: &[String]) -> Result<(), String> {
 
     let script = format!("{}\n", commands.join("\n"));
     let mut child = Command::new("nft")
-        .args(["-exist", "-f", "-"])
+        .args(["-f", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -649,8 +649,17 @@ mod tests {
             "shared-session",
             Some("device-one")
         ));
-        assert!(!has_other_active_device_in(
+        assert!(has_other_active_device_in(
             &active,
+            "shared-session",
+            Some("device-two")
+        ));
+        let only_device = HashMap::from([(
+            "shared-session".to_string(),
+            HashSet::from(["device-two".to_string()]),
+        )]);
+        assert!(!has_other_active_device_in(
+            &only_device,
             "shared-session",
             Some("device-two")
         ));

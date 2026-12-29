@@ -1841,6 +1841,9 @@ mod tests {
         assert!(second_device.unwrap().browser_token.is_some());
 
         // Rejoining with the first key does not consume another device slot.
+        // Keep its original MAC in the test neighbor table so it does not
+        // accidentally make the two logical devices share an address.
+        set_test_client_mac("192.168.1.23", Some(first_mac));
         let signing_key = SigningKey::from_bytes(&[31u8; 32]);
         let (challenge_id, challenge, _) = issue_customer_challenge(
             "join",
@@ -1874,12 +1877,14 @@ mod tests {
         let (_, third_device) = register(34, "192.168.1.24", "02:00:00:00:01:03");
         assert!(third_device.is_err());
         set_test_client_mac("192.168.1.24", None);
-        let registered_for_session = list_customer_device_clients()
+        let registered_devices_for_session = list_customer_device_clients()
             .unwrap()
             .into_iter()
-            .filter(|(_, _, registered_session, _, _)| registered_session == &session_id)
-            .count();
-        assert_eq!(registered_for_session, 2);
+            .filter_map(|(_, logical_device_id, registered_session, _, _)| {
+                (registered_session == &session_id).then_some(logical_device_id)
+            })
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(registered_devices_for_session.len(), 2);
     }
 
     #[test]

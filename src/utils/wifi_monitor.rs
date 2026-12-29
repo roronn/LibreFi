@@ -425,7 +425,9 @@ fn monitor_loop() {
         let settings = configured_settings();
         let now = db::current_timestamp();
         if lan_interface.is_empty() {
-            eprintln!("Customer Wi-Fi monitor is waiting for live OpenWrt customer-interface configuration");
+            eprintln!(
+                "Customer Wi-Fi monitor is waiting for live OpenWrt customer-interface configuration"
+            );
             thread::sleep(Duration::from_secs(settings.interval_seconds));
             continue;
         }

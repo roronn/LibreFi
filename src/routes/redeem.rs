@@ -217,10 +217,13 @@ pub fn redeem(server: &mut Server) {
                     .get(normalized_mac.as_str())
                     .map_err(|e| e.to_string())?
                     .map(|value| value.value().to_string());
-                if associated_session.as_deref() != Some(session_id.as_str()) {
+                if voucher.max_devices <= 1 {
+                    associated_session.as_deref() == Some(session_id.as_str())
+                } else if associated_session
+                    .as_deref()
+                    .is_some_and(|associated| associated != session_id)
+                {
                     false
-                } else if voucher.max_devices <= 1 {
-                    true
                 } else {
                     let keys = read_txn
                         .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)

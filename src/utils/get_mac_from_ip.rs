@@ -24,7 +24,6 @@ pub fn get_mac_from_ip(target_ip: &str) -> Option<String> {
     None
 }
 
-#[cfg(any(not(windows), test))]
 fn normalize_mac(value: &str) -> Option<String> {
     let mac = value.replace('-', ":").to_ascii_lowercase();
     let groups: Vec<&str> = mac.split(':').collect();

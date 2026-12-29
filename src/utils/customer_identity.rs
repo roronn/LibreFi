@@ -599,7 +599,30 @@ pub fn complete_customer_challenge(
                 .map(|value| value.value().to_string())
         };
 
-        if existing_json.is_none() {
+        let matching_logical_device_id = if existing_json.is_none() {
+            let mapped_key_hash = {
+                let mappings = write_txn
+                    .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                    .map_err(|error| error.to_string())?;
+                mappings
+                    .get(token_hash.as_str())
+                    .map_err(|error| error.to_string())?
+                    .map(|value| value.value().to_string())
+            };
+            let current_mac = current_client_mac(client_ip);
+            mapped_key_hash.and_then(|mapped_key_hash| {
+                let encoded = keys.get(mapped_key_hash.as_str()).ok().flatten()?;
+                let record = serde_json::from_str::<CustomerDeviceKey>(encoded.value()).ok()?;
+                (record.session_id == challenge.session_id
+                    && record.revoked_at.is_none()
+                    && current_mac.as_deref().is_some_and(|mac| record.last_mac.as_deref() == Some(mac)))
+                    .then(|| logical_device_identity(&record))
+            })
+        } else {
+            None
+        };
+
+        if existing_json.is_none() && matching_logical_device_id.is_none() {
             let registered_ids = keys
                 .iter()
                 .map_err(|error| error.to_string())?
@@ -652,7 +675,7 @@ pub fn complete_customer_challenge(
                     .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
                     .map(|ip| ip.to_string()),
                 last_mac: current_client_mac(client_ip),
-                logical_device_id: Some(generate_secure_id()?),
+                logical_device_id: matching_logical_device_id.or(Some(generate_secure_id()?)),
             };
             let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
             keys.insert(key_hash.as_str(), record_json.as_str())

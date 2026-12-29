@@ -22,31 +22,32 @@ When a customer redeems a new retail voucher, that voucher becomes the session's
 
 If a later coin payment is accepted after a retail voucher redemption, LibreFi issues a new seven-character coin recovery code and makes that the current credential.
 
-## Recovery eligibility and seven-minute grace period
+## Shared countdown and seven-minute auto-pause
 
-The seven-minute Wi-Fi disconnect grace period serves two purposes: it limits how much credit is consumed while disconnected, and it prevents immediate recovery during a brief interruption.
+The voucher countdown is shared by every phone registered to that voucher. The seven-minute Wi-Fi grace period starts only when **all registered phones are disconnected**.
 
-1. Recovery remains pending during the first seven minutes after disconnection.
-2. During those seven minutes, the session countdown continues.
-3. At seven minutes after disconnection, the countdown stops consuming credit.
-4. Recovery becomes eligible after the full seven-minute grace period, provided the session still has remaining credit and has not expired.
-5. If the session runs out of credit during the first seven minutes, recovery is rejected because the session has expired.
-6. When recovery succeeds, LibreFi reconnects the existing session, clears the previous disconnect timestamp, and resumes the countdown.
-7. A later disconnection starts a new seven-minute credit-accounting and recovery-grace period.
+1. If at least one registered phone remains connected, the shared countdown continues and the seven-minute timer does not start.
+2. One phone disconnecting does not pause the voucher or affect another connected phone.
+3. When the last connected phone disconnects, the seven-minute grace period starts. The shared countdown continues consuming time during this period.
+4. If any registered phone reconnects during the grace period, the shared session continues and the disconnect timer is cleared.
+5. If every registered phone remains disconnected for the full seven minutes, LibreFi automatically pauses the shared session. The remaining voucher time is preserved from that point.
+6. A registered phone may reconnect after the automatic pause. The session resumes with its existing remaining time; reconnection does not add credit or consume another device slot.
+7. A later time when all registered phones disconnect starts a new seven-minute grace period.
 
-For example, if a customer disconnects with 30 minutes remaining and recovers after the seven-minute grace period, 23 minutes remain. If the customer disconnects with less than seven minutes remaining, the session may expire before recovery becomes eligible.
+For example, if Phone A disconnects while Phone B remains connected, the countdown continues because Phone B is still using the Wi-Fi. If Phone B later disconnects too, the seven-minute timer starts. If neither phone reconnects during those seven minutes, the shared session pauses and preserves the remaining balance.
 
 Recovery restores only the session's actual remaining credit. It never adds new credit or restores time already consumed.
 
 ## Device identity and recovery
 
-- A registered browser token or Ed25519 key continues to identify its existing logical device, even if the observed MAC address changes.
-- Multiple browser keys may belong to one logical device when the gateway observes the same registered MAC and the customer presents that session's original current used voucher.
-- If browser storage is cleared but the MAC address is unchanged, the original used voucher can recover the existing logical device after the seven-minute grace period. This does not consume another device slot.
-- If browser storage is cleared and the MAC address has also changed, LibreFi cannot prove that the browser belongs to the previously registered device. Recovery of that existing device slot is unsupported; the system must not bypass the device limit or transfer the slot.
-- A browser in that situation may join only as a new logical device if the voucher is a multi-device voucher with an unused slot. That consumes a separate slot; it does not recover or take over the original device's slot.
-- A different physical device may likewise join only when the voucher's configured device limit has an available slot. It receives a separate logical device identity.
-- MAC recognition alone never authorizes a session. The original used voucher is also required for MAC-based recovery.
+- A registered browser token, Ed25519 identity key, or unique registered MAC match can identify its existing logical device. Any one valid match is sufficient.
+- MAC matching is accepted only when it resolves to one unambiguous registered logical device. An ambiguous MAC must fail safely.
+- A registered device can reconnect before or after the shared seven-minute auto-pause. The grace period is not a deadline or waiting period for device authentication.
+- Reconnecting a previously registered device does not add credit, consume another device slot, or transfer its identity to another phone.
+- A phone whose MAC address changes can still reconnect through its browser token or Ed25519 identity key.
+- If browser storage is cleared but the MAC address remains unchanged, the unique registered MAC can recognize the same device and restore its existing session.
+- If browser storage is cleared and the MAC address has also changed, LibreFi cannot prove that the browser belongs to the previously registered device. That device cannot be recovered unless its registered identity key is still available.
+- A different physical device may join only when the voucher's configured device limit has an available slot. It receives a separate logical device identity.
 
 ## Repeated recovery and credential replacement
 

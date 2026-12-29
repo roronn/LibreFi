@@ -200,10 +200,12 @@ fn setup_captive_portal_inner(
     // configured on a non-standard port (for example 5353), redirect client
     // DNS requests arriving on the management interface to that listener.
     if portal_dns_port != 53 {
-        let management_device = resolve_optional_interface_device("lan")
-            .ok_or_else(|| "Management LAN interface could not be resolved for DNS redirection".to_string())?;
-        let management_ip = resolve_optional_interface_ipv4("lan")
-            .ok_or_else(|| "Management LAN IPv4 address could not be resolved for DNS redirection".to_string())?;
+        let management_device = resolve_optional_interface_device("lan").ok_or_else(|| {
+            "Management LAN interface could not be resolved for DNS redirection".to_string()
+        })?;
+        let management_ip = resolve_optional_interface_ipv4("lan").ok_or_else(|| {
+            "Management LAN IPv4 address could not be resolved for DNS redirection".to_string()
+        })?;
         for command in management_dns_redirect_commands(
             &management_device,
             &management_ip,

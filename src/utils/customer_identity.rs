@@ -28,6 +28,9 @@ struct CustomerDeviceKey {
     last_ip: Option<String>,
     #[serde(default)]
     last_mac: Option<String>,
+    // Legacy keys without this field remain distinct by falling back to key_hash.
+    #[serde(default)]
+    logical_device_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -380,18 +383,44 @@ pub fn issue_customer_challenge(
         // that was registered when its session was first established. It must
         // never enroll a new key through the voucher-join path.
         if voucher.max_devices <= 1 {
-            let keys = write_txn
-                .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
-                .map_err(|e| e.to_string())?;
-            let record_json = keys
-                .get(key_hash.as_str())
-                .map_err(|e| e.to_string())?
-                .map(|value| value.value().to_string())
-                .ok_or_else(|| "Original customer device identity is not registered".to_string())?;
-            drop(keys);
-            let record: CustomerDeviceKey =
-                serde_json::from_str(&record_json).map_err(|e| e.to_string())?;
-            if record.session_id != session_id || record.revoked_at.is_some() {
+            let existing_key_is_valid = {
+                let keys = write_txn
+                    .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                    .map_err(|e| e.to_string())?;
+                let record_json = keys
+                    .get(key_hash.as_str())
+                    .map_err(|e| e.to_string())?
+                    .map(|value| value.value().to_string());
+                match record_json {
+                    Some(encoded) => {
+                        let record: CustomerDeviceKey =
+                            serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
+                        record.session_id == session_id && record.revoked_at.is_none()
+                    }
+                    None => false,
+                }
+            };
+            let matching_mac_is_registered = if let Some(mac) = current_client_mac(client_ip) {
+                let keys = write_txn
+                    .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                    .map_err(|e| e.to_string())?;
+                keys.iter()
+                    .map_err(|e| e.to_string())?
+                    .any(|entry| {
+                        entry.ok().is_some_and(|(_, value)| {
+                            serde_json::from_str::<CustomerDeviceKey>(value.value())
+                                .ok()
+                                .is_some_and(|record| {
+                                    record.session_id == session_id
+                                        && record.revoked_at.is_none()
+                                        && record.last_mac.as_deref() == Some(mac.as_str())
+                                })
+                        })
+                    })
+            } else {
+                false
+            };
+            if !existing_key_is_valid && !matching_mac_is_registered {
                 return Err("Original customer device identity could not be verified".to_string());
             }
         }
@@ -564,26 +593,20 @@ pub fn complete_customer_challenge(
         };
 
         if existing_json.is_none() {
-            let registered_count = keys
+            let registered_ids = keys
                 .iter()
                 .map_err(|error| error.to_string())?
-                .map(|entry| {
-                    let (_, value) = entry.map_err(|error| error.to_string())?;
-                    let record: CustomerDeviceKey =
-                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                    Ok(
-                        if record.session_id == challenge.session_id && record.revoked_at.is_none()
-                        {
-                            1usize
-                        } else {
-                            0usize
-                        },
-                    )
+                .filter_map(|entry| {
+                    let (_, value) = entry.ok()?;
+                    let record: CustomerDeviceKey = serde_json::from_str(value.value()).ok()?;
+                    if record.session_id == challenge.session_id && record.revoked_at.is_none() {
+                        Some(record.logical_device_id.unwrap_or(record.key_hash))
+                    } else {
+                        None
+                    }
                 })
-                .collect::<Result<Vec<_>, String>>()?
-                .into_iter()
-                .sum::<usize>();
-            if registered_count as u64 >= max_devices {
+                .collect::<std::collections::HashSet<_>>();
+            if registered_ids.len() as u64 >= max_devices {
                 drop(keys);
                 write_txn.commit().map_err(|error| error.to_string())?;
                 return Err("This voucher has reached its device limit".to_string());
@@ -618,6 +641,7 @@ pub fn complete_customer_challenge(
                     .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
                     .map(|ip| ip.to_string()),
                 last_mac: current_client_mac(client_ip),
+                logical_device_id: Some(generate_secure_id()?),
             };
             let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
             keys.insert(key_hash.as_str(), record_json.as_str())
@@ -701,7 +725,29 @@ pub fn complete_customer_challenge(
                 .map_err(|e| e.to_string())?
                 .map(|v| v.value().to_string())
         };
-        if voucher.max_devices <= 1 && existing_json.is_none() {
+        let matching_logical_device_id = if existing_json.is_none() {
+            if let Some(mac) = current_client_mac(client_ip) {
+                let keys = write_txn
+                    .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                    .map_err(|e| e.to_string())?;
+                keys.iter()
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|entry| {
+                        let (_, value) = entry.ok()?;
+                        let record: CustomerDeviceKey = serde_json::from_str(value.value()).ok()?;
+                        (record.session_id == challenge.session_id
+                            && record.revoked_at.is_none()
+                            && record.last_mac.as_deref() == Some(mac.as_str()))
+                            .then(|| record.logical_device_id.unwrap_or(record.key_hash))
+                    })
+                    .next()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if voucher.max_devices <= 1 && existing_json.is_none() && matching_logical_device_id.is_none() {
             write_txn.commit().map_err(|e| e.to_string())?;
             return Err("Original customer device identity could not be verified".to_string());
         }
@@ -756,7 +802,7 @@ pub fn complete_customer_challenge(
 
         if can_reauthorize_revoked_key
             || can_move_from_provisional_session
-            || existing_record.is_none()
+            || (existing_record.is_none() && matching_logical_device_id.is_none())
         {
             let count = {
                 let keys = write_txn
@@ -768,14 +814,17 @@ pub fn complete_customer_challenge(
                         let (_, value) = entry.map_err(|e| e.to_string())?;
                         let record: CustomerDeviceKey =
                             serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                        Ok(usize::from(
-                            record.session_id == challenge.session_id
-                                && record.revoked_at.is_none(),
-                        ))
+                        Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() {
+                            Some(record.logical_device_id.unwrap_or(record.key_hash))
+                        } else {
+                            None
+                        })
                     })
                     .collect::<Result<Vec<_>, String>>()?
                     .into_iter()
-                    .sum::<usize>()
+                    .flatten()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
             };
             if count as u64 >= voucher.max_devices {
                 write_txn.commit().map_err(|e| e.to_string())?;
@@ -791,6 +840,7 @@ pub fn complete_customer_challenge(
             revoked_at: None,
             last_ip: None,
             last_mac: None,
+            logical_device_id: matching_logical_device_id.clone().or(Some(generate_secure_id()?)),
         });
         if can_reauthorize_revoked_key {
             // Re-enroll a device whose previous customer account was deleted.
@@ -808,6 +858,9 @@ pub fn complete_customer_challenge(
             .map(|ip| ip.to_string())
             .or(record.last_ip);
         record.last_mac = current_client_mac(client_ip).or(record.last_mac);
+        if record.logical_device_id.is_none() {
+            record.logical_device_id = matching_logical_device_id.or(Some(generate_secure_id()?));
+        }
 
         let encoded = serde_json::to_string(&record).map_err(|e| e.to_string())?;
         let mut keys = write_txn
@@ -1527,6 +1580,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.0.2.62".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -1603,6 +1657,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.0.2.63".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -1667,6 +1722,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.0.2.65".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -1732,6 +1788,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.168.1.41".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)

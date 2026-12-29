@@ -120,6 +120,32 @@ fn handle_init(
     };
     let mut resolved_browser_token = supplied_token.map(str::to_string);
 
+    // A MAC match is recognition evidence only. It must never silently
+    // authorize a browser whose token is missing or belongs to another
+    // session. The customer must present the session's current recovery
+    // voucher through /api/redeem before a new browser is linked.
+    if let Some(mac) = device_mac.as_deref() {
+        match find_session_by_mac(mac) {
+            Ok(Some(mac_session_id)) => {
+                let token_session_matches = existing_session_id.as_deref()
+                    == Some(mac_session_id.as_str());
+                if !token_session_matches {
+                    json_error(
+                        409,
+                        "This device requires its original used voucher for recovery.",
+                        res,
+                    );
+                    return;
+                }
+            }
+            Ok(None) => {}
+            Err(_) => {
+                json_error(500, "Could not check the device session", res);
+                return;
+            }
+        }
+    }
+
     // A browser may already have an older, empty session from before
     // cross-browser recognition was enabled. If its own session has no
     // remaining credit, prefer the one active session linked to this MAC.

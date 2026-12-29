@@ -1273,10 +1273,7 @@ pub fn reserve_vendo_for_session(
             let reservations = write_txn
                 .open_table(VENDO_RESERVATIONS_TABLE)
                 .map_err(|e| e.to_string())?;
-            if let Some(value) = reservations
-                .get(vendo_id)
-                .map_err(|e| e.to_string())?
-            {
+            if let Some(value) = reservations.get(vendo_id).map_err(|e| e.to_string())? {
                 let existing: VendoReservation =
                     serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
                 if existing.session_id == session_id {
@@ -1293,7 +1290,7 @@ pub fn reserve_vendo_for_session(
             return Err("Vendo is disabled".to_string());
         }
 
-                {
+        {
             let sessions = write_txn
                 .open_table(SESSIONS_TABLE)
                 .map_err(|e| e.to_string())?;
@@ -5365,7 +5362,6 @@ mod customer_vendo_reservation_eligibility_tests {
         assert!(!customer_session_can_reserve_vendo(&mut expired, now));
     }
 }
-
 
 #[cfg(test)]
 mod recovery_grace_tests {

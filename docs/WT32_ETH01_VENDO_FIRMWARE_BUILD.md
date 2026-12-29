@@ -27,7 +27,7 @@ The script prompts for the Vendo ID and a hidden credential input. It then:
 - Replaces only the two expected credential placeholders in that temporary copy.
 - Installs/updates the Arduino ESP32 platform and the ArduinoJson/WebSockets libraries.
 - Compiles for `esp32:esp32:wt32-eth01`, matching the WT32 CI board target.
-- Deletes the temporary credential-bearing sketch after compilation.
+- Keeps the temporary sketch and Arduino build intermediates in a unique temporary folder, then deletes that folder after compilation.
 
 The original `esp8266.ino` is not modified. Credentials are not sent to GitHub, written to GitHub Actions secrets, or printed by the script.
 

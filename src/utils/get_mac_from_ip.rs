@@ -29,9 +29,9 @@ fn normalize_mac(value: &str) -> Option<String> {
     let mac = value.replace('-', ":").to_ascii_lowercase();
     let groups: Vec<&str> = mac.split(':').collect();
     if groups.len() != 6
-        || !groups.iter().all(|group| {
-            group.len() == 2 && group.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+        || !groups
+            .iter()
+            .all(|group| group.len() == 2 && group.bytes().all(|byte| byte.is_ascii_hexdigit()))
         || mac == "00:00:00:00:00:00"
         || (u8::from_str_radix(groups[0], 16).ok()? & 1) != 0
     {
@@ -99,7 +99,8 @@ mod tests {
 
     #[test]
     fn dhcp_lease_fallback_resolves_the_matching_active_client() {
-        let leases = "1798551892 36:8a:7b:25:b1:1d 10.0.0.222 TECNO-SPARK-Go-2024 01:36:8a:7b:25:b1:1d\n";
+        let leases =
+            "1798551892 36:8a:7b:25:b1:1d 10.0.0.222 TECNO-SPARK-Go-2024 01:36:8a:7b:25:b1:1d\n";
         assert_eq!(
             mac_from_dhcp_leases(leases, "10.0.0.222", 1798551000),
             Some("36:8a:7b:25:b1:1d".to_string())

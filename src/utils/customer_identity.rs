@@ -1307,7 +1307,7 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
                     continue;
                 }
 
-                let Some(mac) = record.last_mac else {
+                let Some(mac) = record.last_mac.as_deref() else {
                     continue;
                 };
                 let normalized = mac.trim().replace('-', ":").to_ascii_lowercase();

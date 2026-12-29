@@ -3544,14 +3544,6 @@ pub fn redeem_voucher_for_customer_session(
     };
 
     if voucher.used {
-        // Multi-device vouchers are recovered through their registered Ed25519
-        // device keys. Do not let the legacy MAC recovery path revoke every key.
-        if voucher.max_devices > 1 {
-            return Err(
-                "Reconnect using a registered device identity for this multi-device voucher"
-                    .to_string(),
-            );
-        }
         if voucher.voucher_reference.is_none() {
             voucher.voucher_reference = Some(format!("VCHREF-{}", &generate_secure_id()?[..16]));
         }
@@ -3581,7 +3573,18 @@ pub fn redeem_voucher_for_customer_session(
                     .map(|value| value.value().to_string())
             };
             match token_session.as_deref() {
-                Some(associated) if associated == session_id => Some(token.to_string()),
+                Some(associated) if associated == session_id => {
+                    if voucher.max_devices > 1
+                        && crate::utils::customer_identity::registered_device_key_for_browser_token_in_transaction(
+                            &write_txn,
+                            &session_id,
+                            token,
+                        )?.is_none()
+                    {
+                        return Err("Reconnect using a registered device identity for this multi-device voucher".to_string());
+                    }
+                    Some(token.to_string())
+                },
                 Some(_) => {
                     return Err(
                         "Voucher recovery is only available from the originally registered device"
@@ -3614,6 +3617,19 @@ pub fn redeem_voucher_for_customer_session(
                 );
             }
 
+            let registered_key_hash =
+                crate::utils::customer_identity::registered_device_key_for_mac_in_transaction(
+                    &write_txn,
+                    &session_id,
+                    &normalized_mac,
+                )?;
+            if voucher.max_devices > 1 && registered_key_hash.is_none() {
+                return Err(
+                    "Voucher recovery is only available from a registered device identity"
+                        .to_string(),
+                );
+            }
+
             let token = generate_browser_token()?;
             let token_hash = hash_recovery_token(&token);
             {
@@ -3622,6 +3638,14 @@ pub fn redeem_voucher_for_customer_session(
                     .map_err(|error| error.to_string())?;
                 tokens
                     .insert(token_hash.as_str(), session_id.as_str())
+                    .map_err(|error| error.to_string())?;
+            }
+            if let Some(key_hash) = registered_key_hash {
+                let mut mappings = write_txn
+                    .open_table(crate::utils::customer_identity::CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                    .map_err(|error| error.to_string())?;
+                mappings
+                    .insert(token_hash.as_str(), key_hash.as_str())
                     .map_err(|error| error.to_string())?;
             }
             Some(token)

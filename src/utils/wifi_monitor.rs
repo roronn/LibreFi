@@ -25,6 +25,8 @@ static DEVICE_DISCONNECTED_AT: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static CUSTOMER_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static CUSTOMER_DEVICE_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WifiDetectionSettings {
@@ -113,6 +115,10 @@ pub fn record_customer_activity(session_id: &str) {
 /// Marks only the cryptographically or token-authenticated logical device as
 /// active. This does not mark the other phones sharing the voucher as active.
 pub fn record_device_activity(session_id: &str, logical_device_id: &str) {
+    let now = db::current_timestamp();
+    if let Ok(mut activity) = CUSTOMER_DEVICE_REQUEST_ACTIVITY.lock() {
+        activity.insert(format!("{session_id}:{logical_device_id}"), now);
+    }
     if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
         active
             .entry(session_id.to_string())
@@ -218,6 +224,16 @@ fn publish_active_devices(
         .lock()
         .map(|disconnected| disconnected.clone())
         .unwrap_or_default();
+    let mut authenticated_activity = CUSTOMER_DEVICE_REQUEST_ACTIVITY
+        .lock()
+        .map(|activity| activity.clone())
+        .unwrap_or_default();
+    authenticated_activity.retain(|_, timestamp| {
+        !inactivity_timeout_elapsed(*timestamp, now, timeout_seconds)
+    });
+    if let Ok(mut activity) = CUSTOMER_DEVICE_REQUEST_ACTIVITY.lock() {
+        *activity = authenticated_activity.clone();
+    }
     let mut active_by_session = HashMap::<String, HashSet<String>>::new();
     let mut disconnected_by_device = HashMap::<String, u64>::new();
 
@@ -225,7 +241,12 @@ fn publish_active_devices(
         let Some(logical_device_id) = client.logical_device_id.as_ref() else {
             continue;
         };
-        let last = last_activity_at.get(counter_key).copied().unwrap_or(now);
+        let request_key = format!("{}:{}", client.session_id, logical_device_id);
+        let last = last_activity_at
+            .get(counter_key)
+            .copied()
+            .unwrap_or(now)
+            .max(authenticated_activity.get(&request_key).copied().unwrap_or(0));
         if !inactivity_timeout_elapsed(last, now, timeout_seconds) {
             active_by_session
                 .entry(client.session_id.clone())

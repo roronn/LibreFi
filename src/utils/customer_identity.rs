@@ -1071,18 +1071,65 @@ pub fn registered_device_key_for_mac_in_transaction(
     let keys = write_txn
         .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
         .map_err(|error| error.to_string())?;
+    let mut match_for_device: Option<(String, String)> = None;
     for entry in keys.iter().map_err(|error| error.to_string())? {
         let (key, value) = entry.map_err(|error| error.to_string())?;
         let record: CustomerDeviceKey =
             serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-        if record.session_id == session_id
-            && record.revoked_at.is_none()
-            && record.last_mac.as_deref() == Some(normalized_mac.as_str())
+        if record.session_id != session_id
+            || record.revoked_at.is_some()
+            || record.last_mac.as_deref() != Some(normalized_mac.as_str())
         {
-            return Ok(Some(key.value().to_string()));
+            continue;
+        }
+
+        let logical_id = logical_device_identity(&record);
+        match match_for_device.as_ref() {
+            Some((_, existing_logical_id)) if existing_logical_id != &logical_id => {
+                // A MAC shared by multiple logical devices is ambiguous. Never
+                // choose whichever database row happens to be iterated first.
+                return Ok(None);
+            }
+            Some(_) => {}
+            None => match_for_device = Some((key.value().to_string(), logical_id)),
         }
     }
-    Ok(None)
+    Ok(match_for_device.map(|(key_hash, _)| key_hash))
+}
+
+/// Resolve a MAC to one unambiguous logical device for a session. MAC remains
+/// recognition evidence only; callers must also verify the original used voucher.
+pub fn logical_device_identity_for_mac_in_read_transaction(
+    read_txn: &redb::ReadTransaction,
+    session_id: &str,
+    mac: &str,
+) -> Result<Option<String>, String> {
+    let normalized_mac = mac.trim().to_ascii_lowercase();
+    let keys = read_txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+    let mut match_for_device: Option<String> = None;
+    for entry in keys.iter().map_err(|error| error.to_string())? {
+        let (_, value) = entry.map_err(|error| error.to_string())?;
+        let record: CustomerDeviceKey =
+            serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        if record.session_id != session_id
+            || record.revoked_at.is_some()
+            || record.last_mac.as_deref() != Some(normalized_mac.as_str())
+        {
+            continue;
+        }
+
+        let logical_id = logical_device_identity(&record);
+        match match_for_device.as_ref() {
+            Some(existing_logical_id) if existing_logical_id != &logical_id => {
+                return Ok(None);
+            }
+            Some(_) => {}
+            None => match_for_device = Some(logical_id),
+        }
+    }
+    Ok(match_for_device)
 }
 
 pub fn customer_device_key_for_browser_token(
@@ -1400,6 +1447,75 @@ mod tests {
             logical_device_id: Some("physical-device-one".to_string()),
         };
         assert_eq!(logical_device_identity(&first), logical_device_identity(&second));
+    }
+
+    #[test]
+    fn mac_lookup_rejects_ambiguous_logical_devices() {
+        use crate::utils::db::init_test_db_once;
+
+        init_test_db_once();
+        let session_id = generate_secure_id().unwrap();
+        let mac = "02:00:00:00:ab:cd";
+        let first = CustomerDeviceKey {
+            key_hash: generate_secure_id().unwrap(),
+            session_id: session_id.clone(),
+            public_key: "public-one".to_string(),
+            created_at: 1,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: Some(mac.to_string()),
+            logical_device_id: Some("logical-one".to_string()),
+        };
+        let second = CustomerDeviceKey {
+            key_hash: generate_secure_id().unwrap(),
+            session_id: session_id.clone(),
+            public_key: "public-two".to_string(),
+            created_at: 2,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: Some(mac.to_string()),
+            logical_device_id: Some("logical-one".to_string()),
+        };
+        {
+            let txn = get_db().begin_write().unwrap();
+            let mut keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            keys.insert(first.key_hash.as_str(), serde_json::to_string(&first).unwrap().as_str()).unwrap();
+            keys.insert(second.key_hash.as_str(), serde_json::to_string(&second).unwrap().as_str()).unwrap();
+            drop(keys);
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_write().unwrap();
+            let resolved = registered_device_key_for_mac_in_transaction(&txn, &session_id, mac).unwrap();
+            assert!(resolved.is_some());
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_write().unwrap();
+            let third = CustomerDeviceKey {
+                key_hash: generate_secure_id().unwrap(),
+                session_id: session_id.clone(),
+                public_key: "public-three".to_string(),
+                created_at: 3,
+                revoked_at: None,
+                last_ip: None,
+                last_mac: Some(mac.to_string()),
+                logical_device_id: Some("logical-two".to_string()),
+            };
+            let mut keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            keys.insert(third.key_hash.as_str(), serde_json::to_string(&third).unwrap().as_str()).unwrap();
+            drop(keys);
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_write().unwrap();
+            assert!(registered_device_key_for_mac_in_transaction(&txn, &session_id, mac).unwrap().is_none());
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_read().unwrap();
+            assert!(logical_device_identity_for_mac_in_read_transaction(&txn, &session_id, mac).unwrap().is_none());
+        }
     }
 
     #[test]

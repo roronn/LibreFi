@@ -1657,7 +1657,10 @@ mod tests {
         );
         create_session_without_device(&session_id, &session, &browser_token).unwrap();
 
-        let signing_key = SigningKey::from_bytes(&[13u8; 32]);
+        // Use a fresh key so this shared test database cannot collide with
+        // another identity test that registers a deterministic public key.
+        let signing_key_bytes = decode_hex::<32>(&generate_secure_id().unwrap()).unwrap();
+        let signing_key = SigningKey::from_bytes(&signing_key_bytes);
         let public_key = encode_hex(signing_key.verifying_key().as_bytes());
 
         let (register_id, register_challenge, _) =

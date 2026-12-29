@@ -1,6 +1,6 @@
 # LibreFi Multi-ISP Load Balancing Design
 
-**Status: approved design direction; implementation not yet complete.**
+**Status: implemented on `multivendo_monitoring`; hardware/VLAN validation remains deployment-dependent.**
 
 LibreFi Admin will manage multiple ISP uplinks and apply the resulting configuration to OpenWrt. OpenWrt remains responsible for routing, connection tracking, health checks, NAT, load balancing, and failover. LibreFi is the management interface and configuration generator.
 
@@ -87,18 +87,18 @@ Add **Admin → Network → Multi-ISP** with:
 
 For equal default weights, all enabled ISPs start with the same weight. For three ISPs, for example, weights 20/20/20 normalize to 33.33% each. The user does not need to manually make weights total 100.
 
-## 6. Current LibreFi implementation gap
+## 6. Current LibreFi implementation
 
-The current `multivendo_monitoring` branch stores one `wan_iface` in `NetworkConfig`, detects a single WAN, and passes one WAN interface to captive-portal setup. Multi-ISP requires coordinated changes to:
+The `multivendo_monitoring` branch now includes:
 
-- Persisted network configuration and validation.
-- OpenWrt interface/VLAN configuration and firewall/NAT handling.
-- mwan3 installation/availability checks and generated UCI configuration.
-- Apply/rollback and runtime status reporting.
-- Admin API and React Admin UI.
-- Tests for normalization, validation, generated configuration, and failure handling.
+- Admin API and React settings for up to five ISP entries, weights, and backup-only paths.
+- Saved configuration validation and normalized connection shares.
+- Official OpenWrt 25.12 `mwan3` package installation through the Admin workflow.
+- Generated `/etc/config/mwan3` configuration, backup, apply, runtime status, and rollback on failure.
+- Validation that every enabled ISP interface exists and belongs to the WAN firewall zone, not the LAN zone.
+- Tests for weight normalization, configuration validation, generated configuration, and WAN-zone selection.
 
-The existing QoS setup must remain intact. Multi-WAN configuration must not overwrite or bypass LibreFi's existing QoS rules.
+LibreFi manages mwan3 configuration and service state; OpenWrt remains responsible for WAN VLANs, firewall zones, forwarding, masquerading, tracking, and routing. The existing QoS rules remain separate and must continue to apply only to the configured customer interface.
 
 ## 7. Hardware topology dependency
 

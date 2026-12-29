@@ -1,5 +1,6 @@
 use crate::utils::multi_wan::{MultiWanConfig, validate_multi_wan_config};
 use crate::utils::mwan3_config::render_mwan3_config;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -29,7 +30,44 @@ fn command_succeeded(program: &str, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+fn interface_in_wan_firewall_zone(firewall_config: &str, interface: &str) -> bool {
+    let mut zones = HashMap::<String, (Option<String>, Vec<String>)>::new();
+    for line in firewall_config.lines() {
+        let Some(entry) = line.trim().strip_prefix("firewall.") else {
+            continue;
+        };
+        let Some((section, setting)) = entry.split_once('.') else {
+            continue;
+        };
+        let Some((field, _)) = setting.split_once('=') else {
+            continue;
+        };
+        let Some((_, raw_value)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let value = raw_value
+            .trim()
+            .trim_matches(|character| character == '\'' || character == '"');
+        let zone = zones.entry(section.to_string()).or_default();
+        match field {
+            "name" => zone.0 = Some(value.to_string()),
+            "network" => zone.1.extend(value.split_whitespace().map(str::to_string)),
+            _ => {}
+        }
+    }
+
+    let in_wan_zone = zones.values().any(|(name, networks)| {
+        name.as_deref() == Some("wan") && networks.iter().any(|network| network == interface)
+    });
+    let in_lan_zone = zones.values().any(|(name, networks)| {
+        name.as_deref() == Some("lan") && networks.iter().any(|network| network == interface)
+    });
+    in_wan_zone && !in_lan_zone
+}
+
 fn verify_openwrt_interfaces(config: &MultiWanConfig) -> Result<(), String> {
+    let firewall_config = command_succeeded("/sbin/uci", &["-q", "show", "firewall"])
+        .map_err(|error| format!("Could not inspect OpenWrt firewall zones: {error}"))?;
     for isp in config.isps.iter().filter(|isp| isp.enabled) {
         let key = format!("network.{}", isp.interface);
         let output = Command::new("/sbin/uci")
@@ -44,6 +82,12 @@ fn verify_openwrt_interfaces(config: &MultiWanConfig) -> Result<(), String> {
         if !output.status.success() {
             return Err(format!(
                 "OpenWrt logical interface '{}' does not exist. Configure it under Network → Interfaces before applying Multi-ISP.",
+                isp.interface
+            ));
+        }
+        if !interface_in_wan_firewall_zone(&firewall_config, &isp.interface) {
+            return Err(format!(
+                "OpenWrt logical interface '{}' must belong to the WAN firewall zone and must not also belong to the LAN zone before applying Multi-ISP.",
                 isp.interface
             ));
         }
@@ -199,4 +243,43 @@ pub fn apply_multi_wan_config(config: &MultiWanConfig) -> Result<Mwan3ApplyResul
 #[cfg(windows)]
 pub fn apply_multi_wan_config(_config: &MultiWanConfig) -> Result<Mwan3ApplyResult, String> {
     Err("Applying mwan3 routing is available only when LibreFi is running on OpenWrt.".to_string())
+}
+
+#[cfg(test)]
+mod wan_firewall_zone_tests {
+    use super::interface_in_wan_firewall_zone;
+
+    const FIREWALL: &str = r#"
+firewall.@zone[0].name='lan'
+firewall.@zone[0].network='lan lan30'
+firewall.@zone[1].name='wan'
+firewall.@zone[1].network='wan wan2 wan6'
+"#;
+
+    #[test]
+    fn accepts_only_interfaces_assigned_to_wan_zone() {
+        assert!(interface_in_wan_firewall_zone(FIREWALL, "wan"));
+        assert!(interface_in_wan_firewall_zone(FIREWALL, "wan2"));
+        assert!(!interface_in_wan_firewall_zone(FIREWALL, "lan"));
+        assert!(!interface_in_wan_firewall_zone(FIREWALL, "lan30"));
+        assert!(!interface_in_wan_firewall_zone(FIREWALL, "loopback"));
+    }
+
+    #[test]
+    fn accepts_multiple_uci_list_entries_for_the_wan_zone() {
+        let firewall = r#"
+firewall.@zone[1].name='wan'
+firewall.@zone[1].network='wan'
+firewall.@zone[1].network='wan2'
+"#;
+        assert!(interface_in_wan_firewall_zone(firewall, "wan"));
+        assert!(interface_in_wan_firewall_zone(firewall, "wan2"));
+    }
+
+    #[test]
+    fn rejects_interfaces_assigned_to_both_lan_and_wan_zones() {
+        let overlapping =
+            format!("{FIREWALL}\nfirewall.@zone[2].name='lan'\nfirewall.@zone[2].network='wan2'\n");
+        assert!(!interface_in_wan_firewall_zone(&overlapping, "wan2"));
+    }
 }

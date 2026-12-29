@@ -185,12 +185,14 @@ LibreFi serves the customer portal and Admin panel on TCP port 80. The provision
 
 If using two ISPs:
 
-1. Install the OpenWrt `mwan3` package and its required dependencies.
-2. Configure the `wan` and `wan2` interfaces, tracking targets, policies, rules, weights, and failback behavior manually in OpenWrt.
-3. Include both WAN interfaces in the WAN firewall zone with masquerading enabled.
-4. Enable and start mwan3 in OpenWrt.
+1. Configure the `wan` and `wan2` logical interfaces in OpenWrt, including their physical devices, VLANs, and upstream protocols.
+2. Include both WAN interfaces in the WAN firewall zone with masquerading enabled.
+3. In Admin → Settings → Multi-ISP, install the official mwan3 package if it is not already installed.
+4. Add the ISP entries, choose the corresponding logical interfaces, set weights/backup roles, and click **Apply**.
 
-Admin → Settings → Multi-ISP Reference Settings stores interface names and reference weights for LibreFi's runtime interface selection. It does **not** write `/etc/config/mwan3` or apply routing. The Multi-ISP Routing Status card is read-only.
+Admin → Settings → Multi-ISP manages the saved ISP profile and applies it through OpenWrt's `mwan3` service. When you click **Apply**, LibreFi backs up the existing `/etc/config/mwan3`, generates the new configuration, validates the selected interfaces, restarts mwan3, and restores the previous configuration if applying fails. The **Routing Status** card reports the installed service and active routing state.
+
+LibreFi does not create WAN VLANs, firewall zones, forwarding rules, or WAN masquerading. Configure each ISP's logical interface in OpenWrt first and include it in the WAN firewall zone with masquerading enabled. LibreFi rejects selected interfaces that are missing or are not assigned exclusively to the WAN zone.
 
 ## 4. Install LibreFi
 
@@ -243,7 +245,7 @@ LibreFi creates its database automatically at:
 4. Open Admin → Settings → Installation Network. The page reads the customer interface, gateway, netmask, DHCP pool, DNS listener port, upstream resolvers, management IP/netmask, and LuCI address directly from OpenWrt. These values are read-only. The management subnet is detected from the active OpenWrt `lan` interface; the customer subnet is detected from `lan30`.
 5. To change them, use LuCI → Network → Interfaces to edit `lan30`, and Network → DHCP and DNS to edit the customer DHCP pool, advertised DNS address, dnsmasq listener port, upstream resolvers, and captive-portal hostname address overrides. If changing the customer subnet or DNS port, also update the matching customer-zone DNS allow rule under Network → Firewall. Apply the changes in LuCI.
 6. Return to Installation Network and select **Refresh**. LibreFi reads the updated OpenWrt values and synchronizes its own captive-portal runtime nftables rules. The refresh does not edit OpenWrt configuration.
-7. In Admin → Settings → Multi-ISP Reference Settings, record `wan` and `wan2` if both are used. Configure the actual routing separately in OpenWrt.
+7. In Admin → Settings → Multi-ISP, configure the WAN interfaces and weights, then click **Apply**. Confirm the Routing Status card reports active mwan3 rules.
 8. In Admin → Vendos, enter each controller's MAC address and reference IP. Create the matching static DHCP reservation manually in OpenWrt.
 
 QoS remains an optional explicit LibreFi feature. Applying QoS writes LibreFi's rate-limit nftables include and reloads the OpenWrt firewall; saved QoS settings are restored when LibreFi starts. Leave all QoS limits at 0 if you do not want LibreFi to manage rate limits. This is separate from VLAN, WAN, DHCP, DNS and mwan3 provisioning.

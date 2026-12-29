@@ -95,27 +95,47 @@ fn login_throttle_state(ip: &str) -> (u32, u64, u64) {
 
 fn record_login_failure(ip: &str) -> u64 {
     let now = now();
-    let (previous, last_failure, blocked_until) = login_throttle_state(ip);
-    let failures = if now.saturating_sub(last_failure) > LOGIN_FAILURE_WINDOW_SECONDS {
-        1
-    } else {
-        previous.saturating_add(1)
-    };
-    let block_seconds = login_block_seconds(failures);
-    let blocked_until = if block_seconds == 0 {
-        blocked_until
-    } else {
-        now.saturating_add(block_seconds)
-    };
     let key = format!("admin_login_fail:{ip}");
+    let mut retry_after = 0;
+
     if let Ok(txn) = get_db().begin_write() {
         if let Ok(mut table) = txn.open_table(CONFIG_TABLE) {
+            let (previous, last_failure, previous_blocked_until) = table
+                .get(key.as_str())
+                .ok()
+                .flatten()
+                .map(|value| {
+                    let parts: Vec<&str> = value.value().splitn(3, ':').collect();
+                    if parts.len() != 3 {
+                        return (0, 0, 0);
+                    }
+                    (
+                        parts[0].parse().unwrap_or(0),
+                        parts[1].parse().unwrap_or(0),
+                        parts[2].parse().unwrap_or(0),
+                    )
+                })
+                .unwrap_or((0, 0, 0));
+
+            let failures = if now.saturating_sub(last_failure) > LOGIN_FAILURE_WINDOW_SECONDS {
+                1
+            } else {
+                previous.saturating_add(1)
+            };
+            let block_seconds = login_block_seconds(failures);
+            let blocked_until = if block_seconds == 0 {
+                previous_blocked_until
+            } else {
+                now.saturating_add(block_seconds)
+            };
             let value = format!("{failures}:{now}:{blocked_until}");
             let _ = table.insert(key.as_str(), value.as_str());
+            retry_after = blocked_until.saturating_sub(now);
         }
         let _ = txn.commit();
     }
-    blocked_until.saturating_sub(now)
+
+    retry_after
 }
 
 fn clear_login_failures(ip: &str) {

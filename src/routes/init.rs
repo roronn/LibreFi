@@ -104,9 +104,8 @@ fn handle_init(
         .next()
         .filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
 
-    // Prefer the browser's own token. MAC recognition alone must never
-    // attach a token-less browser to a credited session; the customer must
-    // present the original used voucher through /api/redeem.
+    // Prefer the browser's own token. If it is unavailable, a unique
+    // server-observed MAC association can recognize the same registered device.
     let mut existing_session_id = if let Some(token) = supplied_token {
         match find_session_by_browser_token(token) {
             Ok(id) => id,
@@ -119,40 +118,6 @@ fn handle_init(
         None
     };
     let mut resolved_browser_token = supplied_token.map(str::to_string);
-
-    // A MAC match is recognition evidence only. It must not silently
-    // authorize a browser that has lost its token while the linked session
-    // still has credit. The current used voucher must be presented through
-    // /api/redeem to recover that session.
-    if let Some(mac) = device_mac.as_deref() {
-        match find_session_by_mac(mac) {
-            Ok(Some(mac_session_id))
-                if existing_session_id.as_deref() != Some(mac_session_id.as_str()) =>
-            {
-                let linked_session = match settle_and_get_session(&mac_session_id, now) {
-                    Ok(Some(session)) => session,
-                    Ok(None) => {
-                        json_error(409, "The linked device session is unavailable", res);
-                        return;
-                    }
-                    Err(_) => {
-                        json_error(500, "Could not check the linked device session", res);
-                        return;
-                    }
-                };
-                // A unique server-observed MAC association is sufficient to
-                // recognize this previously registered device. The seven-minute
-                // grace controls shared-session auto-pause, not device reconnection.
-                let _linked_session_is_valid =
-                    linked_session.remaining_seconds > 0 && linked_session.expired_at.is_none();
-            }
-            Ok(_) => {}
-            Err(_) => {
-                json_error(500, "Could not check the device session", res);
-                return;
-            }
-        }
-    }
 
     // A browser may already have an older, empty session from before
     // cross-browser recognition was enabled. If its own session has no

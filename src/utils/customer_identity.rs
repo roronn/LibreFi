@@ -596,15 +596,19 @@ pub fn complete_customer_challenge(
             let registered_ids = keys
                 .iter()
                 .map_err(|error| error.to_string())?
-                .filter_map(|entry| {
-                    let (_, value) = entry.ok()?;
-                    let record: CustomerDeviceKey = serde_json::from_str(value.value()).ok()?;
-                    if record.session_id == challenge.session_id && record.revoked_at.is_none() {
+                .map(|entry| {
+                    let (_, value) = entry.map_err(|error| error.to_string())?;
+                    let record: CustomerDeviceKey =
+                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                    Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() {
                         Some(record.logical_device_id.unwrap_or(record.key_hash))
                     } else {
                         None
-                    }
+                    })
                 })
+                .collect::<Result<Vec<_>, String>>()?
+                .into_iter()
+                .flatten()
                 .collect::<std::collections::HashSet<_>>();
             if registered_ids.len() as u64 >= max_devices {
                 drop(keys);
@@ -757,6 +761,7 @@ pub fn complete_customer_challenge(
             .map_err(|e| e.to_string())?;
 
         if voucher.max_devices <= 1
+            && matching_logical_device_id.is_none()
             && existing_record.as_ref().is_none_or(|record| {
                 record.session_id != challenge.session_id || record.revoked_at.is_some()
             })

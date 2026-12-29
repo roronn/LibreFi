@@ -133,7 +133,9 @@ This gives customer leases in `10.0.0.100–10.0.0.249` and Vendo leases in `10.
 
 Configure the OpenWrt dnsmasq service to:
 
-- Listen on DNS port **5353** (not port 53) on both the customer and Vendo router addresses.
+- Listen on DNS port **5353** (not port 53) on the management, customer, and Vendo router addresses.
+- Management DHCP advertises `192.168.1.1` as DNS on standard port 53. The provisioning script adds a management-zone firewall DNAT redirect from TCP/UDP 53 to `192.168.1.1:5353`, so management clients can use the advertised DNS address without specifying a custom port.
+- Customer and Vendo DNS requests are redirected by LibreFi's runtime captive-portal rules from port 53 to the detected customer/Vendo gateway address and listener port.
 - Use `1.1.1.1` and `8.8.8.8` as upstream resolvers, or other upstream resolvers configured directly in OpenWrt.
 - Disable reading upstream resolvers from `resolv.conf` if you are specifying upstream servers explicitly.
 - Advertise the appropriate gateway as the DNS server for each DHCP scope.
@@ -239,9 +241,9 @@ LibreFi creates its database automatically at:
 
 ## 5. First login and LibreFi settings
 
-1. Connect a test phone or laptop to an AP on VLAN 30.
-2. Open `http://10.0.0.1/admin`.
-3. On first login, create the Admin password. It must be 12–128 characters.
+1. Connect the Admin laptop to the management network on VLAN 1 (for the documented layout, `192.168.1.0/24`).
+2. Open `http://192.168.1.1/admin`. Initial Admin password setup is intentionally restricted to the management subnet or the local console; it cannot be completed from the customer AP network.
+3. Create the Admin password. It must be 12–128 characters. After setup, Admin login is available from the configured management and customer portal subnets, subject to the application and firewall policies.
 4. Open Admin → Settings → Installation Network. The page reads the customer interface, gateway, netmask, DHCP pool, DNS listener port, upstream resolvers, management IP/netmask, and LuCI address directly from OpenWrt. These values are read-only. The management subnet is detected from the active OpenWrt `lan` interface; the customer subnet is detected from `lan30`.
 5. To change them, use LuCI → Network → Interfaces to edit `lan30`, and Network → DHCP and DNS to edit the customer DHCP pool, advertised DNS address, dnsmasq listener port, upstream resolvers, and captive-portal hostname address overrides. If changing the customer subnet or DNS port, also update the matching customer-zone DNS allow rule under Network → Firewall. Apply the changes in LuCI.
 6. Return to Installation Network and select **Refresh**. LibreFi reads the updated OpenWrt values and synchronizes its own captive-portal runtime nftables rules. The refresh does not edit OpenWrt configuration.

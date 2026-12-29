@@ -724,13 +724,21 @@ void processApplicationMessage(const String &plain) {
     lastPaymentSent = millis();
   } else if (strcmp(type, "RESERVATION_DRAINED_ACK") == 0) {
     const char *sessionId = doc["reservation_session_id"] | "";
+    const bool released = doc["released"] | false;
+    const bool alreadyReleased = doc["already_released"] | false;
     if (strcmp(sessionId, deviceState.reservationSessionId) == 0 &&
         !deviceState.pending && deviceState.queuedPulseCount == 0) {
-      memset(deviceState.reservationSessionId, 0, sizeof(deviceState.reservationSessionId));
-      deviceState.reservationClosing = 0;
-      serverReservationKnown = false;
-      if (!saveState()) return;
-      Serial.println("[RESERVATION] Pending payments drained; reservation released.");
+      if (released || alreadyReleased) {
+        memset(deviceState.reservationSessionId, 0, sizeof(deviceState.reservationSessionId));
+        deviceState.reservationClosing = 0;
+        serverReservationKnown = false;
+        if (!saveState()) return;
+        Serial.println("[RESERVATION] Server confirmed reservation release.");
+      } else {
+        // The server still owns this reservation. Keep its identity and retry
+        // the drain request after the normal retry interval.
+        Serial.println("[RESERVATION] Drain not confirmed; retaining reservation and retrying.");
+      }
     }
   }
 }

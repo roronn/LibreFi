@@ -406,7 +406,18 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                         // reservation may already be absent. A stale drain can
                         // never remove a newer reservation because the DB
                         // helper requires the exact vendo/session pair.
-                        Ok(released) => {
+                        Ok(result) => {
+                            let (released, already_released) = match result {
+                                crate::utils::db::VendoReservationDrainResult::Released => {
+                                    (true, false)
+                                }
+                                crate::utils::db::VendoReservationDrainResult::AlreadyReleased => {
+                                    (false, true)
+                                }
+                                crate::utils::db::VendoReservationDrainResult::NotReleased => {
+                                    (false, false)
+                                }
+                            };
                             if send_encrypted_json(
                                 &mut socket,
                                 &session_key,
@@ -414,6 +425,7 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                                     "type": "RESERVATION_DRAINED_ACK",
                                     "reservation_session_id": reservation_session_id,
                                     "released": released,
+                                    "already_released": already_released,
                                 }),
                             )
                             .await
@@ -714,7 +726,7 @@ mod auth_smoke_tests {
                 crate::utils::db::current_timestamp(),
             );
             session.remaining_seconds = 100;
-            session.paused = true;
+            session.last_accounted_at = crate::utils::db::current_timestamp() + 60;
 
             create_session(&session_id, &session, &mac, &token).unwrap();
             devices.push((vendo, credential, session_id));
@@ -942,10 +954,11 @@ mod auth_smoke_tests {
                     assert_eq!(next_result["sequence"], 2);
                     assert_eq!(next_result["credited_seconds"], 60);
 
-                    assert_eq!(
-                        get_session(&session_id).unwrap().unwrap().remaining_seconds,
-                        220,
-                        "The next unique payment should be credited exactly once"
+                    let remaining_after_two_payments =
+                        get_session(&session_id).unwrap().unwrap().remaining_seconds;
+                    assert!(
+                        (180..=220).contains(&remaining_after_two_payments),
+                        "Both unique payments must be credited while allowing the active countdown to continue"
                     );
 
                     let _ = client.close(None);
@@ -1009,7 +1022,7 @@ mod auth_smoke_tests {
                 crate::utils::db::current_timestamp(),
             );
             session.remaining_seconds = 100;
-            session.paused = true;
+            session.last_accounted_at = crate::utils::db::current_timestamp() + 60;
             create_session(&session_id, &session, &mac, &token).unwrap();
             customers.push((session_id, token));
         }
@@ -1425,7 +1438,7 @@ mod auth_smoke_tests {
             current_timestamp(),
         );
         session.remaining_seconds = 100;
-        session.paused = true;
+        session.last_accounted_at = current_timestamp() + 60;
         create_session(
             &session_id,
             &session,

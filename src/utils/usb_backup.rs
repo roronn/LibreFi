@@ -1,10 +1,11 @@
+use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
 use crate::utils::db::{
     ACCESS_POINTS_TABLE, ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, BROWSER_TOKENS_TABLE,
-    CONFIG_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE, RATES_TABLE, SALES_TABLE, SESSIONS_TABLE,
-    SYSTEM_LOGS_TABLE, SYSTEM_TELEMETRY_TABLE, USERS_TABLE, VENDO_COIN_CONFIG_TABLE,
-    VENDO_CREDENTIALS_TABLE, VENDO_PAYMENT_DEDUP_TABLE, VENDO_RESERVATIONS_TABLE,
-    VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE, VENDO_TRANSACTIONS_TABLE, VENDOS_TABLE,
-    VOUCHERS_TABLE, get_db,
+    CONFIG_TABLE, CUSTOMER_BROWSER_DEVICE_KEYS_TABLE, CUSTOMERS_TABLE, DEVICE_SESSIONS_TABLE,
+    RATES_TABLE, SALES_TABLE, SESSIONS_TABLE, SYSTEM_LOGS_TABLE, SYSTEM_TELEMETRY_TABLE,
+    USERS_TABLE, VENDO_COIN_CONFIG_TABLE, VENDO_CREDENTIALS_TABLE, VENDO_PAYMENT_DEDUP_TABLE,
+    VENDO_RESERVATIONS_TABLE, VENDO_SALES_ARCHIVE_TABLE, VENDO_SEQUENCES_TABLE,
+    VENDO_TRANSACTIONS_TABLE, VENDOS_TABLE, VOUCHERS_TABLE, get_db,
 };
 use redb::{Database, ReadOnlyDatabase, ReadableDatabase, ReadableTable};
 use std::{
@@ -237,6 +238,8 @@ fn copy_all_tables(
     copy_table!(source, destination, SESSIONS_TABLE);
     copy_table!(source, destination, DEVICE_SESSIONS_TABLE);
     copy_table!(source, destination, BROWSER_TOKENS_TABLE);
+    copy_table!(source, destination, CUSTOMER_DEVICE_KEYS_TABLE);
+    copy_table!(source, destination, CUSTOMER_BROWSER_DEVICE_KEYS_TABLE);
     copy_table!(source, destination, CUSTOMERS_TABLE);
     copy_table!(source, destination, VENDOS_TABLE);
     copy_table!(source, destination, ACCESS_POINTS_TABLE);
@@ -317,6 +320,8 @@ fn create_backup_with_retention(prune: bool) -> Result<String, String> {
         check!(SESSIONS_TABLE);
         check!(DEVICE_SESSIONS_TABLE);
         check!(BROWSER_TOKENS_TABLE);
+        check!(CUSTOMER_DEVICE_KEYS_TABLE);
+        check!(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE);
         check!(CUSTOMERS_TABLE);
         check!(VENDOS_TABLE);
         check!(ACCESS_POINTS_TABLE);
@@ -434,6 +439,8 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
     validate!(SESSIONS_TABLE);
     validate!(DEVICE_SESSIONS_TABLE);
     validate!(BROWSER_TOKENS_TABLE);
+    validate!(CUSTOMER_DEVICE_KEYS_TABLE);
+    validate!(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE);
     validate!(CUSTOMERS_TABLE);
     validate!(VENDOS_TABLE);
     validate!(ACCESS_POINTS_TABLE);
@@ -457,6 +464,8 @@ pub fn restore_backup(filename: &str) -> Result<(), String> {
         replace_table!(source_txn, write_txn, SESSIONS_TABLE);
         replace_table!(source_txn, write_txn, DEVICE_SESSIONS_TABLE);
         replace_table!(source_txn, write_txn, BROWSER_TOKENS_TABLE);
+        replace_table!(source_txn, write_txn, CUSTOMER_DEVICE_KEYS_TABLE);
+        replace_table!(source_txn, write_txn, CUSTOMER_BROWSER_DEVICE_KEYS_TABLE);
         replace_table!(source_txn, write_txn, CUSTOMERS_TABLE);
         replace_table!(source_txn, write_txn, VENDOS_TABLE);
         replace_table!(source_txn, write_txn, ACCESS_POINTS_TABLE);
@@ -639,6 +648,74 @@ pub fn start_manual_backup() -> Result<(), String> {
     update_status(true, 0, false, "Manual backup started".to_string());
     run_backup_operation(uuid, None);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_all_tables;
+    use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
+    use crate::utils::db::{
+        CUSTOMER_BROWSER_DEVICE_KEYS_TABLE, generate_secure_id, get_db, init_test_db_once,
+    };
+    use redb::{Database, ReadableDatabase, ReadableTable};
+
+    #[test]
+    fn backup_copies_both_customer_device_identity_tables() {
+        init_test_db_once();
+        let device_key = format!("device-key-{}", generate_secure_id().unwrap());
+        let browser_key = format!("browser-key-{}", generate_secure_id().unwrap());
+
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(device_key.as_str(), "registered-device-record")
+                .unwrap();
+            txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(browser_key.as_str(), "browser-device-association")
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        let path = std::env::temp_dir().join(format!(
+            "librefi-identity-backup-{}.redb",
+            generate_secure_id().unwrap()
+        ));
+        let backup = Database::create(&path).unwrap();
+        let source = get_db().begin_read().unwrap();
+        let destination = backup.begin_write().unwrap();
+        copy_all_tables(&source, &destination).unwrap();
+        destination.commit().unwrap();
+        drop(source);
+        drop(backup);
+
+        let restored = Database::open(&path).unwrap();
+        let txn = restored.begin_read().unwrap();
+        let device_keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+        assert_eq!(
+            device_keys
+                .get(device_key.as_str())
+                .unwrap()
+                .unwrap()
+                .value(),
+            "registered-device-record"
+        );
+        let browser_keys = txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE).unwrap();
+        assert_eq!(
+            browser_keys
+                .get(browser_key.as_str())
+                .unwrap()
+                .unwrap()
+                .value(),
+            "browser-device-association"
+        );
+        drop(browser_keys);
+        drop(device_keys);
+        drop(txn);
+        drop(restored);
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 pub fn start_scheduler() {

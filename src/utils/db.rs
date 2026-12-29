@@ -651,6 +651,9 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn
             .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
             .unwrap();
+        let _ = write_txn
+            .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
+            .unwrap();
         let _ = write_txn.open_table(CUSTOMERS_TABLE).unwrap();
 
         // Multi-vendo tables

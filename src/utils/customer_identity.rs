@@ -3,8 +3,9 @@ use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use crate::utils::db::{
-    BROWSER_TOKENS_TABLE, CONFIG_TABLE, SESSIONS_TABLE, VOUCHERS_TABLE, Voucher, current_timestamp,
-    generate_browser_token, generate_secure_id, get_db, hash_recovery_token,
+    BROWSER_TOKENS_TABLE, CONFIG_TABLE, CUSTOMERS_TABLE, Customer, SESSIONS_TABLE,
+    VOUCHERS_TABLE, Voucher, current_timestamp, generate_browser_token, generate_secure_id, get_db,
+    hash_recovery_token,
 };
 
 const CHALLENGE_TTL_SECONDS: u64 = 60;
@@ -70,12 +71,37 @@ fn is_empty_provisional_session(
     // a voucher. A proven device key may move from that placeholder only;
     // any session carrying customer identity, voucher history, or credit
     // remains protected from cross-session reassignment.
-    Ok(session.name.trim().is_empty()
+    // Session creation assigns a customer record even to a brand-new,
+    // empty /api/init placeholder. Accept that generated association only
+    // while it still points back to this same provisional session.
+    let customer_association_is_valid = if let Some(customer_id) = session.customer_id.as_deref() {
+        let customers = write_txn
+            .open_table(CUSTOMERS_TABLE)
+            .map_err(|error| error.to_string())?;
+        let customer_json = customers
+            .get(customer_id)
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string());
+        drop(customers);
+        match customer_json {
+            Some(encoded) => {
+                let customer: Customer =
+                    serde_json::from_str(&encoded).map_err(|error| error.to_string())?;
+                customer.customer_id == customer_id
+                    && customer.active_session_id == session_id
+            }
+            None => false,
+        }
+    } else {
+        true
+    };
+
+    Ok(customer_association_is_valid
+        && session.name.trim().is_empty()
         && session.remaining_seconds == 0
         && session.credits.is_empty()
         && session.recovery_voucher_code.is_none()
         && session.session_voucher_reference.is_none()
-        && session.customer_id.is_none()
         && session.expired_at.is_none()
         && !session.paused)
 }

@@ -3498,8 +3498,8 @@ pub struct Voucher {
     pub price: f64,
     pub time: u32,
     pub used: bool,
-    /// Maximum unique Ed25519 device keys allowed to join this voucher session.
-    /// Legacy voucher records deserialize to one device.
+    /// Maximum distinct logical customer devices allowed in this voucher session.
+    /// Multiple browser keys may map to one logical device; legacy records default to one.
     #[serde(default = "default_voucher_max_devices")]
     pub max_devices: u64,
     #[serde(default)]

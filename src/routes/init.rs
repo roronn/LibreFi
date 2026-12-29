@@ -640,7 +640,7 @@ mod tests {
     }
 
     #[test]
-    fn expired_mac_linked_session_requires_voucher_recovery() {
+    fn paused_mac_linked_session_reconnects_without_voucher() {
         init_test_db_once();
 
         let mac = test_mac();
@@ -670,7 +670,14 @@ mod tests {
         let mut res = response();
         handle_init(&req, &mut res, Some(mac));
 
-        assert_eq!(res.status, 409);
+        assert_eq!(res.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(body["session_id"], original_session);
+        assert_eq!(body["paused"], false);
+        let resumed = crate::utils::db::get_session(&original_session).unwrap().unwrap();
+        assert!(!resumed.paused);
+        assert!(resumed.wifi_connected);
+        assert!(resumed.remaining_seconds > 0);
     }
     #[test]
     fn session_status_sync_does_not_mark_customer_connected_or_record_activity() {

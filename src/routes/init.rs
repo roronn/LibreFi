@@ -138,12 +138,31 @@ fn handle_init(
                         return;
                     }
                 };
+                let browser_session_needs_recovery = match existing_session_id.as_deref() {
+                    None => true,
+                    Some(browser_session_id) => {
+                        match settle_and_get_session(browser_session_id, now) {
+                            Ok(Some(session)) => {
+                                session.remaining_seconds == 0 || session.expired_at.is_some()
+                            }
+                            Ok(None) => {
+                                json_error(409, "This browser session is unavailable", res);
+                                return;
+                            }
+                            Err(_) => {
+                                json_error(500, "Could not check this browser session", res);
+                                return;
+                            }
+                        }
+                    }
+                };
                 let within_disconnect_grace = linked_session.disconnected_at.is_some_and(|at| {
                     now.saturating_sub(at) < crate::utils::db::configured_wifi_grace_seconds()
                 });
-                if linked_session.remaining_seconds > 0
-                    && linked_session.expired_at.is_none()
-                    || within_disconnect_grace
+                if browser_session_needs_recovery
+                    && (linked_session.remaining_seconds > 0
+                        && linked_session.expired_at.is_none()
+                        || within_disconnect_grace)
                 {
                     json_error(
                         409,

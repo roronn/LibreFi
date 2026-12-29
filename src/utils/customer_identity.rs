@@ -186,9 +186,8 @@ fn valid_browser_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Resolve the current IPv4 neighbor entry when the gateway has one. A missing
-/// or incomplete ARP entry is deliberately non-fatal; it must never prevent
-/// customer registration or reconnection.
+// Test-only MAC override for exercising the real MAC-matching path without
+// depending on the CI runner's ARP table.
 #[cfg(test)]
 thread_local! {
     static TEST_CLIENT_MAC: std::cell::RefCell<Option<(String, String)>> =
@@ -202,6 +201,9 @@ fn set_test_client_mac(client_ip: &str, mac: Option<&str>) {
     });
 }
 
+/// Resolve the current IPv4 neighbor entry when the gateway has one. A missing
+/// or incomplete ARP entry is deliberately non-fatal; it must never prevent
+/// customer registration or reconnection.
 fn current_client_mac(client_ip: Option<&str>) -> Option<String> {
     #[cfg(test)]
     if let Some(ip) = client_ip {
@@ -1882,7 +1884,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .filter_map(|(_, logical_device_id, registered_session, _, _)| {
-                (registered_session == &session_id).then_some(logical_device_id)
+                (registered_session == session_id).then_some(logical_device_id)
             })
             .collect::<std::collections::HashSet<_>>();
         assert_eq!(registered_devices_for_session.len(), 2);

@@ -966,6 +966,64 @@ mod per_device_disconnect_grace_tests {
     }
 
     #[test]
+    fn one_phone_disconnecting_does_not_mark_the_other_phone_disconnected() {
+        use super::is_device_active;
+
+        let session_id = "shared-two-phone-session";
+        let phone_a = "shared-two-phone-a";
+        let phone_b = "shared-two-phone-b";
+        let clients = HashMap::from([
+            (
+                "shared-two-phone-counter-a".to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(phone_a.to_string()),
+                    ip: "10.0.0.61".to_string(),
+                    mac: None,
+                },
+            ),
+            (
+                "shared-two-phone-counter-b".to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(phone_b.to_string()),
+                    ip: "10.0.0.62".to_string(),
+                    mac: None,
+                },
+            ),
+        ]);
+        let activity = HashMap::from([
+            ("shared-two-phone-counter-a".to_string(), 1_000_u64),
+            ("shared-two-phone-counter-b".to_string(), 1_110_u64),
+        ]);
+
+        let changed = publish_active_devices(&clients, &activity, 1_120, 120);
+        assert!(changed.contains(session_id));
+        assert!(!is_device_active(session_id, phone_a));
+        assert!(is_device_active(session_id, phone_b));
+        assert_eq!(device_disconnected_at(session_id, phone_a), Some(1_120));
+        assert_eq!(device_disconnected_at(session_id, phone_b), None);
+    }
+
+    #[test]
+    fn authenticated_reconnect_marks_only_the_matching_phone_active() {
+        use super::{is_device_active, record_device_activity};
+
+        let session_id = "authenticated-reconnect-session";
+        let phone_a = "authenticated-reconnect-phone-a";
+        let phone_b = "authenticated-reconnect-phone-b";
+        set_device_recovery_state_for_test(session_id, phone_a, false, Some(1_000));
+        set_device_recovery_state_for_test(session_id, phone_b, false, Some(1_000));
+
+        record_device_activity(session_id, phone_a);
+
+        assert!(is_device_active(session_id, phone_a));
+        assert!(!is_device_active(session_id, phone_b));
+        assert_eq!(device_disconnected_at(session_id, phone_a), None);
+        assert_eq!(device_disconnected_at(session_id, phone_b), Some(1_000));
+    }
+
+    #[test]
     fn device_disconnect_timestamp_is_stable_until_gateway_traffic_returns() {
         let session_id = "per-device-grace-test-session";
         let logical_device_id = "per-device-grace-test-key";

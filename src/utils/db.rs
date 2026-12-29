@@ -2611,6 +2611,61 @@ pub fn set_session_wifi_connected(session_id: &str, connected: bool) -> Result<(
     Ok(())
 }
 
+/// Automatically pause a shared customer session after every registered
+/// device has remained inactive for the full configured Wi-Fi grace period.
+/// Session::set_paused settles the remaining grace-period charge exactly once.
+pub fn auto_pause_disconnected_customer_sessions() -> Result<Vec<String>, String> {
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let now = current_timestamp();
+    let grace_seconds = configured_wifi_grace_seconds();
+
+    let updates = {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .iter()
+            .map_err(|error| error.to_string())?
+            .map(|entry| {
+                let (key, value) = entry.map_err(|error| error.to_string())?;
+                let mut session: Session =
+                    serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                let grace_elapsed = session.disconnected_at.is_some_and(|disconnected_at| {
+                    now.saturating_sub(disconnected_at) >= grace_seconds
+                });
+                if !session.paused && !session.wifi_connected && grace_elapsed {
+                    session.set_paused(true, now);
+                    let encoded =
+                        serde_json::to_string(&session).map_err(|error| error.to_string())?;
+                    Ok(Some((key.value().to_string(), encoded)))
+                } else {
+                    Ok(None)
+                }
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+
+    let mut paused_ids = Vec::with_capacity(updates.len());
+    {
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        for (session_id, encoded) in updates {
+            sessions
+                .insert(session_id.as_str(), encoded.as_str())
+                .map_err(|error| error.to_string())?;
+            paused_ids.push(session_id);
+        }
+    }
+
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(paused_ids)
+}
+
 /// A process restart drops all in-memory WebSocket connections. Mark any
 /// persisted connected sessions disconnected at startup, beginning a fresh
 /// grace window without charging time while the server was offline.

@@ -406,7 +406,18 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                         // reservation may already be absent. A stale drain can
                         // never remove a newer reservation because the DB
                         // helper requires the exact vendo/session pair.
-                        Ok(released) => {
+                        Ok(result) => {
+                            let (released, already_released) = match result {
+                                crate::utils::db::VendoReservationDrainResult::Released => {
+                                    (true, false)
+                                }
+                                crate::utils::db::VendoReservationDrainResult::AlreadyReleased => {
+                                    (false, true)
+                                }
+                                crate::utils::db::VendoReservationDrainResult::NotReleased => {
+                                    (false, false)
+                                }
+                            };
                             if send_encrypted_json(
                                 &mut socket,
                                 &session_key,
@@ -414,6 +425,7 @@ async fn handle_socket(mut socket: WebSocket, ip: String) {
                                     "type": "RESERVATION_DRAINED_ACK",
                                     "reservation_session_id": reservation_session_id,
                                     "released": released,
+                                    "already_released": already_released,
                                 }),
                             )
                             .await

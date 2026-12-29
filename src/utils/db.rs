@@ -453,6 +453,8 @@ pub struct VendoSequence {
     pub sequence: u64,
     pub event_id: String,
     pub received_at: u64,
+    #[serde(default)]
+    pub event_fingerprint: String,
 }
 #[derive(Debug, Clone)]
 pub struct VendoPaymentEvent {
@@ -478,8 +480,10 @@ fn vendo_payment_fingerprint(event: &VendoPaymentEvent) -> Result<String, String
     Ok(hash_recovery_token(&payload))
 }
 
-/// Backfills permanent replay-protection fingerprints for existing detailed
-/// payment records. Run this successfully before pruning any old transactions.
+/// Backfills the 120-day detailed-payment dedup index from retained transaction
+/// records. The latest event fingerprint is also stored in VENDO_SEQUENCES_TABLE
+/// so a firmware retry of the most recently accepted payment remains recognizable
+/// after the financial detail and short-lived dedup row have been pruned.
 pub fn backfill_vendo_payment_dedup_index() -> Result<usize, String> {
     let cutoff = current_timestamp().saturating_sub(120 * 24 * 60 * 60);
     backfill_vendo_payment_dedup_index_before(cutoff)
@@ -660,9 +664,6 @@ pub fn init_db(db_path: &str) {
         let _ = write_txn.open_table(BROWSER_TOKENS_TABLE).unwrap();
         let _ = write_txn
             .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
-            .unwrap();
-        let _ = write_txn
-            .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
             .unwrap();
         let _ = write_txn.open_table(CUSTOMERS_TABLE).unwrap();
 
@@ -1228,6 +1229,14 @@ pub fn list_available_vendos() -> Result<Vec<Vendo>, String> {
 
     Ok(available)
 }
+fn customer_session_can_reserve_vendo(session: &mut Session, now: u64) -> bool {
+    session.settle(now);
+    !session.paused
+        && session.expired_at.is_none()
+        && session.wifi_connected
+        && session.disconnected_at.is_none()
+}
+
 pub fn reserve_vendo_for_session(
     vendo_id: &str,
     session_id: &str,
@@ -1237,7 +1246,7 @@ pub fn reserve_vendo_for_session(
         let db = get_db();
         let write_txn = db.begin_write().map_err(|e| e.to_string())?;
 
-        {
+        let vendo_enabled = {
             let vendos = write_txn
                 .open_table(VENDOS_TABLE)
                 .map_err(|e| e.to_string())?;
@@ -1246,11 +1255,8 @@ pub fn reserve_vendo_for_session(
                 Some(value) => serde_json::from_str(value.value()).map_err(|e| e.to_string())?,
                 None => return Err("Vendo not found".to_string()),
             };
-
-            if !vendo.enabled {
-                return Err("Vendo is disabled".to_string());
-            }
-        }
+            vendo.enabled
+        };
 
         if !mac.is_empty() {
             let devices = write_txn
@@ -1264,16 +1270,41 @@ pub fn reserve_vendo_for_session(
         }
 
         {
+            let reservations = write_txn
+                .open_table(VENDO_RESERVATIONS_TABLE)
+                .map_err(|e| e.to_string())?;
+            if let Some(value) = reservations
+                .get(vendo_id)
+                .map_err(|e| e.to_string())?
+            {
+                let existing: VendoReservation =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                if existing.session_id == session_id {
+                    // Existing reservations may be restored to drain pending
+                    // payments even when the session or vendo is no longer eligible
+                    // for a new reservation.
+                    return Ok(existing);
+                }
+                return Err("Vendo is already reserved".to_string());
+            }
+        }
+
+        if !vendo_enabled {
+            return Err("Vendo is disabled".to_string());
+        }
+
+                {
             let sessions = write_txn
                 .open_table(SESSIONS_TABLE)
                 .map_err(|e| e.to_string())?;
-
-            if sessions
+            let value = sessions
                 .get(session_id)
                 .map_err(|e| e.to_string())?
-                .is_none()
-            {
-                return Err("Customer session not found".to_string());
+                .ok_or_else(|| "Customer session not found".to_string())?;
+            let mut session: Session =
+                serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+            if !customer_session_can_reserve_vendo(&mut session, current_timestamp()) {
+                return Err("Customer session is not eligible for coin payment".to_string());
             }
         }
 
@@ -1845,36 +1876,57 @@ pub fn mark_vendo_reservation_closing(vendo_id: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VendoReservationDrainResult {
+    Released,
+    AlreadyReleased,
+    NotReleased,
+}
+
 /// Release only the matching closing reservation after the device confirms
 /// that every durable payment event for that reservation has been acknowledged.
-pub fn complete_vendo_reservation_drain(vendo_id: &str, session_id: &str) -> Result<bool, String> {
+pub fn complete_vendo_reservation_drain(
+    vendo_id: &str,
+    session_id: &str,
+) -> Result<VendoReservationDrainResult, String> {
     let db = get_db();
     let write_txn = db.begin_write().map_err(|error| error.to_string())?;
     let mut reservations = write_txn
         .open_table(VENDO_RESERVATIONS_TABLE)
         .map_err(|error| error.to_string())?;
 
-    let matches = match reservations
-        .get(vendo_id)
-        .map_err(|error| error.to_string())?
-    {
-        Some(value) => {
-            let reservation: VendoReservation =
-                serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-            reservation.session_id == session_id && reservation.closing
+    let reservation = {
+        let value = reservations
+            .get(vendo_id)
+            .map_err(|error| error.to_string())?;
+        match value {
+            Some(value) => Some(
+                serde_json::from_str::<VendoReservation>(value.value())
+                    .map_err(|error| error.to_string())?,
+            ),
+            None => None,
         }
-        None => false,
     };
 
-    if matches {
-        reservations
-            .remove(vendo_id)
-            .map_err(|error| error.to_string())?;
-    }
+    let result = match reservation {
+        None => VendoReservationDrainResult::AlreadyReleased,
+        Some(reservation) if reservation.session_id != session_id => {
+            // A newer reservation belongs to another session. The old
+            // session's reservation is already gone; never remove the new one.
+            VendoReservationDrainResult::AlreadyReleased
+        }
+        Some(reservation) if !reservation.closing => VendoReservationDrainResult::NotReleased,
+        Some(_) => {
+            reservations
+                .remove(vendo_id)
+                .map_err(|error| error.to_string())?;
+            VendoReservationDrainResult::Released
+        }
+    };
 
     drop(reservations);
     write_txn.commit().map_err(|error| error.to_string())?;
-    Ok(matches)
+    Ok(result)
 }
 
 /// Release a reservation using the authenticated customer session ID.
@@ -3097,8 +3149,8 @@ fn credit_vendo_payment_internal(
 
     let event_fingerprint = vendo_payment_fingerprint(&event)?;
 
-    // Check the permanent index first because detailed history may be pruned
-    // while replay protection must remain in force indefinitely.
+    // Check the retained detailed-payment index first. The latest-event
+    // sequence marker below provides replay recognition after this row expires.
     {
         let dedup = write_txn
             .open_table(VENDO_PAYMENT_DEDUP_TABLE)
@@ -3148,6 +3200,56 @@ fn credit_vendo_payment_internal(
         }
     }
 
+    // The latest sequence record retains a compact replay fingerprint even
+    // after 120-day transaction details and dedup rows are pruned. Firmware
+    // sends one durable pending event at a time, so the latest accepted event
+    // is the only event that can be retried without a later sequence being sent.
+    {
+        let sequences = write_txn
+            .open_table(VENDO_SEQUENCES_TABLE)
+            .map_err(|e| e.to_string())?;
+
+        if let Some(value) = sequences
+            .get(event.vendo_id.as_str())
+            .map_err(|e| e.to_string())?
+        {
+            let previous: VendoSequence =
+                serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+            if previous.vendo_id != event.vendo_id {
+                return Err("Vendo sequence record ID mismatch".to_string());
+            }
+
+            if event.sequence == previous.sequence && event.event_id == previous.event_id {
+                if !previous.event_fingerprint.is_empty()
+                    && previous.event_fingerprint != event_fingerprint
+                {
+                    return Err(
+                        "Payment event ID was reused with different payment details".to_string()
+                    );
+                }
+                return Ok(VendoPaymentResult::Duplicate {
+                    original_event_id: previous.event_id,
+                });
+            }
+
+            let expected_sequence = previous
+                .sequence
+                .checked_add(1)
+                .ok_or_else(|| "Vendo sequence number exhausted".to_string())?;
+            if event.sequence != expected_sequence {
+                return Err(format!(
+                    "Invalid payment sequence: expected {}, received {}",
+                    expected_sequence, event.sequence
+                ));
+            }
+        } else if event.sequence != 1 {
+            return Err(format!(
+                "Invalid payment sequence: expected 1, received {}",
+                event.sequence
+            ));
+        }
+    }
+
     // The payment must belong to the vendo currently reserved by this session.
     {
         let reservations = write_txn
@@ -3164,39 +3266,6 @@ fn credit_vendo_payment_internal(
 
         if reservation.vendo_id != event.vendo_id || reservation.session_id != session_id {
             return Err("Vendo reservation does not belong to this session".to_string());
-        }
-    }
-    // Enforce strictly sequential events for each vendo.
-    {
-        let sequences = write_txn
-            .open_table(VENDO_SEQUENCES_TABLE)
-            .map_err(|e| e.to_string())?;
-
-        let expected_sequence = match sequences
-            .get(event.vendo_id.as_str())
-            .map_err(|e| e.to_string())?
-        {
-            Some(value) => {
-                let previous: VendoSequence =
-                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-
-                if previous.vendo_id != event.vendo_id {
-                    return Err("Vendo sequence record ID mismatch".to_string());
-                }
-
-                previous
-                    .sequence
-                    .checked_add(1)
-                    .ok_or_else(|| "Vendo sequence number exhausted".to_string())?
-            }
-            None => 1,
-        };
-
-        if event.sequence != expected_sequence {
-            return Err(format!(
-                "Invalid payment sequence: expected {}, received {}",
-                expected_sequence, event.sequence
-            ));
         }
     }
 
@@ -3251,6 +3320,7 @@ fn credit_vendo_payment_internal(
         sequence: event.sequence,
         event_id: event.event_id.clone(),
         received_at,
+        event_fingerprint: event_fingerprint.clone(),
     };
 
     let sequence_json = serde_json::to_string(&sequence_record).map_err(|e| e.to_string())?;
@@ -4559,6 +4629,10 @@ mod session_logic_tests {
                         .is_some()
                 );
             }
+            {
+                let mut dedup = write_txn.open_table(VENDO_PAYMENT_DEDUP_TABLE).unwrap();
+                assert!(dedup.remove(transaction_key.as_str()).unwrap().is_some());
+            }
             write_txn.commit().unwrap();
         }
 
@@ -5002,7 +5076,10 @@ mod session_logic_tests {
                 .is_some(),
             "The reservation must remain until the vendo confirms its queue is empty"
         );
-        assert!(complete_vendo_reservation_drain(&vendo.vendo_id, &expired_session_id).unwrap());
+        assert_eq!(
+            complete_vendo_reservation_drain(&vendo.vendo_id, &expired_session_id).unwrap(),
+            VendoReservationDrainResult::Released
+        );
         assert!(
             get_vendo_reservation_for_vendo(&vendo.vendo_id)
                 .unwrap()
@@ -5194,6 +5271,101 @@ pub fn set_switch_port_label(interface: &str, label: Option<&str>) -> Result<(),
     }
     txn.commit().map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod reservation_drain_state_tests {
+    use super::{
+        VENDO_RESERVATIONS_TABLE, VendoReservation, VendoReservationDrainResult,
+        complete_vendo_reservation_drain, generate_secure_id, get_db, init_test_db_once,
+        register_vendo,
+    };
+    #[test]
+    fn reservation_drain_ack_distinguishes_released_already_released_and_not_released() {
+        init_test_db_once();
+        let (vendo, _) = register_vendo("Drain acknowledgement test").unwrap();
+        let session_id = format!("drain-session-{}", generate_secure_id().unwrap());
+
+        let reservation = VendoReservation {
+            vendo_id: vendo.vendo_id.clone(),
+            session_id: session_id.clone(),
+            mac: String::new(),
+            reserved_at: 1,
+            closing: false,
+            coin_value_per_pulse: 1,
+            pulse_debounce_ms: 50,
+            pulse_batch_delay_ms: 200,
+        };
+        {
+            let txn = get_db().begin_write().unwrap();
+            {
+                let mut table = txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
+                let encoded = serde_json::to_string(&reservation).unwrap();
+                table
+                    .insert(vendo.vendo_id.as_str(), encoded.as_str())
+                    .unwrap();
+            }
+            txn.commit().unwrap();
+        }
+
+        assert_eq!(
+            complete_vendo_reservation_drain(&vendo.vendo_id, &session_id).unwrap(),
+            VendoReservationDrainResult::NotReleased
+        );
+
+        {
+            let txn = get_db().begin_write().unwrap();
+            {
+                let mut table = txn.open_table(VENDO_RESERVATIONS_TABLE).unwrap();
+                let mut closing = reservation.clone();
+                closing.closing = true;
+                let encoded = serde_json::to_string(&closing).unwrap();
+                table
+                    .insert(vendo.vendo_id.as_str(), encoded.as_str())
+                    .unwrap();
+            }
+            txn.commit().unwrap();
+        }
+
+        assert_eq!(
+            complete_vendo_reservation_drain(&vendo.vendo_id, &session_id).unwrap(),
+            VendoReservationDrainResult::Released
+        );
+        assert_eq!(
+            complete_vendo_reservation_drain(&vendo.vendo_id, &session_id).unwrap(),
+            VendoReservationDrainResult::AlreadyReleased
+        );
+    }
+}
+
+#[cfg(test)]
+mod customer_vendo_reservation_eligibility_tests {
+    use super::{Session, current_timestamp, customer_session_can_reserve_vendo};
+
+    #[test]
+    fn new_vendo_reservation_requires_a_live_connected_unpaused_session() {
+        let now = current_timestamp();
+
+        let mut active = Session::new("Active customer".into(), "10.0.0.2".into(), now);
+        assert!(
+            customer_session_can_reserve_vendo(&mut active, now),
+            "a connected, unexpired zero-credit session must be able to reserve a vendo for coin insertion"
+        );
+
+        let mut paused = Session::new("Paused customer".into(), "10.0.0.3".into(), now);
+        paused.remaining_seconds = 600;
+        paused.paused = true;
+        assert!(!customer_session_can_reserve_vendo(&mut paused, now));
+
+        let mut disconnected = Session::new("Disconnected customer".into(), "10.0.0.4".into(), now);
+        disconnected.set_wifi_connected(false, now);
+        assert!(!customer_session_can_reserve_vendo(&mut disconnected, now));
+
+        let mut expired = Session::new("Expired customer".into(), "10.0.0.5".into(), now);
+        expired.expired_at = Some(now);
+        assert!(!customer_session_can_reserve_vendo(&mut expired, now));
+    }
+}
+
 
 #[cfg(test)]
 mod recovery_grace_tests {

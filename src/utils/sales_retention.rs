@@ -216,6 +216,7 @@ mod tests {
             sequence: 2,
             event_id: "latest-event".to_string(),
             received_at: now,
+            event_fingerprint: "latest-event-fingerprint".to_string(),
         };
 
         {

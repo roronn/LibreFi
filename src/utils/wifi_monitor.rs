@@ -169,8 +169,12 @@ pub(crate) fn set_device_recovery_state_for_test(
     }
     if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
         match disconnected_at {
-            Some(timestamp) => { disconnected.insert(key, timestamp); }
-            None => { disconnected.remove(&key); }
+            Some(timestamp) => {
+                disconnected.insert(key, timestamp);
+            }
+            None => {
+                disconnected.remove(&key);
+            }
         }
     }
 }
@@ -723,8 +727,16 @@ mod tests {
         assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
         assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
         assert!(clients.values().any(|client| client.ip == "192.168.1.12"));
-        assert!(clients.values().any(|client| client.logical_device_id.as_deref() == Some("logical-device-one")));
-        assert!(clients.values().any(|client| client.logical_device_id.as_deref() == Some("logical-device-two")));
+        assert!(
+            clients
+                .values()
+                .any(|client| client.logical_device_id.as_deref() == Some("logical-device-one"))
+        );
+        assert!(
+            clients
+                .values()
+                .any(|client| client.logical_device_id.as_deref() == Some("logical-device-two"))
+        );
     }
 
     #[test]
@@ -907,7 +919,10 @@ mod per_device_disconnect_grace_tests {
         ]);
         publish_active_devices(&clients, &idle_activity, 1_300, 120);
         assert!(!is_device_active(session_id, logical_device_id));
-        assert_eq!(device_disconnected_at(session_id, logical_device_id), Some(1_300));
+        assert_eq!(
+            device_disconnected_at(session_id, logical_device_id),
+            Some(1_300)
+        );
     }
 
     #[test]

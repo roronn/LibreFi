@@ -3593,7 +3593,7 @@ pub fn redeem_voucher_for_customer_session(
                             )?;
                     }
                     Some(token.to_string())
-                },
+                }
                 Some(_) => {
                     return Err(
                         "Voucher recovery is only available from the originally registered device"
@@ -3993,9 +3993,7 @@ mod session_logic_tests {
 
     #[test]
     fn multi_device_mac_voucher_recovery_reuses_registered_logical_device_without_credit() {
-        use crate::utils::customer_identity::{
-            CUSTOMER_DEVICE_KEYS_TABLE, hash_recovery_token,
-        };
+        use crate::utils::customer_identity::{CUSTOMER_DEVICE_KEYS_TABLE, hash_recovery_token};
         use crate::utils::wifi_monitor::set_device_recovery_state_for_test;
 
         init_test_db_once();

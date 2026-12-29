@@ -623,11 +623,14 @@ pub fn complete_customer_challenge(
                     let (_, value) = entry.map_err(|error| error.to_string())?;
                     let record: CustomerDeviceKey =
                         serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                    Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() {
-                        Some(logical_device_identity(&record))
-                    } else {
-                        None
-                    })
+                    Ok(
+                        if record.session_id == challenge.session_id && record.revoked_at.is_none()
+                        {
+                            Some(logical_device_identity(&record))
+                        } else {
+                            None
+                        },
+                    )
                 })
                 .collect::<Result<Vec<_>, String>>()?
                 .into_iter()
@@ -774,7 +777,10 @@ pub fn complete_customer_challenge(
         } else {
             None
         };
-        if voucher.max_devices <= 1 && existing_json.is_none() && matching_logical_device_id.is_none() {
+        if voucher.max_devices <= 1
+            && existing_json.is_none()
+            && matching_logical_device_id.is_none()
+        {
             write_txn.commit().map_err(|e| e.to_string())?;
             return Err("Original customer device identity could not be verified".to_string());
         }
@@ -842,11 +848,15 @@ pub fn complete_customer_challenge(
                         let (_, value) = entry.map_err(|e| e.to_string())?;
                         let record: CustomerDeviceKey =
                             serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                        Ok(if record.session_id == challenge.session_id && record.revoked_at.is_none() {
-                            Some(logical_device_identity(&record))
-                        } else {
-                            None
-                        })
+                        Ok(
+                            if record.session_id == challenge.session_id
+                                && record.revoked_at.is_none()
+                            {
+                                Some(logical_device_identity(&record))
+                            } else {
+                                None
+                            },
+                        )
                     })
                     .collect::<Result<Vec<_>, String>>()?
                     .into_iter()
@@ -1036,9 +1046,9 @@ pub fn registered_device_key_for_browser_token_in_transaction(
             .transpose()
             .map_err(|error| error.to_string())?
     };
-    Ok(record.filter(|record| {
-        record.session_id == session_id && record.revoked_at.is_none()
-    }).map(|record| record.key_hash))
+    Ok(record
+        .filter(|record| record.session_id == session_id && record.revoked_at.is_none())
+        .map(|record| record.key_hash))
 }
 
 /// Find the active registered device key that was last observed with this MAC.
@@ -1447,7 +1457,10 @@ mod tests {
             last_mac: None,
             logical_device_id: Some("physical-device-one".to_string()),
         };
-        assert_eq!(logical_device_identity(&first), logical_device_identity(&second));
+        assert_eq!(
+            logical_device_identity(&first),
+            logical_device_identity(&second)
+        );
     }
 
     #[test]
@@ -1577,7 +1590,10 @@ mod tests {
             last_mac: None,
             logical_device_id: None,
         };
-        assert_ne!(logical_device_identity(&first), logical_device_identity(&second));
+        assert_ne!(
+            logical_device_identity(&first),
+            logical_device_identity(&second)
+        );
     }
     use ed25519_dalek::{Signer, SigningKey};
 
@@ -1884,7 +1900,11 @@ mod tests {
         .unwrap();
         let register_signature = encode_hex(
             &first_signing_key
-                .sign(&signature_message("register", &register_id, &register_challenge))
+                .sign(&signature_message(
+                    "register",
+                    &register_id,
+                    &register_challenge,
+                ))
                 .to_bytes(),
         );
         complete_customer_challenge(
@@ -1930,7 +1950,11 @@ mod tests {
         .unwrap();
         let second_signature = encode_hex(
             &second_signing_key
-                .sign(&signature_message("register", &second_id, &second_challenge))
+                .sign(&signature_message(
+                    "register",
+                    &second_id,
+                    &second_challenge,
+                ))
                 .to_bytes(),
         );
         complete_customer_challenge(
@@ -1947,20 +1971,14 @@ mod tests {
         let first_record = {
             let txn = get_db().begin_read().unwrap();
             let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
-            let encoded = keys
-                .get(first_key_hash.as_str())
-                .unwrap()
-                .unwrap();
+            let encoded = keys.get(first_key_hash.as_str()).unwrap().unwrap();
             serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
         };
         let second_key_hash = hash_recovery_token(&second_public_key);
         let second_record = {
             let txn = get_db().begin_read().unwrap();
             let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
-            let encoded = keys
-                .get(second_key_hash.as_str())
-                .unwrap()
-                .unwrap();
+            let encoded = keys.get(second_key_hash.as_str()).unwrap().unwrap();
             serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
         };
         assert_eq!(

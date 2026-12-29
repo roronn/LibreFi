@@ -300,13 +300,19 @@ fn cleanup_stale_customer_sessions_with_db(
             .map_err(|e| e.to_string())?
             .map(|entry| {
                 let (token_hash, key_hash) = entry.map_err(|e| e.to_string())?;
-                Ok(if browser_token_keys.iter().any(|key| key.as_str() == token_hash.value())
-                    || customer_device_key_hashes.iter().any(|key| key.as_str() == key_hash.value())
-                {
-                    Some(token_hash.value().to_string())
-                } else {
-                    None
-                })
+                Ok(
+                    if browser_token_keys
+                        .iter()
+                        .any(|key| key.as_str() == token_hash.value())
+                        || customer_device_key_hashes
+                            .iter()
+                            .any(|key| key.as_str() == key_hash.value())
+                    {
+                        Some(token_hash.value().to_string())
+                    } else {
+                        None
+                    },
+                )
             })
             .collect::<Result<Vec<_>, String>>()?
             .into_iter()
@@ -450,9 +456,9 @@ fn cleanup_stale_customer_sessions_with_db(
 mod tests {
     use super::{
         CUSTOMER_BROWSER_DEVICE_KEYS_TABLE, CUSTOMER_DEVICE_KEYS_TABLE,
-        USED_SESSION_RETENTION_SECONDS,
-        cleanup_stale_customer_sessions_with_db, customer_device_key_is_stale,
-        strip_expired_voucher_sales_details, voucher_protects_recovery_session,
+        USED_SESSION_RETENTION_SECONDS, cleanup_stale_customer_sessions_with_db,
+        customer_device_key_is_stale, strip_expired_voucher_sales_details,
+        voucher_protects_recovery_session,
     };
     use crate::utils::db::{VendoReservation, Voucher};
     use std::collections::HashSet;
@@ -596,9 +602,7 @@ mod tests {
                     .unwrap();
             }
             {
-                let mut mappings = txn
-                    .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
-                    .unwrap();
+                let mut mappings = txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE).unwrap();
                 mappings
                     .insert("stale-token-hash", "stale-key-hash")
                     .unwrap();
@@ -641,9 +645,7 @@ mod tests {
             assert!(tokens.get("stale-token-hash").unwrap().is_none());
             let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
             assert!(keys.get("stale-key-hash").unwrap().is_none());
-            let mappings = txn
-                .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
-                .unwrap();
+            let mappings = txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE).unwrap();
             assert!(mappings.get("stale-token-hash").unwrap().is_none());
             assert!(
                 sessions.get("drain-session").unwrap().is_some(),

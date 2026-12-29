@@ -126,7 +126,9 @@ fn handle_init(
     // /api/redeem to recover that session.
     if let Some(mac) = device_mac.as_deref() {
         match find_session_by_mac(mac) {
-            Ok(Some(mac_session_id)) if existing_session_id.as_deref() != Some(mac_session_id.as_str()) => {
+            Ok(Some(mac_session_id))
+                if existing_session_id.as_deref() != Some(mac_session_id.as_str()) =>
+            {
                 let linked_session = match settle_and_get_session(&mac_session_id, now) {
                     Ok(Some(session)) => session,
                     Ok(None) => {
@@ -160,8 +162,7 @@ fn handle_init(
                     now.saturating_sub(at) < crate::utils::db::configured_wifi_grace_seconds()
                 });
                 if browser_session_needs_recovery
-                    && (linked_session.remaining_seconds > 0
-                        && linked_session.expired_at.is_none()
+                    && (linked_session.remaining_seconds > 0 && linked_session.expired_at.is_none()
                         || within_disconnect_grace)
                 {
                     json_error(
@@ -526,10 +527,12 @@ mod tests {
 
         assert_eq!(res.status, 409);
         let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
-        assert!(body["error"]
-            .as_str()
-            .unwrap()
-            .contains("original used voucher"));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("original used voucher")
+        );
         assert_eq!(
             find_session_by_browser_token(&empty_token)
                 .unwrap()
@@ -559,10 +562,12 @@ mod tests {
 
         assert_eq!(res.status, 409);
         let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
-        assert!(body["error"]
-            .as_str()
-            .unwrap()
-            .contains("original used voucher"));
+        assert!(
+            body["error"]
+                .as_str()
+                .unwrap()
+                .contains("original used voucher")
+        );
         assert_eq!(
             find_session_by_browser_token(&original_token)
                 .unwrap()

@@ -120,16 +120,31 @@ fn handle_init(
     };
     let mut resolved_browser_token = supplied_token.map(str::to_string);
 
-    // A MAC match is recognition evidence only. It must never silently
-    // authorize a browser whose token is missing or belongs to another
-    // session. The customer must present the session's current recovery
-    // voucher through /api/redeem before a new browser is linked.
+    // A MAC match is recognition evidence only. It must not silently
+    // authorize a browser that has lost its token while the linked session
+    // still has credit. The current used voucher must be presented through
+    // /api/redeem to recover that session.
     if let Some(mac) = device_mac.as_deref() {
         match find_session_by_mac(mac) {
-            Ok(Some(mac_session_id)) => {
-                let token_session_matches = existing_session_id.as_deref()
-                    == Some(mac_session_id.as_str());
-                if !token_session_matches {
+            Ok(Some(mac_session_id)) if existing_session_id.as_deref() != Some(mac_session_id.as_str()) => {
+                let linked_session = match settle_and_get_session(&mac_session_id, now) {
+                    Ok(Some(session)) => session,
+                    Ok(None) => {
+                        json_error(409, "The linked device session is unavailable", res);
+                        return;
+                    }
+                    Err(_) => {
+                        json_error(500, "Could not check the linked device session", res);
+                        return;
+                    }
+                };
+                let within_disconnect_grace = linked_session.disconnected_at.is_some_and(|at| {
+                    now.saturating_sub(at) < crate::utils::db::configured_wifi_grace_seconds()
+                });
+                if linked_session.remaining_seconds > 0
+                    && linked_session.expired_at.is_none()
+                    || within_disconnect_grace
+                {
                     json_error(
                         409,
                         "This device requires its original used voucher for recovery.",
@@ -138,7 +153,7 @@ fn handle_init(
                     return;
                 }
             }
-            Ok(None) => {}
+            Ok(_) => {}
             Err(_) => {
                 json_error(500, "Could not check the device session", res);
                 return;

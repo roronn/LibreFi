@@ -28,6 +28,9 @@ function User() {
     const [status, setStatus] = useState("--");
     const [voucherOpen, setVoucherOpen] = useState(false);
     const [vendoOfflineNotice, setVendoOfflineNotice] = useState(false);
+    const [selectedVendoName, setSelectedVendoName] = useState(
+        () => localStorage.getItem("librefi_selected_vendo_name") || ""
+    );
     const [branding, setBranding] = useState({
         title: "//NetSnꝍpPisoWifi", subtitle: "",
         title_markup: `<h1 className="text-2xl font-extrabold tracking-tight">
@@ -47,8 +50,8 @@ function User() {
     }, [user]);
 
     const handleVendoAssigned = useCallback((name: string) => {
-        // Keep the existing selected-vendo record; it is no longer shown in the customer header.
         localStorage.setItem("librefi_selected_vendo_name", name);
+        setSelectedVendoName(name);
     }, []);
 
     useEffect(() => {
@@ -407,6 +410,11 @@ function User() {
             <header className="text-center mb-8">
                 <BrandingMarkup source={branding.title_markup} fallback={branding.title} />
                 <BrandingMarkup source={branding.subtitle_markup} fallback={null} />
+                {selectedVendoName && (
+                    <p className="mt-1 text-xs font-medium text-foreground/70">
+                        {selectedVendoName}
+                    </p>
+                )}
 
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground/70">
                         {status === "Testing" ? (

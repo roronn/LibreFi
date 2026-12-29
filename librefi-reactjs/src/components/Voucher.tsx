@@ -240,10 +240,9 @@ function Voucher({
                 <DialogContent>
                     <DialogHeader className="text-left">
                         {vendoOfflineNotice && (
-                            <div className="mb-2 text-left">
-                                <p className="text-sm font-normal text-muted-foreground">Vendo Offline</p>
-                                <p className="text-left text-xl font-bold">Buy a Voucher Instead</p>
-                            </div>
+                            <p className="mb-2 text-left text-sm font-semibold text-yellow-400">
+                                Vendo offline. Buy a voucher instead
+                            </p>
                         )}
                         {!vendoOfflineNotice && (
                             <>

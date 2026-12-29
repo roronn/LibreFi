@@ -4003,7 +4003,13 @@ mod session_logic_tests {
         let session_id = generate_secure_id().unwrap();
         let browser_token = generate_browser_token().unwrap();
         let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
-        let mac = "02:00:00:00:10:21";
+        let mac_id = generate_secure_id().unwrap();
+        let mac = format!(
+            "02:00:00:{}:{}:{}",
+            &mac_id[0..2],
+            &mac_id[2..4],
+            &mac_id[4..6],
+        );
         let logical_device_id = "logical-device-multi-recovery";
         let public_key = "11".repeat(32);
         let key_hash = hash_recovery_token(&public_key);
@@ -4038,15 +4044,16 @@ mod session_logic_tests {
         };
         let voucher_json = serde_json::to_string(&voucher).unwrap();
         let key_json = serde_json::json!({
-            "key_hash": key_hash,
-            "session_id": session_id,
-            "public_key": public_key,
+            "key_hash": key_hash.as_str(),
+            "session_id": session_id.as_str(),
+            "public_key": public_key.as_str(),
             "created_at": now,
             "revoked_at": null,
             "last_ip": "192.0.2.121",
-            "last_mac": mac,
+            "last_mac": mac.as_str(),
             "logical_device_id": logical_device_id
-        }).to_string();
+        })
+        .to_string();
         {
             let txn = get_db().begin_write().unwrap();
             txn.open_table(VOUCHERS_TABLE)
@@ -4055,7 +4062,7 @@ mod session_logic_tests {
                 .unwrap();
             txn.open_table(DEVICE_SESSIONS_TABLE)
                 .unwrap()
-                .insert(mac, session_id.as_str())
+                .insert(mac.as_str(), session_id.as_str())
                 .unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
                 .unwrap()

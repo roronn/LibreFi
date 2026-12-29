@@ -1035,9 +1035,7 @@ mod per_device_disconnect_grace_tests {
 
     #[test]
     fn authenticated_reconnect_marks_only_the_matching_phone_active() {
-        use super::{
-            is_device_active, record_device_activity, set_device_recovery_state_for_test,
-        };
+        use super::{is_device_active, record_device_activity, set_device_recovery_state_for_test};
 
         let session_id = "authenticated-reconnect-session";
         let phone_a = "authenticated-reconnect-phone-a";

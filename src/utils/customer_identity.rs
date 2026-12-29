@@ -934,6 +934,8 @@ pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<Strin
 /// Reconcile every registered device for one customer session with the
 /// captive-portal allowlist. Device identity is authoritative here; the
 /// legacy USERS_TABLE is not populated by the multi-device voucher flow.
+static CUSTOMER_AUTHORIZATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -943,76 +945,96 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
 
     #[cfg(not(windows))]
     {
+        let _authorization_guard = CUSTOMER_AUTHORIZATION_LOCK
+            .lock()
+            .map_err(|_| "Customer authorization lock is poisoned".to_string())?;
+
         let db = get_db();
         let read_txn = db.begin_read().map_err(|error| error.to_string())?;
-        let session_json = {
+        let now = current_timestamp();
+
+        let active_timeouts = {
             let sessions = read_txn
                 .open_table(SESSIONS_TABLE)
                 .map_err(|error| error.to_string())?;
             sessions
-                .get(session_id)
+                .iter()
                 .map_err(|error| error.to_string())?
-                .map(|value| value.value().to_string())
-                .ok_or_else(|| "Customer session not found".to_string())?
+                .map(|entry| {
+                    let (key, value) = entry.map_err(|error| error.to_string())?;
+                    let mut session: crate::utils::db::Session =
+                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                    session.settle(now);
+                    let timeout = if !session.paused
+                        && session.remaining_seconds > 0
+                        && session.expired_at.is_none()
+                    {
+                        Some(session.remaining_seconds)
+                    } else {
+                        None
+                    };
+                    Ok((key.value().to_string(), timeout))
+                })
+                .collect::<Result<std::collections::HashMap<_, _>, String>>()?
         };
-        let mut session: crate::utils::db::Session =
-            serde_json::from_str(&session_json).map_err(|error| error.to_string())?;
-        session.settle(current_timestamp());
-        let active =
-            !session.paused && session.remaining_seconds > 0 && session.expired_at.is_none();
-        let timeout = session.remaining_seconds;
 
-        let mut macs = {
+        let (target_macs, authorized_macs) = {
             let keys = read_txn
                 .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
                 .map_err(|error| error.to_string())?;
-            keys.iter()
-                .map_err(|error| error.to_string())?
-                .map(|entry| {
-                    let (_, value) = entry.map_err(|error| error.to_string())?;
-                    let record: CustomerDeviceKey =
-                        serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
-                    Ok(
-                        if record.session_id == session_id && record.revoked_at.is_none() {
-                            record.last_mac
-                        } else {
-                            None
-                        },
-                    )
-                })
-                .collect::<Result<Vec<_>, String>>()?
-                .into_iter()
-                .flatten()
-                .collect::<std::collections::BTreeSet<_>>()
+            let mut target_macs = std::collections::BTreeSet::new();
+            let mut authorized_macs = std::collections::HashMap::<String, u64>::new();
+
+            for entry in keys.iter().map_err(|error| error.to_string())? {
+                let (_, value) = entry.map_err(|error| error.to_string())?;
+                let record: CustomerDeviceKey =
+                    serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+                if record.revoked_at.is_some() {
+                    continue;
+                }
+
+                let Some(mac) = record.last_mac else {
+                    continue;
+                };
+                let normalized = mac.trim().replace('-', ":").to_ascii_lowercase();
+                let parts: Vec<&str> = normalized.split(':').collect();
+                if parts.len() != 6
+                    || !parts.iter().all(|part| {
+                        part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                {
+                    continue;
+                }
+
+                if record.session_id == session_id {
+                    target_macs.insert(normalized.clone());
+                }
+
+                if let Some(Some(timeout)) = active_timeouts.get(&record.session_id) {
+                    authorized_macs
+                        .entry(normalized)
+                        .and_modify(|existing| *existing = (*existing).max(*timeout))
+                        .or_insert(*timeout);
+                }
+            }
+
+            (target_macs, authorized_macs)
         };
         drop(read_txn);
 
-        for mac in std::mem::take(&mut macs) {
-            let normalized = mac.trim().replace('-', ":").to_ascii_lowercase();
-            let parts: Vec<&str> = normalized.split(':').collect();
-            if parts.len() != 6
-                || !parts.iter().all(|part| {
-                    part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit())
-                })
-            {
-                continue;
-            }
-
-            let delete = format!(
-                "nft delete element inet librefi allowed_macs {{ {} }}",
-                normalized
-            );
-            crate::utils::setup_captive_portal::run_sh_cmd(&delete, true)?;
-
-            if active {
-                let add = format!(
-                    "nft add element inet librefi allowed_macs {{ {} timeout {}s }}",
-                    normalized, timeout
-                );
-                crate::utils::setup_captive_portal::run_sh_cmd(&add, false)?;
+        let mut commands = Vec::with_capacity(target_macs.len() * 2);
+        for mac in target_macs {
+            commands.push(format!(
+                "delete element inet librefi allowed_macs {{ {mac} }}"
+            ));
+            if let Some(timeout) = authorized_macs.get(&mac) {
+                commands.push(format!(
+                    "add element inet librefi allowed_macs {{ {mac} timeout {timeout}s }}"
+                ));
             }
         }
-        Ok(())
+
+        crate::utils::setup_captive_portal::run_nft_batch(&commands)
     }
 }
 

@@ -293,20 +293,6 @@ pub fn play_pause(server: &mut Server) {
             session.pause_attempts
         );
 
-        #[cfg(not(windows))]
-        if let Some(mac) = mac.as_deref() {
-            if session.paused || session.remaining_seconds == 0 {
-                let cmd = format!("nft delete element inet librefi allowed_macs {{ {} }}", mac);
-                let _ = crate::utils::setup_captive_portal::run_sh_cmd(&cmd, true);
-            } else {
-                let cmd = format!(
-                    "nft add element inet librefi allowed_macs {{ {} timeout {}s }}",
-                    mac, session.remaining_seconds
-                );
-                let _ = crate::utils::setup_captive_portal::run_sh_cmd(&cmd, true);
-            }
-        }
-
         res.status = 200;
         res.body = serde_json::json!({
             "action": action,

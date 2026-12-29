@@ -108,7 +108,8 @@ export default function CreateEditVoucher({
         const selectedRate = mode === "rates"
             ? rates.find((rate) => String(rate.id) === selectedRateId)
             : undefined;
-        const numericMaxDevices = selectedRate ? selectedRate.rate.max_users : 1;
+        // Rate Max Users is display-only and must never set voucher device limits.
+        const numericMaxDevices = 1;
 
         if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
             toast.error("Invalid price", {

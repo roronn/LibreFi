@@ -242,9 +242,31 @@ pub fn redeem(server: &mut Server) {
                 return Ok("expired");
             }
 
-            // Recovery is available immediately after disconnection. The
-            // seven-minute grace period affects credit accounting in Session::settle,
-            // not voucher recovery eligibility.
+            // Multi-device recovery is evaluated for the device presenting
+            // the token, not against the aggregate shared-session connection.
+            // Another registered phone may remain online without blocking this
+            // phone from restoring its own authorization.
+            if voucher.max_devices > 1 {
+                let Some(token) = body.browser_token.as_deref() else {
+                    return Ok("device_mismatch");
+                };
+                let Some(device_key_hash) =
+                    crate::utils::customer_identity::customer_device_key_for_browser_token(token)
+                        .map_err(|error| error.to_string())?
+                else {
+                    return Ok("device_mismatch");
+                };
+                if crate::utils::wifi_monitor::is_device_active(
+                    &session_id,
+                    &device_key_hash,
+                ) {
+                    return Ok("pending");
+                }
+                return Ok("recoverable");
+            }
+
+            // Single-device legacy recovery continues to use the shared
+            // session's disconnect state.
             if session.wifi_connected || session.disconnected_at.is_none() {
                 return Ok("pending");
             }

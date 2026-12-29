@@ -43,8 +43,9 @@ Recovery restores only the session's actual remaining credit. It never adds new 
 - A registered browser token or Ed25519 key continues to identify its existing logical device, even if the observed MAC address changes.
 - Multiple browser keys may belong to one logical device when the gateway observes the same registered MAC and the customer presents that session's original current used voucher.
 - If browser storage is cleared but the MAC address is unchanged, the original used voucher can recover the existing logical device after the seven-minute grace period. This does not consume another device slot.
-- If browser storage is cleared and the MAC address has also changed, LibreFi cannot prove that the browser belongs to the previously registered device. Recovery is unsupported; the system must not bypass the device limit or transfer the existing device slot.
-- A different physical device may join only when the voucher's configured device limit has an available slot. It receives a separate logical device identity and cannot take over an existing device's identity.
+- If browser storage is cleared and the MAC address has also changed, LibreFi cannot prove that the browser belongs to the previously registered device. Recovery of that existing device slot is unsupported; the system must not bypass the device limit or transfer the slot.
+- A browser in that situation may join only as a new logical device if the voucher is a multi-device voucher with an unused slot. That consumes a separate slot; it does not recover or take over the original device's slot.
+- A different physical device may likewise join only when the voucher's configured device limit has an available slot. It receives a separate logical device identity.
 - MAC recognition alone never authorizes a session. The original used voucher is also required for MAC-based recovery.
 
 ## Repeated recovery and credential replacement

@@ -180,6 +180,7 @@ pub fn redeem(server: &mut Server) {
             // Prefer the browser token issued after registered-device
             // authentication. The token is hashed before lookup and is never
             // stored or logged in plaintext.
+            let mut recovery_device_key_hash: Option<String> = None;
             let device_verified = if let Some(token) = body.browser_token.as_deref() {
                 let token = token.trim();
                 if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -193,14 +194,22 @@ pub fn redeem(server: &mut Server) {
                     .get(token_hash.as_str())
                     .map_err(|e| e.to_string())?
                     .map(|value| value.value().to_string());
-                token_session.as_deref() == Some(session_id.as_str())
+                if token_session.as_deref() == Some(session_id.as_str()) {
+                    recovery_device_key_hash =
+                        crate::utils::customer_identity::customer_device_key_for_browser_token(token)
+                            .map_err(|error| error.to_string())?;
+                    voucher.max_devices <= 1 || recovery_device_key_hash.is_some()
+                } else {
+                    false
+                }
             } else {
-                // Compatibility fallback for older clients that do not yet
-                // retain a browser token. MAC is resolved server-side only.
+                // MAC is only a lookup hint. The original used voucher is still
+                // required, and multi-device recovery must match an existing
+                // registered key for this same session.
                 let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) else {
                     return Ok("device_unverified");
                 };
-                let normalized_mac = mac.trim().to_ascii_lowercase();
+                let normalized_mac = mac.replace('-', ":").trim().to_ascii_lowercase();
                 let devices = read_txn
                     .open_table(DEVICE_SESSIONS_TABLE)
                     .map_err(|e| e.to_string())?;
@@ -208,7 +217,32 @@ pub fn redeem(server: &mut Server) {
                     .get(normalized_mac.as_str())
                     .map_err(|e| e.to_string())?
                     .map(|value| value.value().to_string());
-                associated_session.as_deref() == Some(session_id.as_str())
+                if associated_session.as_deref() != Some(session_id.as_str()) {
+                    false
+                } else if voucher.max_devices <= 1 {
+                    true
+                } else {
+                    let keys = read_txn
+                        .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
+                        .map_err(|e| e.to_string())?;
+                    recovery_device_key_hash = keys
+                        .iter()
+                        .map_err(|e| e.to_string())?
+                        .filter_map(|entry| {
+                            let (_, value) = entry.ok()?;
+                            let record: serde_json::Value =
+                                serde_json::from_str(value.value()).ok()?;
+                            (record.get("session_id").and_then(serde_json::Value::as_str)
+                                == Some(session_id.as_str())
+                                && record.get("revoked_at").is_some_and(serde_json::Value::is_null)
+                                && record.get("last_mac").and_then(serde_json::Value::as_str)
+                                    == Some(normalized_mac.as_str()))
+                                .then(|| record.get("key_hash")?.as_str().map(str::to_string))
+                                .flatten()
+                        })
+                        .next();
+                    recovery_device_key_hash.is_some()
+                }
             };
             if !device_verified {
                 return Ok("device_mismatch");
@@ -247,13 +281,7 @@ pub fn redeem(server: &mut Server) {
             // Another registered phone may remain online without blocking this
             // phone from restoring its own authorization.
             if voucher.max_devices > 1 {
-                let Some(token) = body.browser_token.as_deref() else {
-                    return Ok("device_mismatch");
-                };
-                let Some(device_key_hash) =
-                    crate::utils::customer_identity::customer_device_key_for_browser_token(token)
-                        .map_err(|error| error.to_string())?
-                else {
+                let Some(device_key_hash) = recovery_device_key_hash else {
                     return Ok("device_mismatch");
                 };
                 if crate::utils::wifi_monitor::is_device_active(&session_id, &device_key_hash) {

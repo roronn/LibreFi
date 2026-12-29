@@ -245,7 +245,6 @@ pub fn apply_multi_wan_config(_config: &MultiWanConfig) -> Result<Mwan3ApplyResu
     Err("Applying mwan3 routing is available only when LibreFi is running on OpenWrt.".to_string())
 }
 
-
 #[cfg(test)]
 mod wan_firewall_zone_tests {
     use super::interface_in_wan_firewall_zone;
@@ -268,9 +267,8 @@ firewall.@zone[1].network='wan wan2 wan6'
 
     #[test]
     fn rejects_interfaces_assigned_to_both_lan_and_wan_zones() {
-        let overlapping = format!(
-            "{FIREWALL}\nfirewall.@zone[2].name='lan'\nfirewall.@zone[2].network='wan2'\n"
-        );
+        let overlapping =
+            format!("{FIREWALL}\nfirewall.@zone[2].name='lan'\nfirewall.@zone[2].network='wan2'\n");
         assert!(!interface_in_wan_firewall_zone(&overlapping, "wan2"));
     }
 }

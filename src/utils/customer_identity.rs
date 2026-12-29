@@ -1325,10 +1325,11 @@ pub fn list_customer_device_clients()
             let (_, value) = entry.map_err(|error| error.to_string())?;
             let record: CustomerDeviceKey =
                 serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            let logical_device_id = logical_device_identity(&record);
             Ok(match (record.revoked_at, record.last_ip) {
                 (None, Some(ip)) => Some((
                     record.key_hash.clone(),
-                    logical_device_identity(&record),
+                    logical_device_id,
                     record.session_id,
                     ip,
                     record.last_mac,

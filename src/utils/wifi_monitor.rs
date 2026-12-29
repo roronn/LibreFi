@@ -100,6 +100,17 @@ pub fn validate_settings(interval_seconds: u64, timeout_seconds: u64) -> Result<
 
 /// Returns whether a different registered device for this session has recent
 /// gateway traffic. The current device is excluded by its stable key hash.
+pub fn is_device_active(session_id: &str, device_key_hash: &str) -> bool {
+    ACTIVE_CUSTOMER_DEVICES
+        .lock()
+        .map(|active| {
+            active
+                .get(session_id)
+                .is_some_and(|keys| keys.contains(device_key_hash))
+        })
+        .unwrap_or(true)
+}
+
 pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()

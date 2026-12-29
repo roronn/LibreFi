@@ -310,28 +310,20 @@ mod runtime_tests {
 
     #[test]
     fn management_dns_redirect_targets_router_dns_listener_only_when_needed() {
-        let commands = super::management_dns_redirect_commands(
-            "br-lan",
-            "192.168.1.1",
-            "br-lan.30",
-            5353,
-        );
+        let commands =
+            super::management_dns_redirect_commands("br-lan", "192.168.1.1", "br-lan.30", 5353);
         assert_eq!(commands.len(), 2);
         assert!(commands[0].contains("udp dport 53 dnat ip to \"192.168.1.1:5353\""));
         assert!(commands[1].contains("tcp dport 53 dnat ip to \"192.168.1.1:5353\""));
 
-        assert!(super::management_dns_redirect_commands(
-            "br-lan",
-            "192.168.1.1",
-            "br-lan.30",
-            53,
-        ).is_empty());
-        assert!(super::management_dns_redirect_commands(
-            "br-lan.30",
-            "192.168.1.1",
-            "br-lan.30",
-            5353,
-        ).is_empty());
+        assert!(
+            super::management_dns_redirect_commands("br-lan", "192.168.1.1", "br-lan.30", 53,)
+                .is_empty()
+        );
+        assert!(
+            super::management_dns_redirect_commands("br-lan.30", "192.168.1.1", "br-lan.30", 5353,)
+                .is_empty()
+        );
     }
 
     #[test]

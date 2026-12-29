@@ -954,10 +954,11 @@ mod auth_smoke_tests {
                     assert_eq!(next_result["sequence"], 2);
                     assert_eq!(next_result["credited_seconds"], 60);
 
-                    assert_eq!(
-                        get_session(&session_id).unwrap().unwrap().remaining_seconds,
-                        220,
-                        "The next unique payment should be credited exactly once"
+                    let remaining_after_two_payments =
+                        get_session(&session_id).unwrap().unwrap().remaining_seconds;
+                    assert!(
+                        (180..=220).contains(&remaining_after_two_payments),
+                        "Both unique payments must be credited while allowing the active countdown to continue"
                     );
 
                     let _ = client.close(None);

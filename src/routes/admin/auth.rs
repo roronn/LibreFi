@@ -1,5 +1,7 @@
 use crate::network::server::{Request, Response, Server};
-use crate::utils::db::{ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, CONFIG_TABLE, generate_secure_id, get_db};
+use crate::utils::db::{
+    ADMIN_AUTH_TABLE, ADMIN_SESSIONS_TABLE, CONFIG_TABLE, generate_secure_id, get_db,
+};
 use crate::utils::network_config::active_network_config;
 use argon2::{
     Argon2,
@@ -54,11 +56,7 @@ fn is_allowed_admin_setup_ip(ip: &str) -> bool {
         return false;
     };
     let config = active_network_config();
-    is_in_subnet(
-        client_ip,
-        &config.management_ip,
-        &config.management_netmask,
-    )
+    is_in_subnet(client_ip, &config.management_ip, &config.management_netmask)
 }
 
 const LOGIN_FAILURE_WINDOW_SECONDS: u64 = 60;
@@ -75,13 +73,19 @@ fn login_block_seconds(failures: u32) -> u64 {
 fn login_throttle_state(ip: &str) -> (u32, u64, u64) {
     let key = format!("admin_login_fail:{ip}");
     let db = get_db();
-    let Ok(txn) = db.begin_read() else { return (0, 0, 0); };
-    let Ok(table) = txn.open_table(CONFIG_TABLE) else { return (0, 0, 0); };
+    let Ok(txn) = db.begin_read() else {
+        return (0, 0, 0);
+    };
+    let Ok(table) = txn.open_table(CONFIG_TABLE) else {
+        return (0, 0, 0);
+    };
     let Some(value) = table.get(key.as_str()).ok().flatten() else {
         return (0, 0, 0);
     };
     let parts: Vec<&str> = value.value().splitn(3, ':').collect();
-    if parts.len() != 3 { return (0, 0, 0); }
+    if parts.len() != 3 {
+        return (0, 0, 0);
+    }
     (
         parts[0].parse().unwrap_or(0),
         parts[1].parse().unwrap_or(0),

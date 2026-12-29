@@ -976,6 +976,73 @@ pub fn complete_customer_challenge(
 
 /// Resolve the registered device key associated with an authenticated browser token.
 /// Legacy tokens without a device mapping return None.
+/// Resolve a browser token to an active registered device key while the
+/// caller already owns the database write transaction.
+pub fn registered_device_key_for_browser_token_in_transaction(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+    token: &str,
+) -> Result<Option<String>, String> {
+    let token_hash = hash_recovery_token(token);
+    let key_hash = {
+        let mappings = write_txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        mappings
+            .get(token_hash.as_str())
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+    let Some(key_hash) = key_hash else {
+        return Ok(None);
+    };
+    let record = {
+        let keys = write_txn
+            .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        keys.get(key_hash.as_str())
+            .map_err(|error| error.to_string())?
+            .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+            .transpose()
+            .map_err(|error| error.to_string())?
+    };
+    Ok(record.filter(|record| {
+        record.session_id == session_id && record.revoked_at.is_none()
+    }).map(|record| record.key_hash))
+}
+
+/// Find the active registered device key that was last observed with this MAC.
+/// The MAC is only a lookup hint; callers must also require the original used
+////// voucher before using this result to recover a session.
+pub fn registered_device_key_for_mac_in_transaction(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+    mac: &str,
+) -> Result<Option<String>, String> {
+    let normalized_mac = mac.trim().to_ascii_lowercase();
+    let keys = write_txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+    keys.iter()
+        .map_err(|error| error.to_string())?
+        .filter_map(|entry| {
+            let (key, value) = match entry {
+                Ok(entry) => entry,
+                Err(_) => return None,
+            };
+            let record = match serde_json::from_str::<CustomerDeviceKey>(value.value()) {
+                Ok(record) => record,
+                Err(_) => return None,
+            };
+            (record.session_id == session_id
+                && record.revoked_at.is_none()
+                && record.last_mac.as_deref() == Some(normalized_mac.as_str()))
+                .then(|| key.value().to_string())
+        })
+        .next()
+        .pipe(Ok)
+}
+
 pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<String>, String> {
     let token_hash = hash_recovery_token(token);
     let db = get_db();

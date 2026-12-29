@@ -654,6 +654,7 @@ mod tests {
         disconnected.disconnected_at =
             Some(now.saturating_sub(crate::utils::db::configured_wifi_grace_seconds() + 1));
         disconnected.last_accounted_at = disconnected.disconnected_at.unwrap();
+        disconnected.paused = true;
         let db = crate::utils::db::get_db();
         let txn = db.begin_write().unwrap();
         {

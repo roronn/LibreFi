@@ -35,5 +35,12 @@ jobs:
       - name: Lint provisioning script
         run: shellcheck --severity=style --shell=sh scripts/monitoring_librefi_v7.sh
 
+      - name: Verify management DNS redirect
+        run: |
+          grep -Fq "uci set firewall.librefi_dns_management='redirect'" scripts/monitoring_librefi_v7.sh
+          grep -Fq "uci set firewall.librefi_dns_management.src_dport='53'" scripts/monitoring_librefi_v7.sh
+          grep -Fq 'uci set firewall.librefi_dns_management.dest_ip="$MGMT_IP"' scripts/monitoring_librefi_v7.sh
+          grep -Fq 'uci set firewall.librefi_dns_management.dest_port="$DNS_PORT"' scripts/monitoring_librefi_v7.sh
+
       - name: Check patch whitespace
         run: git diff --check

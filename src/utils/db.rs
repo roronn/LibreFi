@@ -8,6 +8,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const WIFI_GRACE_SECONDS: u64 = 7 * 60;
 
+pub fn disconnect_grace_elapsed(disconnected_at: u64, now: u64, grace_seconds: u64) -> bool {
+    now >= disconnected_at.saturating_add(grace_seconds)
+}
+
+pub fn session_recovery_grace_elapsed(session: &Session, now: u64) -> bool {
+    session.disconnected_at.is_some_and(|disconnected_at| {
+        disconnect_grace_elapsed(disconnected_at, now, configured_wifi_grace_seconds())
+    })
+}
+
 pub fn configured_wifi_grace_seconds() -> u64 {
     let Some(db) = DB.get() else {
         return WIFI_GRACE_SECONDS;
@@ -3443,9 +3453,9 @@ pub struct Voucher {
 /// Voucher crediting and voucher association are committed in one transaction.
 /// Redeem an unused voucher for the session authenticated by its browser token,
 /// or recover an existing session with its current used voucher while the session
-/// still has credit. Recovery is allowed immediately after disconnection; the
-/// seven-minute grace period limits disconnected-time credit consumption only.
-/// A matching original device association is required for used-voucher recovery.
+/// still has credit. Recovery is permitted only after the configured disconnect
+/// grace period has elapsed. A matching original device association is required
+/// for used-voucher recovery.
 pub fn redeem_voucher_for_customer_session(
     code: &str,
     browser_token: Option<&str>,
@@ -3585,10 +3595,13 @@ pub fn redeem_voucher_for_customer_session(
         if session.wifi_connected || session.disconnected_at.is_none() {
             return Err("Voucher recovery requires a disconnected session".to_string());
         }
+        if !session_recovery_grace_elapsed(&session, now) {
+            return Err("Voucher recovery grace period has not elapsed".to_string());
+        }
 
-        // Recovery reconnects the existing session. Settle first so only
-        // disconnected time within the configured grace period is consumed,
-        // then clear the old disconnect timestamp and resume its countdown.
+        // Recovery reconnects the existing session only after the full
+        // configured grace period. Settle first, then clear the disconnect
+        // timestamp and resume the remaining countdown.
         session.set_wifi_connected(true, now);
 
         // Preserve existing browser tokens and registered device keys.
@@ -3833,6 +3846,19 @@ pub fn redeem_voucher_for_customer_session(
 #[cfg(test)]
 mod session_logic_tests {
     use super::*;
+
+    fn backdate_disconnect_grace(session_id: &str) {
+        let now = current_timestamp();
+        let mut session = get_session(session_id).unwrap().unwrap();
+        session.disconnected_at = Some(now.saturating_sub(configured_wifi_grace_seconds()));
+        let encoded = serde_json::to_string(&session).unwrap();
+        let txn = get_db().begin_write().unwrap();
+        {
+            let mut sessions = txn.open_table(SESSIONS_TABLE).unwrap();
+            sessions.insert(session_id, encoded.as_str()).unwrap();
+        }
+        txn.commit().unwrap();
+    }
 
     #[test]
     fn vendo_ip_range_accepts_default_pool_and_rejects_outside_subnet() {
@@ -4160,10 +4186,11 @@ mod session_logic_tests {
             assert_eq!(customer.active_session_id, "test-voucher-session");
         }
 
-        // 4. Recovering a used retail voucher is allowed immediately after
-        // disconnection, consumes no additional credit, and reconnects the
-        // existing session so its countdown resumes.
+        // 4. Recovering a used retail voucher is allowed only after the full
+        // configured disconnect grace, consumes no additional credit, and
+        // reconnects the existing session so its countdown resumes.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         let (recovered_id, recovered_session, credited_again, recovery_token) =
             redeem_voucher_for_customer_session(
                 "TESTVOUCHER1",
@@ -4191,6 +4218,7 @@ mod session_logic_tests {
         // The same recovery code remains reusable after a subsequent
         // disconnect from the same registered device.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         assert!(
             redeem_voucher_for_customer_session("TESTVOUCHER1", None, Some("02:00:00:00:00:12"),)
                 .is_err(),
@@ -4229,10 +4257,11 @@ mod session_logic_tests {
             .expect("Voucher-to-coin payment must issue a coin recovery voucher");
         assert_ne!(coin_recovery_code, "TESTVOUCHER1");
 
-        // The current coin recovery code is also usable immediately after
-        // disconnection, restores only the remaining balance, reconnects the
-        // existing session, and remains reusable after another disconnect.
+        // The current coin recovery code is also usable after the configured
+        // disconnect grace, restores only the remaining balance, reconnects
+        // the existing session, and remains reusable after another disconnect.
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         let (_, recovered_coin_session, coin_credited, returned_token) =
             redeem_voucher_for_customer_session(
                 coin_recovery_code.as_str(),
@@ -4254,6 +4283,7 @@ mod session_logic_tests {
         );
 
         set_session_wifi_connected("test-voucher-session", false).unwrap();
+        backdate_disconnect_grace("test-voucher-session");
         let (_, repeated_coin_recovery, repeated_coin_credited, _) =
             redeem_voucher_for_customer_session(
                 coin_recovery_code.as_str(),
@@ -5163,4 +5193,16 @@ pub fn set_switch_port_label(interface: &str, label: Option<&str>) -> Result<(),
             .map_err(|e| e.to_string())?;
     }
     txn.commit().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod recovery_grace_tests {
+    use super::disconnect_grace_elapsed;
+
+    #[test]
+    fn recovery_grace_requires_the_full_configured_interval() {
+        assert!(!disconnect_grace_elapsed(1_000, 1_419, 420));
+        assert!(disconnect_grace_elapsed(1_000, 1_420, 420));
+        assert!(disconnect_grace_elapsed(1_000, 1_421, 420));
+    }
 }

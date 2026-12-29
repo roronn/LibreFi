@@ -21,6 +21,8 @@ const MAX_INACTIVITY_TIMEOUT_SECONDS: u64 = 900;
 
 static ACTIVE_CUSTOMER_DEVICES: LazyLock<Mutex<HashMap<String, HashSet<String>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static DEVICE_DISCONNECTED_AT: LazyLock<Mutex<HashMap<String, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static CUSTOMER_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -145,6 +147,17 @@ pub fn is_device_active(session_id: &str, device_key_hash: &str) -> bool {
         .unwrap_or(true)
 }
 
+/// Returns the time this registered device was first observed inactive by the
+/// gateway traffic monitor. A missing value means disconnection is not yet
+/// established, so recovery must remain pending.
+pub fn device_disconnected_at(session_id: &str, device_key_hash: &str) -> Option<u64> {
+    let key = format!("{session_id}:{device_key_hash}");
+    DEVICE_DISCONNECTED_AT
+        .lock()
+        .ok()
+        .and_then(|disconnected| disconnected.get(&key).copied())
+}
+
 pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
@@ -158,7 +171,13 @@ fn publish_active_devices(
     now: u64,
     timeout_seconds: u64,
 ) {
+    let previous_disconnected = DEVICE_DISCONNECTED_AT
+        .lock()
+        .map(|disconnected| disconnected.clone())
+        .unwrap_or_default();
     let mut active_by_session = HashMap::<String, HashSet<String>>::new();
+    let mut disconnected_by_device = HashMap::<String, u64>::new();
+
     for (counter_key, client) in clients {
         let Some(device_key_hash) = client.device_key_hash.as_ref() else {
             continue;
@@ -169,10 +188,18 @@ fn publish_active_devices(
                 .entry(client.session_id.clone())
                 .or_default()
                 .insert(device_key_hash.clone());
+        } else {
+            let key = format!("{}:{}", client.session_id, device_key_hash);
+            let disconnected_at = previous_disconnected.get(&key).copied().unwrap_or(now);
+            disconnected_by_device.insert(key, disconnected_at);
         }
     }
+
     if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
         *active = active_by_session;
+    }
+    if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+        *disconnected = disconnected_by_device;
     }
 }
 
@@ -370,7 +397,7 @@ fn read_counter_snapshot() -> Result<HashMap<String, TrafficBytes>, String> {
 }
 
 fn monitor_loop() {
-    let lan_interface = network_config::active_network_config().lan_iface;
+    let mut lan_interface = String::new();
     let mut clients = HashMap::<String, TrackedClient>::new();
     let mut previous_bytes = HashMap::<String, TrafficBytes>::new();
     let mut last_activity_at = HashMap::<String, u64>::new();
@@ -379,8 +406,31 @@ fn monitor_loop() {
     let mut chain_ready = false;
 
     loop {
+        let configured_interface = network_config::active_network_config().lan_iface;
+        if configured_interface != lan_interface {
+            lan_interface = configured_interface;
+            chain_ready = false;
+            clients.clear();
+            previous_bytes.clear();
+            last_activity_at.clear();
+            last_session_request_activity_at.clear();
+            if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+                active.clear();
+            }
+            if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+                disconnected.clear();
+            }
+        }
+
         let settings = configured_settings();
         let now = db::current_timestamp();
+        if lan_interface.is_empty() {
+            eprintln!(
+                "Customer Wi-Fi monitor is waiting for live OpenWrt customer-interface configuration"
+            );
+            thread::sleep(Duration::from_secs(settings.interval_seconds));
+            continue;
+        }
         let interface_available = Command::new("ip")
             .args(["link", "show", "dev", lan_interface.as_str()])
             .output()
@@ -759,4 +809,48 @@ fn traffic_increased(previous: TrafficBytes, current: TrafficBytes) -> bool {
 
 fn inactivity_timeout_elapsed(last_activity_at: u64, now: u64, timeout_seconds: u64) -> bool {
     now.saturating_sub(last_activity_at) >= timeout_seconds
+}
+
+#[cfg(test)]
+mod per_device_disconnect_grace_tests {
+    use super::{TrackedClient, device_disconnected_at, publish_active_devices};
+    use std::collections::HashMap;
+
+    #[test]
+    fn device_disconnect_timestamp_is_stable_until_gateway_traffic_returns() {
+        let session_id = "per-device-grace-test-session";
+        let device_key_hash = "per-device-grace-test-key";
+        let counter_key = "per-device-grace-counter";
+        let clients = HashMap::from([(
+            counter_key.to_string(),
+            TrackedClient {
+                session_id: session_id.to_string(),
+                device_key_hash: Some(device_key_hash.to_string()),
+                ip: "10.0.0.50".to_string(),
+                mac: None,
+            },
+        )]);
+
+        let mut activity = HashMap::from([(counter_key.to_string(), 1_000_u64)]);
+        publish_active_devices(&clients, &activity, 1_120, 120);
+        assert_eq!(
+            device_disconnected_at(session_id, device_key_hash),
+            Some(1_120)
+        );
+
+        publish_active_devices(&clients, &activity, 1_135, 120);
+        assert_eq!(
+            device_disconnected_at(session_id, device_key_hash),
+            Some(1_120),
+            "repeated idle samples must not restart the grace period"
+        );
+
+        activity.insert(counter_key.to_string(), 1_140);
+        publish_active_devices(&clients, &activity, 1_140, 120);
+        assert_eq!(
+            device_disconnected_at(session_id, device_key_hash),
+            None,
+            "gateway traffic must clear the previous disconnect timestamp"
+        );
+    }
 }

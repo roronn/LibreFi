@@ -1,0 +1,60 @@
+name: Regenerate frontend lockfile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: frontend-lockfile-refresh
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    if: github.ref == 'refs/heads/fix/physical-device-identity-recovery'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out approved dependency branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/physical-device-identity-recovery
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+          cache-dependency-path: librefi-reactjs/package-lock.json
+
+      - name: Regenerate lockfile and apply compatible security fixes
+        working-directory: librefi-reactjs
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only --ignore-scripts
+          npm audit --json > npm-audit-all.json || true
+          npm audit --omit=dev --json > npm-audit-production.json || true
+          node -e 'for (const f of ["npm-audit-all.json", "npm-audit-production.json"]) { const r=require("./"+f); console.log(f, r.metadata?.vulnerabilities); }'
+
+      - name: Commit regenerated lockfile
+        run: |
+          if git diff --quiet -- librefi-reactjs/package-lock.json; then
+            echo "Lockfile is already current; no commit required."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add librefi-reactjs/package-lock.json
+          git commit -m "chore(frontend): regenerate dependency lockfile"
+          git push origin HEAD:refs/heads/fix/physical-device-identity-recovery
+
+      - name: Upload refreshed audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dependency-audit-after-lock-refresh
+          path: |
+            librefi-reactjs/npm-audit-all.json
+            librefi-reactjs/npm-audit-production.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -149,11 +149,32 @@ pub fn network_status() -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{VENDO_GATEWAY, VENDO_VLAN_ID};
+    use super::{VENDO_GATEWAY, VENDO_VLAN_ID, parse_active_dhcp_lease_ips};
 
     #[test]
     fn vendo_network_defaults_are_stable() {
         assert_eq!(VENDO_GATEWAY, "10.40.0.1");
         assert_eq!(VENDO_VLAN_ID, 40);
+    }
+
+    #[test]
+    fn active_dhcp_lease_parser_ignores_expired_and_invalid_entries() {
+        let leases = parse_active_dhcp_lease_ips(
+            concat!(
+                "999 aa:bb:cc:dd:ee:01 10.40.0.10 vendo-old *\n",
+                "1001 aa:bb:cc:dd:ee:02 10.40.0.11 vendo-live *\n",
+                "0 aa:bb:cc:dd:ee:03 10.40.0.12 static-vendo *\n",
+                "not-a-time aa:bb:cc:dd:ee:04 10.40.0.13 invalid *\n",
+                "1001 aa:bb:cc:dd:ee:05 not-an-ip invalid *\n"
+            ),
+            1000,
+        );
+
+        assert_eq!(
+            leases,
+            ["10.40.0.11".to_string(), "10.40.0.12".to_string()]
+                .into_iter()
+                .collect()
+        );
     }
 }

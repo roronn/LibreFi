@@ -45,6 +45,8 @@ export default function AdminVendos() {
         dhcp_range_end: string | null;
         dhcp_start: number | null;
         dhcp_limit: number | null;
+        dhcp_leases_available: boolean;
+        active_dhcp_lease_count: number | null;
     } | null>(null);
 
     const adminPayload = useCallback((value: unknown) => JSON.stringify(value), []);
@@ -76,6 +78,8 @@ export default function AdminVendos() {
                     dhcp_range_end: typeof vlanData.dhcp_range_end === "string" ? vlanData.dhcp_range_end : null,
                     dhcp_start: Number.isFinite(Number(vlanData.dhcp_start)) ? Number(vlanData.dhcp_start) : null,
                     dhcp_limit: Number.isFinite(Number(vlanData.dhcp_limit)) ? Number(vlanData.dhcp_limit) : null,
+                    dhcp_leases_available: vlanData.dhcp_leases_available === true,
+                    active_dhcp_lease_count: Number.isFinite(Number(vlanData.active_dhcp_lease_count)) ? Number(vlanData.active_dhcp_lease_count) : null,
                 });
             }
         } catch (error) {
@@ -384,7 +388,14 @@ export default function AdminVendos() {
                     </div>
                 </div>
                 <p className="text-xs text-foreground/50">
-                    Next available Vendo IP suggestion: {suggestedIp || (vendoVlanStatus?.dhcp_configured ? "No free address in the detected DHCP range" : "Not detected")}
+                    DHCP lease verification: {vendoVlanStatus?.dhcp_leases_available
+                        ? `${vendoVlanStatus.active_dhcp_lease_count ?? 0} active lease(s) checked in the Vendo DHCP range.`
+                        : "Unavailable — IP suggestions and assignments are blocked until OpenWrt DHCP leases can be read."}
+                </p>
+                <p className="text-xs text-foreground/50">
+                    Next available Vendo IP suggestion: {suggestedIp || (vendoVlanStatus?.dhcp_configured && vendoVlanStatus?.dhcp_leases_available
+                        ? "No free address in the detected DHCP range"
+                        : "Not verified")}
                 </p>
             </section>
 

@@ -39,8 +39,10 @@ pub fn active_dhcp_lease_ips() -> Result<HashSet<String>, String> {
     let lease_file = uci_get("dhcp.@dnsmasq[0].leasefile")
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "/tmp/dhcp.leases".to_string());
-    let contents = std::fs::read_to_string(&lease_file)
-        .map_err(|_| "Unable to read the active OpenWrt DHCP lease file; IP availability cannot be verified.".to_string())?;
+    let contents = std::fs::read_to_string(&lease_file).map_err(|_| {
+        "Unable to read the active OpenWrt DHCP lease file; IP availability cannot be verified."
+            .to_string()
+    })?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
@@ -121,12 +123,15 @@ pub fn network_status() -> serde_json::Value {
     };
     let dhcp_leases_available = active_leases.is_some();
     let active_dhcp_lease_count = active_leases.as_ref().map(|leases| {
-        leases.iter().filter(|ip| {
-            ip.parse::<Ipv4Addr>().ok().is_some_and(|address| {
-                let numeric = u32::from(address);
-                range_offsets.is_some_and(|(start, end)| numeric >= start && numeric <= end)
+        leases
+            .iter()
+            .filter(|ip| {
+                ip.parse::<Ipv4Addr>().ok().is_some_and(|address| {
+                    let numeric = u32::from(address);
+                    range_offsets.is_some_and(|(start, end)| numeric >= start && numeric <= end)
+                })
             })
-        }).count()
+            .count()
     });
 
     serde_json::json!({

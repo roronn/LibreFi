@@ -489,7 +489,11 @@ pub fn handle_vendos(server: &mut Server) {
             }),
             _ => None,
         };
-        let active_dhcp_leases = if payload.static_ip.as_deref().is_some_and(|ip| !ip.trim().is_empty()) {
+        let active_dhcp_leases = if payload
+            .static_ip
+            .as_deref()
+            .is_some_and(|ip| !ip.trim().is_empty())
+        {
             match crate::utils::vendo_network::active_dhcp_lease_ips() {
                 Ok(leases) => leases,
                 Err(error) => {

@@ -1582,7 +1582,10 @@ pub fn set_vendo_ip_range(range: VendoIpRange) -> Result<VendoIpRange, String> {
     Ok(range)
 }
 
-pub fn suggest_vendo_static_ip_in_range(range: &VendoIpRange, leased_ips: &std::collections::HashSet<String>) -> Result<Option<String>, String> {
+pub fn suggest_vendo_static_ip_in_range(
+    range: &VendoIpRange,
+    leased_ips: &std::collections::HashSet<String>,
+) -> Result<Option<String>, String> {
     let (start, end) = validate_vendo_ip_range(range)?;
     let txn = get_db().begin_read().map_err(|error| error.to_string())?;
     let table = txn
@@ -1677,7 +1680,10 @@ pub fn set_vendo_network_identity(
             ));
         }
         if leased_ips.contains(ip) {
-            return Err("That IP address currently has an active DHCP lease. Choose an unused address.".to_string());
+            return Err(
+                "That IP address currently has an active DHCP lease. Choose an unused address."
+                    .to_string(),
+            );
         }
     }
 

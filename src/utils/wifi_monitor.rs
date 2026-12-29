@@ -787,3 +787,50 @@ fn traffic_increased(previous: TrafficBytes, current: TrafficBytes) -> bool {
 fn inactivity_timeout_elapsed(last_activity_at: u64, now: u64, timeout_seconds: u64) -> bool {
     now.saturating_sub(last_activity_at) >= timeout_seconds
 }
+
+
+#[cfg(test)]
+mod per_device_disconnect_grace_tests {
+    use super::{
+        TrackedClient, device_disconnected_at, publish_active_devices,
+    };
+    use std::collections::HashMap;
+
+    #[test]
+    fn device_disconnect_timestamp_is_stable_until_gateway_traffic_returns() {
+        let session_id = "per-device-grace-test-session";
+        let device_key_hash = "per-device-grace-test-key";
+        let counter_key = "per-device-grace-counter";
+        let clients = HashMap::from([(
+            counter_key.to_string(),
+            TrackedClient {
+                session_id: session_id.to_string(),
+                device_key_hash: Some(device_key_hash.to_string()),
+                ip: "10.0.0.50".to_string(),
+                mac: None,
+            },
+        )]);
+
+        let mut activity = HashMap::from([(counter_key.to_string(), 1_000_u64)]);
+        publish_active_devices(&clients, &activity, 1_120, 120);
+        assert_eq!(
+            device_disconnected_at(session_id, device_key_hash),
+            Some(1_120)
+        );
+
+        publish_active_devices(&clients, &activity, 1_135, 120);
+        assert_eq!(
+            device_disconnected_at(session_id, device_key_hash),
+            Some(1_120),
+            "repeated idle samples must not restart the grace period"
+        );
+
+        activity.insert(counter_key.to_string(), 1_140);
+        publish_active_devices(&clients, &activity, 1_140, 120);
+        assert_eq!(
+            device_disconnected_at(session_id, device_key_hash),
+            None,
+            "gateway traffic must clear the previous disconnect timestamp"
+        );
+    }
+}

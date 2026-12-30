@@ -28,9 +28,6 @@ function User() {
     const [status, setStatus] = useState("--");
     const [voucherOpen, setVoucherOpen] = useState(false);
     const [vendoOfflineNotice, setVendoOfflineNotice] = useState(false);
-    const [selectedVendoName, setSelectedVendoName] = useState(
-        () => localStorage.getItem("librefi_selected_vendo_name") || ""
-    );
     const [branding, setBranding] = useState({
         title: "//NetSnꝍpPisoWifi", subtitle: "",
         title_markup: `<h1 className="text-2xl font-extrabold tracking-tight">
@@ -51,7 +48,6 @@ function User() {
 
     const handleVendoAssigned = useCallback((name: string) => {
         localStorage.setItem("librefi_selected_vendo_name", name);
-        setSelectedVendoName(name);
     }, []);
 
     useEffect(() => {

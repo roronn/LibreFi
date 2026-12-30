@@ -1,7 +1,9 @@
 name: Build one-time voucher cleanup utility
 
 on:
-  workflow_dispatch:
+  push:
+    branches:
+      - maintenance/clear-vouchers-once
 
 permissions:
   contents: read

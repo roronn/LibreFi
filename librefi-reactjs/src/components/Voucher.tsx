@@ -197,7 +197,9 @@ function Voucher({
                                     { cause: joinError }
                                 );
                             }
-                            throw new Error(serverErrorMessage, { cause: joinError });
+                            throw joinError instanceof Error
+                                ? joinError
+                                : new Error(serverErrorMessage);
                         }
                     }
                     throw new Error(serverErrorMessage);

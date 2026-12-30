@@ -91,6 +91,9 @@ export default function CreateEditVoucher({
         setDays(String(Math.floor(selected.rate.time / 86400)));
         setHours(String(Math.floor((selected.rate.time % 86400) / 3600)));
         setMinutes(String(Math.floor((selected.rate.time % 3600) / 60)));
+        // Start with the rate's configured value, but keep the final device
+        // limit editable for this voucher batch.
+        setMaxDevices(String(selected.rate.max_users ?? 1));
     }
 
     async function generateBatch() {
@@ -109,9 +112,7 @@ export default function CreateEditVoucher({
         const selectedRate = mode === "rates"
             ? rates.find((rate) => String(rate.id) === selectedRateId)
             : undefined;
-        const numericMaxDevices = mode === "rates"
-            ? Number(selectedRate?.rate.max_users)
-            : Number(maxDevices);
+        const numericMaxDevices = Number(maxDevices);
 
         if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
             toast.error("Invalid price", {
@@ -275,15 +276,13 @@ export default function CreateEditVoucher({
                                 )}
 
                                 {mode === "rates" && selectedRateId ? (
-                                    <p className="text-xs text-muted-foreground">Price, validity, and maximum devices use the selected rate (Max Users: {rates.find((rate) => String(rate.id) === selectedRateId)?.rate.max_users ?? 1}).</p>
+                                    <p className="text-xs text-muted-foreground">The selected rate supplies the price and validity. You can set the maximum devices for this voucher batch below.</p>
                                 ) : null}
 
-                                {mode === "manual" ? (
-                                    <div className="space-y-1.5">
-                                        <Label>Maximum devices</Label>
-                                        <Input type="number" min="1" step="1" value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} />
-                                    </div>
-                                ) : null}
+                                <div className="space-y-1.5">
+                                    <Label>Maximum devices for this batch</Label>
+                                    <Input type="number" min="1" step="1" value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} />
+                                </div>
 
                                 <div className="space-y-1.5">
                                     <Label>Quantity (1–500)</Label>

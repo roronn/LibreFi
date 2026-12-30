@@ -2233,6 +2233,20 @@ mod tests {
                 .as_deref(),
             Some(target_session_id.as_str())
         );
+        assert_eq!(
+            crate::utils::db::find_session_by_browser_token(&target_browser_token)
+                .unwrap()
+                .as_deref(),
+            Some(target_session_id.as_str()),
+            "The first device must remain linked to the same shared session"
+        );
+        let shared_session = crate::utils::db::get_session(&target_session_id)
+            .unwrap()
+            .expect("the shared session must remain available after the join");
+        assert_eq!(
+            shared_session.remaining_seconds, 900,
+            "joining a second device must not add or split session time"
+        );
         let moved_record = {
             let txn = get_db().begin_read().unwrap();
             let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();

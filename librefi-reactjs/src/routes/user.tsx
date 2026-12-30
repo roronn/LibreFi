@@ -410,11 +410,6 @@ function User() {
             <header className="text-center mb-8">
                 <BrandingMarkup source={branding.title_markup} fallback={branding.title} />
                 <BrandingMarkup source={branding.subtitle_markup} fallback={null} />
-                {selectedVendoName && (
-                    <p className="mt-1 text-xs font-medium text-foreground/70">
-                        {selectedVendoName}
-                    </p>
-                )}
 
                     <div className="mt-3 flex items-center justify-center gap-2 text-sm text-foreground/70">
                         {status === "Testing" ? (

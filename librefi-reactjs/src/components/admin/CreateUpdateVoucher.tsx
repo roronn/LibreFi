@@ -275,7 +275,7 @@ export default function CreateEditVoucher({
                                 )}
 
                                 {mode === "rates" && selectedRateId ? (
-                                    <p className="text-xs text-muted-foreground">Price, validity, and maximum devices use the selected rate (Max Users: {selectedRate?.rate.max_users ?? 1}).</p>
+                                    <p className="text-xs text-muted-foreground">Price, validity, and maximum devices use the selected rate (Max Users: {rates.find((rate) => String(rate.id) === selectedRateId)?.rate.max_users ?? 1}).</p>
                                 ) : null}
 
                                 {mode === "manual" ? (

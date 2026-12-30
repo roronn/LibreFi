@@ -178,17 +178,11 @@ function Voucher({
                         throw new Error(serverErrorMessage);
                     }
 
-                    // The backend explicitly identifies a valid, current
-                    // multi-device retail voucher that must use signed device
-                    // enrollment. Keep the narrow legacy message fallback for
-                    // compatibility with an older backend during deployment.
+                    // Only a backend-confirmed multi-device voucher may
+                    // enter the signed device-join flow. Do not infer join
+                    // permission from human-readable recovery error text.
                     const isRetailVoucher = /^[a-z0-9]{6}$/.test(normalizedCode);
-                    const legacyJoinRequired =
-                        /this voucher can only recover the session from its originally registered device|voucher recovery is only available from the originally registered device|original device association could not be verified|registered device identity could not be verified/i.test(serverErrorMessage);
-                    if (
-                        isRetailVoucher &&
-                        (serverErrorCode === "DEVICE_JOIN_REQUIRED" || legacyJoinRequired)
-                    ) {
+                    if (isRetailVoucher && serverErrorCode === "DEVICE_JOIN_REQUIRED") {
                         try {
                             const joinedBrowserToken = await joinCustomerSession(normalizedCode);
                             await onRedeemed(joinedBrowserToken, normalizedCode, true);

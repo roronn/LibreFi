@@ -3065,6 +3065,28 @@ fn credit_session_for_payment_in_transaction(
             .open_table(VOUCHERS_TABLE)
             .map_err(|e| e.to_string())?;
 
+        // Carry the current voucher's device limit into the coin recovery
+        // credential. Coin payments replace the recovery code, not the
+        // session's device authorization policy.
+        let inherited_max_devices = match result_session.recovery_voucher_code.as_deref() {
+            Some(current_code) => match vouchers
+                .get(current_code)
+                .map_err(|e| e.to_string())?
+            {
+                Some(value) => {
+                    let current_voucher: Voucher =
+                        serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                    if current_voucher.session_id.as_deref() == Some(result_id.as_str()) {
+                        current_voucher.max_devices.max(1)
+                    } else {
+                        1
+                    }
+                }
+                None => 1,
+            },
+            None => 1,
+        };
+
         let mut recovery_code = None;
         for _ in 0..100 {
             let code = generate_coin_recovery_code()?;
@@ -3086,7 +3108,7 @@ fn credit_session_for_payment_in_transaction(
             price: 0.0,
             time: 0,
             used: true,
-            max_devices: 1,
+            max_devices: inherited_max_devices,
             customer_id: Some(customer_id),
             pdf_download_count: 0,
             created_at: Some(now),
@@ -4559,6 +4581,22 @@ mod session_logic_tests {
         assert!(!repeated_credited);
         assert!(repeated_session.wifi_connected);
 
+        // Verify coin recovery vouchers inherit the original voucher's
+        // device limit when replacing its recovery credential.
+        {
+            let write_txn = get_db().begin_write().unwrap();
+            {
+                let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).unwrap();
+                let record = vouchers.get("TESTVOUCHER1").unwrap().unwrap();
+                let mut retail_voucher: Voucher =
+                    serde_json::from_str(record.value()).unwrap();
+                retail_voucher.max_devices = 2;
+                let encoded = serde_json::to_string(&retail_voucher).unwrap();
+                vouchers.insert("TESTVOUCHER1", encoded.as_str()).unwrap();
+            }
+            write_txn.commit().unwrap();
+        }
+
         // A later coin payment must replace the redeemed retail voucher with
         // the session's coin-generated recovery voucher.
         let coin_recovery_session = {
@@ -4579,6 +4617,27 @@ mod session_logic_tests {
             .clone()
             .expect("Voucher-to-coin payment must issue a coin recovery voucher");
         assert_ne!(coin_recovery_code, "TESTVOUCHER1");
+        {
+            let read_txn = get_db().begin_read().unwrap();
+            let vouchers = read_txn.open_table(VOUCHERS_TABLE).unwrap();
+            let record = vouchers.get(coin_recovery_code.as_str()).unwrap().unwrap();
+            let coin_voucher: Voucher = serde_json::from_str(record.value()).unwrap();
+            assert_eq!(coin_voucher.max_devices, 2);
+        }
+        // Keep the remainder of this legacy single-device recovery test
+        // focused on its original grace-period behavior.
+        {
+            let write_txn = get_db().begin_write().unwrap();
+            {
+                let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).unwrap();
+                let record = vouchers.get(coin_recovery_code.as_str()).unwrap().unwrap();
+                let mut coin_voucher: Voucher = serde_json::from_str(record.value()).unwrap();
+                coin_voucher.max_devices = 1;
+                let encoded = serde_json::to_string(&coin_voucher).unwrap();
+                vouchers.insert(coin_recovery_code.as_str(), encoded.as_str()).unwrap();
+            }
+            write_txn.commit().unwrap();
+        }
 
         // The current coin recovery code is also usable after the configured
         // disconnect grace, restores only the remaining balance, reconnects

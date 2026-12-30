@@ -834,17 +834,20 @@ pub fn complete_customer_challenge(
         let can_reauthorize_revoked_key = existing_record
             .as_ref()
             .is_some_and(|record| record.revoked_at.is_some() && voucher.max_devices > 1);
-        let can_move_from_provisional_session = if let Some(record) = existing_record.as_ref() {
+        // A multi-device voucher explicitly permits an already-registered
+        // physical device to join this shared session, even when its identity
+        // was previously associated with another session. The device limit
+        // below is enforced against the destination session before reassignment.
+        // Single-device vouchers retain the original-device restriction.
+        let can_move_from_previous_session = existing_record.as_ref().is_some_and(|record| {
             record.session_id != challenge.session_id
                 && record.revoked_at.is_none()
-                && is_empty_provisional_session(&write_txn, &record.session_id)?
-        } else {
-            false
-        };
+                && voucher.max_devices > 1
+        });
         if existing_record.as_ref().is_some_and(|record| {
             record.session_id != challenge.session_id
                 && !can_reauthorize_revoked_key
-                && !can_move_from_provisional_session
+                && !can_move_from_previous_session
         }) {
             if let Some(record) = existing_record.as_ref() {
                 let prior_session_exists = {
@@ -867,7 +870,7 @@ pub fn complete_customer_challenge(
         }
 
         if can_reauthorize_revoked_key
-            || can_move_from_provisional_session
+            || can_move_from_previous_session
             || (existing_record.is_none() && matching_logical_device_id.is_none())
         {
             let count = {
@@ -924,9 +927,9 @@ pub fn complete_customer_challenge(
             record.public_key = canonical_public_key;
             record.created_at = now;
             record.revoked_at = None;
-        } else if can_move_from_provisional_session {
-            // The key proves possession of this device identity. Move it only
-            // from its own empty /api/init placeholder into the voucher session.
+        } else if can_move_from_previous_session {
+            // The key proves possession of this physical device identity.
+            // A multi-device voucher permits it to join this shared session.
             record.session_id = challenge.session_id.clone();
         }
         record.last_ip = client_ip

@@ -71,8 +71,7 @@ fn is_active_multi_device_retail_voucher(
     let mut settled_session = session.clone();
     settled_session.settle(now);
 
-    voucher.session_id.as_deref() == Some(session_id)
-        && settled_session.recovery_voucher_code.as_deref() == Some(code)
+    settled_session.recovery_voucher_code.as_deref() == Some(code)
         && settled_session.expired_at.is_none()
         && settled_session.remaining_seconds > 0
 }
@@ -561,14 +560,13 @@ pub fn redeem(server: &mut Server) {
                 // Count every failed redemption or recovery attempt, not only
                 // unknown voucher codes. This also slows guessing valid codes
                 // that belong to another device.
-                set_fail_count(&client_key, fail_count.saturating_add(1));
                 if multi_device_join_required(code.as_str()) {
-                    // Do not treat an unregistered browser token as a failed
-                    // same-device recovery. A multi-device retail voucher
-                    // must continue through the signed device-join endpoint.
+                    // A device join is the intended next step, not a failed
+                    // voucher attempt. The join endpoint enforces the slot limit.
                     json_device_join_required(res);
                     return;
                 }
+                set_fail_count(&client_key, fail_count.saturating_add(1));
                 if error == "Voucher not found" {
                     json_error(404, "Voucher not found", res);
                 } else if error == "Voucher recovery requires a disconnected session" {

@@ -250,7 +250,7 @@ export default function CreateEditVoucher({
                                             <option value="">Select a rate</option>
                                             {rates.map((rate) => (
                                                 <option key={rate.id} value={String(rate.id)}>
-                                                    PHP {Number(rate.rate.price).toFixed(2)} — {formatSeconds(rate.rate.time, 0)} — Max devices: {rate.rate.max_users}
+                                                    PHP {Number(rate.rate.price).toFixed(2)} — {formatSeconds(rate.rate.time, 0)} — Max Users: {rate.rate.max_users}
                                                 </option>
                                             ))}
                                         </select>

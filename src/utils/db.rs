@@ -3069,10 +3069,7 @@ fn credit_session_for_payment_in_transaction(
         // credential. Coin payments replace the recovery code, not the
         // session's device authorization policy.
         let inherited_max_devices = match result_session.recovery_voucher_code.as_deref() {
-            Some(current_code) => match vouchers
-                .get(current_code)
-                .map_err(|e| e.to_string())?
-            {
+            Some(current_code) => match vouchers.get(current_code).map_err(|e| e.to_string())? {
                 Some(value) => {
                     let current_voucher: Voucher =
                         serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
@@ -4588,8 +4585,7 @@ mod session_logic_tests {
             {
                 let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).unwrap();
                 let record = vouchers.get("TESTVOUCHER1").unwrap().unwrap();
-                let mut retail_voucher: Voucher =
-                    serde_json::from_str(record.value()).unwrap();
+                let mut retail_voucher: Voucher = serde_json::from_str(record.value()).unwrap();
                 drop(record);
                 retail_voucher.max_devices = 2;
                 let encoded = serde_json::to_string(&retail_voucher).unwrap();
@@ -4636,7 +4632,9 @@ mod session_logic_tests {
                 drop(record);
                 coin_voucher.max_devices = 1;
                 let encoded = serde_json::to_string(&coin_voucher).unwrap();
-                vouchers.insert(coin_recovery_code.as_str(), encoded.as_str()).unwrap();
+                vouchers
+                    .insert(coin_recovery_code.as_str(), encoded.as_str())
+                    .unwrap();
             }
             write_txn.commit().unwrap();
         }

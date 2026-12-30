@@ -60,63 +60,6 @@ pub struct CustomerAuthResult {
     pub browser_token: Option<String>,
 }
 
-fn is_empty_provisional_session(
-    write_txn: &redb::WriteTransaction,
-    session_id: &str,
-) -> Result<bool, String> {
-    let session_json = {
-        let sessions = write_txn
-            .open_table(SESSIONS_TABLE)
-            .map_err(|error| error.to_string())?;
-        sessions
-            .get(session_id)
-            .map_err(|error| error.to_string())?
-            .map(|value| value.value().to_string())
-    };
-    let Some(session_json) = session_json else {
-        return Ok(false);
-    };
-    let session: crate::utils::db::Session =
-        serde_json::from_str(&session_json).map_err(|error| error.to_string())?;
-
-    // /api/init creates an empty, unnamed session before a customer redeems
-    // a voucher. A proven device key may move from that placeholder only;
-    // any session carrying customer identity, voucher history, or credit
-    // remains protected from cross-session reassignment.
-    // Session creation assigns a customer record even to a brand-new,
-    // empty /api/init placeholder. Accept that generated association only
-    // while it still points back to this same provisional session.
-    let customer_association_is_valid = if let Some(customer_id) = session.customer_id.as_deref() {
-        let customers = write_txn
-            .open_table(CUSTOMERS_TABLE)
-            .map_err(|error| error.to_string())?;
-        let customer_json = customers
-            .get(customer_id)
-            .map_err(|error| error.to_string())?
-            .map(|value| value.value().to_string());
-        drop(customers);
-        match customer_json {
-            Some(encoded) => {
-                let customer: Customer =
-                    serde_json::from_str(&encoded).map_err(|error| error.to_string())?;
-                customer.customer_id == customer_id && customer.active_session_id == session_id
-            }
-            None => false,
-        }
-    } else {
-        true
-    };
-
-    Ok(customer_association_is_valid
-        && session.name.trim().is_empty()
-        && session.remaining_seconds == 0
-        && session.credits.is_empty()
-        && session.recovery_voucher_code.is_none()
-        && session.session_voucher_reference.is_none()
-        && session.expired_at.is_none()
-        && !session.paused)
-}
-
 fn max_devices_for_session(
     write_txn: &redb::WriteTransaction,
     session_id: &str,
@@ -834,17 +777,20 @@ pub fn complete_customer_challenge(
         let can_reauthorize_revoked_key = existing_record
             .as_ref()
             .is_some_and(|record| record.revoked_at.is_some() && voucher.max_devices > 1);
-        let can_move_from_provisional_session = if let Some(record) = existing_record.as_ref() {
+        // A multi-device voucher explicitly permits an already-registered
+        // physical device to join this shared session, even when its identity
+        // was previously associated with another session. The device limit
+        // below is enforced against the destination session before reassignment.
+        // Single-device vouchers retain the original-device restriction.
+        let can_move_from_previous_session = existing_record.as_ref().is_some_and(|record| {
             record.session_id != challenge.session_id
                 && record.revoked_at.is_none()
-                && is_empty_provisional_session(&write_txn, &record.session_id)?
-        } else {
-            false
-        };
+                && voucher.max_devices > 1
+        });
         if existing_record.as_ref().is_some_and(|record| {
             record.session_id != challenge.session_id
                 && !can_reauthorize_revoked_key
-                && !can_move_from_provisional_session
+                && !can_move_from_previous_session
         }) {
             if let Some(record) = existing_record.as_ref() {
                 let prior_session_exists = {
@@ -867,7 +813,7 @@ pub fn complete_customer_challenge(
         }
 
         if can_reauthorize_revoked_key
-            || can_move_from_provisional_session
+            || can_move_from_previous_session
             || (existing_record.is_none() && matching_logical_device_id.is_none())
         {
             let count = {
@@ -924,9 +870,9 @@ pub fn complete_customer_challenge(
             record.public_key = canonical_public_key;
             record.created_at = now;
             record.revoked_at = None;
-        } else if can_move_from_provisional_session {
-            // The key proves possession of this device identity. Move it only
-            // from its own empty /api/init placeholder into the voucher session.
+        } else if can_move_from_previous_session {
+            // The key proves possession of this physical device identity.
+            // A multi-device voucher permits it to join this shared session.
             record.session_id = challenge.session_id.clone();
         }
         record.last_ip = client_ip
@@ -2097,7 +2043,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_device_join_moves_key_from_empty_provisional_session_only() {
+    fn multi_device_join_moves_key_from_prior_session_and_enforces_limit() {
         use crate::utils::db::{
             Session, VOUCHERS_TABLE, Voucher, create_session_without_device,
             generate_browser_token, generate_secure_id, init_test_db_once,
@@ -2123,7 +2069,7 @@ mod tests {
             price: 100.0,
             time: 900,
             used: true,
-            max_devices: 2,
+            max_devices: 3,
             customer_id: None,
             pdf_download_count: 0,
             created_at: Some(now),
@@ -2164,7 +2110,7 @@ mod tests {
             (public_key, result)
         };
 
-        // First device occupies one of the two allowed slots.
+        // First device occupies one of the three allowed slots.
         assert!(join(61, "192.0.2.61").1.unwrap().browser_token.is_some());
 
         // A fresh browser gets an empty /api/init session and registers its
@@ -2256,7 +2202,7 @@ mod tests {
         assert_eq!(moved_record.session_id, target_session_id);
         assert!(moved_record.revoked_at.is_none());
 
-        // A key tied to a session with customer credit must not be moved.
+        // A device with an existing credited session may join a multi-device voucher.
         let protected_session_id = generate_secure_id().unwrap();
         let protected_token = generate_browser_token().unwrap();
         let protected_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
@@ -2308,27 +2254,26 @@ mod tests {
                 ))
                 .to_bytes(),
         );
-        assert!(
-            complete_customer_challenge(
-                "join",
-                &protected_join_id,
-                &protected_public_key,
-                &protected_signature,
-                None,
-                Some(&voucher_code),
-                Some("192.0.2.64"),
-            )
-            .is_err()
-        );
+        let protected_joined = complete_customer_challenge(
+            "join",
+            &protected_join_id,
+            &protected_public_key,
+            &protected_signature,
+            None,
+            Some(&voucher_code),
+            Some("192.0.2.64"),
+        )
+        .expect("a previously used device must join a multi-device voucher");
+        assert_eq!(protected_joined.session_id, target_session_id);
         let protected_record = {
             let txn = get_db().begin_read().unwrap();
             let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
             let encoded = keys.get(protected_key_hash.as_str()).unwrap().unwrap();
             serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
         };
-        assert_eq!(protected_record.session_id, protected_session_id);
+        assert_eq!(protected_record.session_id, target_session_id);
 
-        // The two-device limit still rejects a third device, even if its
+        // The three-device limit still rejects a fourth device, even if its
         // existing key belongs only to an empty provisional session.
         let third_session_id = generate_secure_id().unwrap();
         let third_token = generate_browser_token().unwrap();

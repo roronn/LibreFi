@@ -53,6 +53,7 @@ export default function CreateEditVoucher({
     const [hours, setHours] = useState("");
     const [minutes, setMinutes] = useState("");
     const [quantity, setQuantity] = useState("10");
+    const [maxDevices, setMaxDevices] = useState("1");
     const [loading, setLoading] = useState(false);
     const [open, setOpen] = useState(false);
     const [dialog, setDialog] = useState(false);
@@ -105,8 +106,12 @@ export default function CreateEditVoucher({
         const numericTime =
             numericDays * 86400 + numericHours * 3600 + numericMinutes * 60;
         const numericQuantity = Number(quantity);
-        // Rate Max Users is display-only and must never set voucher device limits.
-        const numericMaxDevices = 1;
+        const selectedRate = mode === "rates"
+            ? rates.find((rate) => String(rate.id) === selectedRateId)
+            : undefined;
+        const numericMaxDevices = mode === "rates"
+            ? Number(selectedRate?.rate.max_users)
+            : Number(maxDevices);
 
         if (!Number.isFinite(numericPrice) || numericPrice <= 0) {
             toast.error("Invalid price", {
@@ -137,6 +142,14 @@ export default function CreateEditVoucher({
         ) {
             toast.error("Invalid quantity", {
                 description: "Quantity must be between 1 and 500.",
+                position: "top-center",
+            });
+            return;
+        }
+
+        if (!Number.isSafeInteger(numericMaxDevices) || numericMaxDevices < 1) {
+            toast.error("Invalid maximum devices", {
+                description: "Maximum devices must be a positive whole number.",
                 position: "top-center",
             });
             return;
@@ -262,7 +275,14 @@ export default function CreateEditVoucher({
                                 )}
 
                                 {mode === "rates" && selectedRateId ? (
-                                    <p className="text-xs text-muted-foreground">Voucher price and validity will use the selected rate.</p>
+                                    <p className="text-xs text-muted-foreground">Price, validity, and maximum devices use the selected rate (Max Users: {selectedRate?.rate.max_users ?? 1}).</p>
+                                ) : null}
+
+                                {mode === "manual" ? (
+                                    <div className="space-y-1.5">
+                                        <Label>Maximum devices</Label>
+                                        <Input type="number" min="1" step="1" value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} />
+                                    </div>
                                 ) : null}
 
                                 <div className="space-y-1.5">

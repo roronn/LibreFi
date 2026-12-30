@@ -163,7 +163,8 @@ fn test_vouchers() {
         json!({
             "price": 10.0,
             "time": 3600,
-            "quantity": 1
+            "quantity": 1,
+            "max_devices": 2
         }),
     )
     .expect("Failed to create voucher for deletion test");
@@ -175,6 +176,11 @@ fn test_vouchers() {
         .as_str()
         .expect("Created voucher has no code")
         .to_string();
+    assert_eq!(
+        created_json["vouchers"][0]["max_devices"],
+        2,
+        "The API must persist the per-batch device limit"
+    );
 
     let deleted =
         admin_delete(&post_url, json!({"code": code})).expect("Failed to delete unused voucher");

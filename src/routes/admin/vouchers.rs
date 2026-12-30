@@ -11,12 +11,7 @@ struct InsertVoucherPayload {
     price: f64,
     time: u32,
     quantity: usize,
-    #[serde(default = "default_voucher_max_devices")]
     max_devices: u64,
-}
-
-fn default_voucher_max_devices() -> u64 {
-    1
 }
 
 #[derive(Deserialize)]

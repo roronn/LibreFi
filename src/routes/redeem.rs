@@ -62,9 +62,11 @@ fn is_active_multi_device_retail_voucher(
     let Some(session_id) = voucher.session_id.as_deref() else {
         return false;
     };
-    if voucher.customer_id.as_deref().is_some_and(|customer_id| {
-        session.customer_id.as_deref() != Some(customer_id)
-    }) {
+    if voucher
+        .customer_id
+        .as_deref()
+        .is_some_and(|customer_id| session.customer_id.as_deref() != Some(customer_id))
+    {
         return false;
     }
 

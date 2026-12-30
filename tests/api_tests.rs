@@ -177,8 +177,7 @@ fn test_vouchers() {
         .expect("Created voucher has no code")
         .to_string();
     assert_eq!(
-        created_json["vouchers"][0]["max_devices"],
-        2,
+        created_json["vouchers"][0]["max_devices"], 2,
         "The API must persist the per-batch device limit"
     );
 

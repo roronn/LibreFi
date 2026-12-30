@@ -63,7 +63,7 @@ pub fn play_pause(server: &mut Server) {
         // Resolve the physical device bound to this browser token. A device
         // may pause the shared session only when no other registered device
         // has recent gateway traffic.
-        let current_device_key = match crate::utils::customer_identity::customer_device_key_for_browser_token(&body.browser_token) {
+        let current_logical_device_id = match crate::utils::customer_identity::customer_device_key_for_browser_token(&session_id, &body.browser_token) {
             Ok(key) => key,
             Err(_) => {
                 res.status = 500;
@@ -126,7 +126,7 @@ pub fn play_pause(server: &mut Server) {
         if !session.paused
             && crate::utils::wifi_monitor::has_other_active_device(
                 &session_id,
-                current_device_key.as_deref(),
+                current_logical_device_id.as_deref(),
             )
         {
             res.status = 409;

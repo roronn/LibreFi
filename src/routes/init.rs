@@ -87,7 +87,7 @@ fn handle_init(
     res: &mut crate::network::server::Response,
     device_mac: Option<String>,
 ) {
-    let device_mac = device_mac.map(|mac| mac.trim().to_ascii_lowercase());
+    let device_mac = device_mac.map(|mac| mac.replace('-', ":").trim().to_ascii_lowercase());
     let now = current_timestamp();
 
     let supplied_token = req
@@ -104,9 +104,8 @@ fn handle_init(
         .next()
         .filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()));
 
-    // Prefer the browser's own token. If another browser on the same
-    // network device has no token, best-effort MAC recognition can attach
-    // a fresh browser token to the one existing session.
+    // Prefer the browser's own token. If it is unavailable, a unique
+    // server-observed MAC association can recognize the same registered device.
     let mut existing_session_id = if let Some(token) = supplied_token {
         match find_session_by_browser_token(token) {
             Ok(id) => id,
@@ -152,20 +151,7 @@ fn handle_init(
                             return;
                         }
                     };
-                    let within_disconnect_grace =
-                        device_session
-                            .disconnected_at
-                            .is_some_and(|disconnected_at| {
-                                now.saturating_sub(disconnected_at)
-                                    < crate::utils::db::configured_wifi_grace_seconds()
-                            });
-                    let device_session_active =
-                        device_session.wifi_connected || within_disconnect_grace;
-
-                    if device_session.remaining_seconds > 0
-                        && device_session.expired_at.is_none()
-                        && device_session_active
-                    {
+                    if device_session.remaining_seconds > 0 && device_session.expired_at.is_none() {
                         let token = match generate_browser_token() {
                             Ok(token) => token,
                             Err(_) => {
@@ -241,23 +227,7 @@ fn handle_init(
 
                 // A stale wifi_connected flag must not keep a zero-credit
                 // session locked to its old device mapping indefinitely.
-                let within_disconnect_grace =
-                    session.disconnected_at.is_some_and(|disconnected_at| {
-                        now.saturating_sub(disconnected_at)
-                            < crate::utils::db::configured_wifi_grace_seconds()
-                    });
-                let session_active = session.wifi_connected || within_disconnect_grace;
-
                 if session.expired_at.is_some() || session.remaining_seconds == 0 {
-                    if within_disconnect_grace {
-                        json_error(
-                            409,
-                            "This session requires its original used voucher for recovery.",
-                            res,
-                        );
-                        return;
-                    }
-
                     let Some(mac) = device_mac.as_deref() else {
                         json_error(409, "Device recognition is unavailable", res);
                         return;
@@ -297,15 +267,6 @@ fn handle_init(
                         }
                     }
                 } else {
-                    if !session_active {
-                        json_error(
-                            409,
-                            "This session requires its original used voucher for recovery.",
-                            res,
-                        );
-                        return;
-                    }
-
                     let token = match generate_browser_token() {
                         Ok(token) => token,
                         Err(_) => {
@@ -363,8 +324,26 @@ fn handle_init(
 
     let _ = crate::utils::db::update_customer_session_ip(&session_id, &req.ip);
     crate::utils::wifi_monitor::record_customer_activity(&session_id);
-    if let Err(error) = crate::utils::db::set_session_wifi_connected(&session_id, true) {
-        eprintln!("Failed to refresh customer gateway connectivity: {}", error);
+    if let Err(error) = crate::utils::db::reconnect_authenticated_customer_session(&session_id, now)
+    {
+        json_error(409, &error, res);
+        return;
+    }
+    if let Ok(Some(logical_device_id)) =
+        crate::utils::customer_identity::customer_device_key_for_browser_token(
+            &session_id,
+            &browser_token,
+        )
+    {
+        crate::utils::wifi_monitor::record_device_activity(&session_id, &logical_device_id);
+        if let Err(error) =
+            crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
+        {
+            eprintln!(
+                "Failed to refresh authenticated customer device authorization: {}",
+                error
+            );
+        }
     }
 
     let session = match settle_and_get_session(&session_id, now) {
@@ -467,10 +446,15 @@ mod tests {
         assert_eq!(res.status, 200);
         let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
         assert_eq!(body["session_id"], original_session);
-        let resolved_token = body["browser_token"].as_str().unwrap();
-        assert_ne!(resolved_token, empty_token);
+        assert_ne!(body["browser_token"], empty_token);
         assert_eq!(
-            find_session_by_browser_token(resolved_token)
+            find_session_by_browser_token(body["browser_token"].as_str().unwrap())
+                .unwrap()
+                .as_deref(),
+            Some(original_session.as_str())
+        );
+        assert_eq!(
+            find_session_by_browser_token(&original_token)
                 .unwrap()
                 .as_deref(),
             Some(original_session.as_str())
@@ -499,9 +483,14 @@ mod tests {
         assert_eq!(res.status, 200);
         let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
         assert_eq!(body["session_id"], original_session);
-        let resolved_token = body["browser_token"].as_str().unwrap();
         assert_eq!(
-            find_session_by_browser_token(resolved_token)
+            find_session_by_browser_token(body["browser_token"].as_str().unwrap())
+                .unwrap()
+                .as_deref(),
+            Some(original_session.as_str())
+        );
+        assert_eq!(
+            find_session_by_browser_token(&original_token)
                 .unwrap()
                 .as_deref(),
             Some(original_session.as_str())
@@ -617,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn expired_mac_linked_session_requires_voucher_recovery() {
+    fn paused_mac_linked_session_reconnects_without_voucher() {
         init_test_db_once();
 
         let mac = test_mac();
@@ -631,6 +620,7 @@ mod tests {
         disconnected.disconnected_at =
             Some(now.saturating_sub(crate::utils::db::configured_wifi_grace_seconds() + 1));
         disconnected.last_accounted_at = disconnected.disconnected_at.unwrap();
+        disconnected.paused = true;
         let db = crate::utils::db::get_db();
         let txn = db.begin_write().unwrap();
         {
@@ -647,7 +637,16 @@ mod tests {
         let mut res = response();
         handle_init(&req, &mut res, Some(mac));
 
-        assert_eq!(res.status, 409);
+        assert_eq!(res.status, 200);
+        let body: serde_json::Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(body["session_id"], original_session);
+        assert_eq!(body["paused"], false);
+        let resumed = crate::utils::db::get_session(&original_session)
+            .unwrap()
+            .unwrap();
+        assert!(!resumed.paused);
+        assert!(resumed.wifi_connected);
+        assert!(resumed.remaining_seconds > 0);
     }
     #[test]
     fn session_status_sync_does_not_mark_customer_connected_or_record_activity() {

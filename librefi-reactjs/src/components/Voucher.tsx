@@ -168,10 +168,16 @@ function Voucher({
                         );
                     }
 
-                    // Only six-character retail vouchers can authorize a
-                    // multi-device join. Seven-character coin recovery codes
-                    // are single-device recovery credentials and use the
-                    // ordinary backend recovery path above.
+                    // Single-device legacy recovery may still require its
+                    // disconnect grace. Do not reinterpret that rejection as a
+                    // request to enroll a different physical device.
+                    if (/Voucher recovery requires a disconnected session|Voucher recovery grace period has not elapsed|session is still connected|disconnect grace period has not elapsed/i.test(serverErrorMessage)) {
+                        throw new Error(serverErrorMessage);
+                    }
+
+                    // Six-character retail vouchers may add a new logical
+                    // device when a slot is available. Seven-character coin
+                    // recovery codes use the ordinary recovery path only.
                     if (/^[a-z0-9]{6}$/.test(normalizedCode)) {
                         try {
                             const joinedBrowserToken = await joinCustomerSession(normalizedCode);
@@ -191,7 +197,9 @@ function Voucher({
                                     { cause: joinError }
                                 );
                             }
-                            throw new Error(serverErrorMessage, { cause: joinError });
+                            throw joinError instanceof Error
+                                ? joinError
+                                : new Error(serverErrorMessage);
                         }
                     }
                     throw new Error(serverErrorMessage);
@@ -201,7 +209,8 @@ function Voucher({
 
                 await onRedeemed(
                     typeof json.browser_token === "string" ? json.browser_token : undefined,
-                    normalizedCode
+                    normalizedCode,
+                    json.recovered === true
                 );
 
                 setCode("");

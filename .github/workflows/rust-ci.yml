@@ -146,6 +146,37 @@ jobs:
         working-directory: librefi-reactjs
         run: npm ci
 
+      - name: Audit frontend dependencies (report only)
+        working-directory: librefi-reactjs
+        run: |
+          npm audit --json > npm-audit-all.json || true
+          npm audit --omit=dev --json > npm-audit-production.json || true
+          node <<'NODE'
+          const fs = require("node:fs");
+          for (const file of ["npm-audit-all.json", "npm-audit-production.json"]) {
+            const report = JSON.parse(fs.readFileSync(file, "utf8"));
+            const counts = report.metadata?.vulnerabilities ?? {};
+            console.log(`\n${file}: ${JSON.stringify(counts)}`);
+            for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
+              const via = (item.via ?? []).map(entry =>
+                typeof entry === "string" ? entry : `${entry.title} (${entry.url ?? "no advisory URL"})`
+              ).join("; ");
+              console.log(`- ${item.severity}: ${name}@${item.range}; direct=${item.isDirect}; fix=${JSON.stringify(item.fixAvailable)}; via=${via}`);
+            }
+          }
+          NODE
+
+      - name: Upload frontend dependency audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dependency-audit
+          path: |
+            librefi-reactjs/npm-audit-all.json
+            librefi-reactjs/npm-audit-production.json
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Lint Admin frontend
         working-directory: librefi-reactjs
         run: npm run lint

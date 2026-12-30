@@ -18,16 +18,26 @@ pub const CUSTOMER_BROWSER_DEVICE_KEYS_TABLE: TableDefinition<&str, &str> =
     TableDefinition::new("customer_browser_device_keys");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct CustomerDeviceKey {
-    key_hash: String,
-    session_id: String,
-    public_key: String,
-    created_at: u64,
-    revoked_at: Option<u64>,
+pub(crate) struct CustomerDeviceKey {
+    pub(crate) key_hash: String,
+    pub(crate) session_id: String,
+    pub(crate) public_key: String,
+    pub(crate) created_at: u64,
+    pub(crate) revoked_at: Option<u64>,
     #[serde(default)]
-    last_ip: Option<String>,
+    pub(crate) last_ip: Option<String>,
     #[serde(default)]
-    last_mac: Option<String>,
+    pub(crate) last_mac: Option<String>,
+    // Legacy keys without this field remain distinct by falling back to key_hash.
+    #[serde(default)]
+    pub(crate) logical_device_id: Option<String>,
+}
+
+fn logical_device_identity(record: &CustomerDeviceKey) -> String {
+    record
+        .logical_device_id
+        .clone()
+        .unwrap_or_else(|| record.key_hash.clone())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,10 +186,37 @@ fn valid_browser_token(token: &str) -> bool {
     token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+// Test-only MAC override for exercising the real MAC-matching path without
+// depending on the CI runner's ARP table.
+#[cfg(test)]
+thread_local! {
+    static TEST_CLIENT_MAC: std::cell::RefCell<Option<(String, String)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn set_test_client_mac(client_ip: &str, mac: Option<&str>) {
+    TEST_CLIENT_MAC.with(|value| {
+        *value.borrow_mut() = mac.map(|mac| (client_ip.to_string(), mac.to_ascii_lowercase()));
+    });
+}
+
 /// Resolve the current IPv4 neighbor entry when the gateway has one. A missing
 /// or incomplete ARP entry is deliberately non-fatal; it must never prevent
 /// customer registration or reconnection.
 fn current_client_mac(client_ip: Option<&str>) -> Option<String> {
+    #[cfg(test)]
+    if let Some(ip) = client_ip {
+        if let Some(mac) = TEST_CLIENT_MAC.with(|value| {
+            value
+                .borrow()
+                .as_ref()
+                .and_then(|(test_ip, mac)| (test_ip == ip).then(|| mac.clone()))
+        }) {
+            return Some(mac);
+        }
+    }
+
     let ip = client_ip?.parse::<std::net::Ipv4Addr>().ok()?.to_string();
     let mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&ip)?
         .replace('-', ":")
@@ -380,18 +417,30 @@ pub fn issue_customer_challenge(
         // that was registered when its session was first established. It must
         // never enroll a new key through the voucher-join path.
         if voucher.max_devices <= 1 {
-            let keys = write_txn
-                .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
-                .map_err(|e| e.to_string())?;
-            let record_json = keys
-                .get(key_hash.as_str())
-                .map_err(|e| e.to_string())?
-                .map(|value| value.value().to_string())
-                .ok_or_else(|| "Original customer device identity is not registered".to_string())?;
-            drop(keys);
-            let record: CustomerDeviceKey =
-                serde_json::from_str(&record_json).map_err(|e| e.to_string())?;
-            if record.session_id != session_id || record.revoked_at.is_some() {
+            let existing_key_is_valid = {
+                let keys = write_txn
+                    .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                    .map_err(|e| e.to_string())?;
+                let record_json = keys
+                    .get(key_hash.as_str())
+                    .map_err(|e| e.to_string())?
+                    .map(|value| value.value().to_string());
+                match record_json {
+                    Some(encoded) => {
+                        let record: CustomerDeviceKey =
+                            serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
+                        record.session_id == session_id && record.revoked_at.is_none()
+                    }
+                    None => false,
+                }
+            };
+            let matching_mac_is_registered = if let Some(mac) = current_client_mac(client_ip) {
+                registered_device_key_for_mac_in_transaction(&write_txn, &session_id, &mac)?
+                    .is_some()
+            } else {
+                false
+            };
+            if !existing_key_is_valid && !matching_mac_is_registered {
                 return Err("Original customer device identity could not be verified".to_string());
             }
         }
@@ -563,8 +612,38 @@ pub fn complete_customer_challenge(
                 .map(|value| value.value().to_string())
         };
 
-        if existing_json.is_none() {
-            let registered_count = keys
+        let matching_logical_device_id = if existing_json.is_none() {
+            let mapped_key_hash = {
+                let mappings = write_txn
+                    .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                    .map_err(|error| error.to_string())?;
+                mappings
+                    .get(token_hash.as_str())
+                    .map_err(|error| error.to_string())?
+                    .map(|value| value.value().to_string())
+            };
+            let mapped_record = if let Some(mapped_key_hash) = mapped_key_hash {
+                keys.get(mapped_key_hash.as_str())
+                    .map_err(|error| error.to_string())?
+                    .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+            } else {
+                None
+            };
+            // The browser token is already mapped server-side to this active
+            // key, so it remains a valid logical-device link even if the
+            // gateway now observes a different randomized MAC address.
+            mapped_record.and_then(|record| {
+                (record.session_id == challenge.session_id && record.revoked_at.is_none())
+                    .then(|| logical_device_identity(&record))
+            })
+        } else {
+            None
+        };
+
+        if existing_json.is_none() && matching_logical_device_id.is_none() {
+            let registered_ids = keys
                 .iter()
                 .map_err(|error| error.to_string())?
                 .map(|entry| {
@@ -574,16 +653,17 @@ pub fn complete_customer_challenge(
                     Ok(
                         if record.session_id == challenge.session_id && record.revoked_at.is_none()
                         {
-                            1usize
+                            Some(logical_device_identity(&record))
                         } else {
-                            0usize
+                            None
                         },
                     )
                 })
                 .collect::<Result<Vec<_>, String>>()?
                 .into_iter()
-                .sum::<usize>();
-            if registered_count as u64 >= max_devices {
+                .flatten()
+                .collect::<std::collections::HashSet<_>>();
+            if registered_ids.len() as u64 >= max_devices {
                 drop(keys);
                 write_txn.commit().map_err(|error| error.to_string())?;
                 return Err("This voucher has reached its device limit".to_string());
@@ -618,6 +698,7 @@ pub fn complete_customer_challenge(
                     .and_then(|ip| ip.parse::<std::net::Ipv4Addr>().ok())
                     .map(|ip| ip.to_string()),
                 last_mac: current_client_mac(client_ip),
+                logical_device_id: matching_logical_device_id.or(Some(generate_secure_id()?)),
             };
             let record_json = serde_json::to_string(&record).map_err(|error| error.to_string())?;
             keys.insert(key_hash.as_str(), record_json.as_str())
@@ -639,6 +720,11 @@ pub fn complete_customer_challenge(
                 .map_err(|error| error.to_string())?;
         }
         write_txn.commit().map_err(|error| error.to_string())?;
+        if let Ok(Some(logical_id)) =
+            customer_device_key_for_browser_token(&challenge.session_id, token)
+        {
+            crate::utils::wifi_monitor::record_device_activity(&challenge.session_id, &logical_id);
+        }
         if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
             crate::debug_eprintln!("Could not authorize registered customer devices: {error}");
         }
@@ -701,7 +787,32 @@ pub fn complete_customer_challenge(
                 .map_err(|e| e.to_string())?
                 .map(|v| v.value().to_string())
         };
-        if voucher.max_devices <= 1 && existing_json.is_none() {
+        let matching_logical_device_id = if existing_json.is_none() {
+            if let Some(mac) = current_client_mac(client_ip) {
+                let key_hash = registered_device_key_for_mac_in_transaction(
+                    &write_txn,
+                    &challenge.session_id,
+                    &mac,
+                )?;
+                if let Some(key_hash) = key_hash {
+                    logical_device_identity_for_key_in_transaction(
+                        &write_txn,
+                        &challenge.session_id,
+                        &key_hash,
+                    )?
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if voucher.max_devices <= 1
+            && existing_json.is_none()
+            && matching_logical_device_id.is_none()
+        {
             write_txn.commit().map_err(|e| e.to_string())?;
             return Err("Original customer device identity could not be verified".to_string());
         }
@@ -711,6 +822,7 @@ pub fn complete_customer_challenge(
             .map_err(|e| e.to_string())?;
 
         if voucher.max_devices <= 1
+            && matching_logical_device_id.is_none()
             && existing_record.as_ref().is_none_or(|record| {
                 record.session_id != challenge.session_id || record.revoked_at.is_some()
             })
@@ -756,7 +868,7 @@ pub fn complete_customer_challenge(
 
         if can_reauthorize_revoked_key
             || can_move_from_provisional_session
-            || existing_record.is_none()
+            || (existing_record.is_none() && matching_logical_device_id.is_none())
         {
             let count = {
                 let keys = write_txn
@@ -768,14 +880,21 @@ pub fn complete_customer_challenge(
                         let (_, value) = entry.map_err(|e| e.to_string())?;
                         let record: CustomerDeviceKey =
                             serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
-                        Ok(usize::from(
-                            record.session_id == challenge.session_id
-                                && record.revoked_at.is_none(),
-                        ))
+                        Ok(
+                            if record.session_id == challenge.session_id
+                                && record.revoked_at.is_none()
+                            {
+                                Some(logical_device_identity(&record))
+                            } else {
+                                None
+                            },
+                        )
                     })
                     .collect::<Result<Vec<_>, String>>()?
                     .into_iter()
-                    .sum::<usize>()
+                    .flatten()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
             };
             if count as u64 >= voucher.max_devices {
                 write_txn.commit().map_err(|e| e.to_string())?;
@@ -783,15 +902,22 @@ pub fn complete_customer_challenge(
             }
         }
 
-        let mut record = existing_record.take().unwrap_or_else(|| CustomerDeviceKey {
-            key_hash: key_hash.clone(),
-            session_id: challenge.session_id.clone(),
-            public_key: canonical_public_key.clone(),
-            created_at: now,
-            revoked_at: None,
-            last_ip: None,
-            last_mac: None,
-        });
+        let mut record = if let Some(existing) = existing_record.take() {
+            existing
+        } else {
+            CustomerDeviceKey {
+                key_hash: key_hash.clone(),
+                session_id: challenge.session_id.clone(),
+                public_key: canonical_public_key.clone(),
+                created_at: now,
+                revoked_at: None,
+                last_ip: None,
+                last_mac: None,
+                logical_device_id: matching_logical_device_id
+                    .clone()
+                    .or(Some(generate_secure_id()?)),
+            }
+        };
         if can_reauthorize_revoked_key {
             // Re-enroll a device whose previous customer account was deleted.
             record.session_id = challenge.session_id.clone();
@@ -808,6 +934,9 @@ pub fn complete_customer_challenge(
             .map(|ip| ip.to_string())
             .or(record.last_ip);
         record.last_mac = current_client_mac(client_ip).or(record.last_mac);
+        if record.logical_device_id.is_none() {
+            record.logical_device_id = matching_logical_device_id.or(Some(generate_secure_id()?));
+        }
 
         let encoded = serde_json::to_string(&record).map_err(|e| e.to_string())?;
         let mut keys = write_txn
@@ -834,6 +963,11 @@ pub fn complete_customer_challenge(
                 .map_err(|e| e.to_string())?;
         }
         write_txn.commit().map_err(|e| e.to_string())?;
+        if let Ok(Some(logical_id)) =
+            customer_device_key_for_browser_token(&challenge.session_id, &browser_token)
+        {
+            crate::utils::wifi_monitor::record_device_activity(&challenge.session_id, &logical_id);
+        }
         if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
             crate::debug_eprintln!("Could not authorize joined customer devices: {error}");
         }
@@ -906,6 +1040,11 @@ pub fn complete_customer_challenge(
     }
 
     write_txn.commit().map_err(|error| error.to_string())?;
+    if let Ok(Some(logical_id)) =
+        customer_device_key_for_browser_token(&challenge.session_id, &browser_token)
+    {
+        crate::utils::wifi_monitor::record_device_activity(&challenge.session_id, &logical_id);
+    }
     if let Err(error) = refresh_customer_session_authorization(&challenge.session_id) {
         crate::debug_eprintln!("Could not authorize authenticated customer devices: {error}");
     }
@@ -916,19 +1055,167 @@ pub fn complete_customer_challenge(
     })
 }
 
-/// Resolve the registered device key associated with an authenticated browser token.
+/// Resolve the logical device identity associated with an authenticated browser token.
+/// Multiple browser keys mapped to one physical device return the same identity.
 /// Legacy tokens without a device mapping return None.
-pub fn customer_device_key_for_browser_token(token: &str) -> Result<Option<String>, String> {
+/// Resolve a browser token to an active registered device key while the
+/// caller already owns the database write transaction.
+pub fn registered_device_key_for_browser_token_in_transaction(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+    token: &str,
+) -> Result<Option<String>, String> {
+    let token_hash = hash_recovery_token(token);
+    let key_hash = {
+        let mappings = write_txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        mappings
+            .get(token_hash.as_str())
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+    let Some(key_hash) = key_hash else {
+        return Ok(None);
+    };
+    let record = {
+        let keys = write_txn
+            .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        keys.get(key_hash.as_str())
+            .map_err(|error| error.to_string())?
+            .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+            .transpose()
+            .map_err(|error| error.to_string())?
+    };
+    Ok(record
+        .filter(|record| record.session_id == session_id && record.revoked_at.is_none())
+        .map(|record| record.key_hash))
+}
+
+/// Find the active registered device key that was last observed with this MAC.
+/// The MAC is only a lookup hint; callers must also require the original used
+/// voucher before using this result to recover a session.
+pub fn logical_device_identity_for_key_in_transaction(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+    key_hash: &str,
+) -> Result<Option<String>, String> {
+    let keys = write_txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+    let record = keys
+        .get(key_hash)
+        .map_err(|error| error.to_string())?
+        .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    Ok(record
+        .filter(|record| record.session_id == session_id && record.revoked_at.is_none())
+        .map(|record| logical_device_identity(&record)))
+}
+
+pub fn registered_device_key_for_mac_in_transaction(
+    write_txn: &redb::WriteTransaction,
+    session_id: &str,
+    mac: &str,
+) -> Result<Option<String>, String> {
+    let normalized_mac = mac.trim().to_ascii_lowercase();
+    let keys = write_txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+    let mut match_for_device: Option<(String, String)> = None;
+    for entry in keys.iter().map_err(|error| error.to_string())? {
+        let (key, value) = entry.map_err(|error| error.to_string())?;
+        let record: CustomerDeviceKey =
+            serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        if record.session_id != session_id
+            || record.revoked_at.is_some()
+            || record.last_mac.as_deref() != Some(normalized_mac.as_str())
+        {
+            continue;
+        }
+
+        let logical_id = logical_device_identity(&record);
+        match match_for_device.as_ref() {
+            Some((_, existing_logical_id)) if existing_logical_id != &logical_id => {
+                // A MAC shared by multiple logical devices is ambiguous. Never
+                // choose whichever database row happens to be iterated first.
+                return Ok(None);
+            }
+            Some(_) => {}
+            None => match_for_device = Some((key.value().to_string(), logical_id)),
+        }
+    }
+    Ok(match_for_device.map(|(key_hash, _)| key_hash))
+}
+
+/// Resolve a MAC to one unambiguous logical device for a session. MAC remains
+/// recognition evidence only; callers must also verify the original used voucher.
+pub fn logical_device_identity_for_mac_in_read_transaction(
+    read_txn: &redb::ReadTransaction,
+    session_id: &str,
+    mac: &str,
+) -> Result<Option<String>, String> {
+    let normalized_mac = mac.trim().to_ascii_lowercase();
+    let keys = read_txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+        .map_err(|error| error.to_string())?;
+    let mut match_for_device: Option<String> = None;
+    for entry in keys.iter().map_err(|error| error.to_string())? {
+        let (_, value) = entry.map_err(|error| error.to_string())?;
+        let record: CustomerDeviceKey =
+            serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+        if record.session_id != session_id
+            || record.revoked_at.is_some()
+            || record.last_mac.as_deref() != Some(normalized_mac.as_str())
+        {
+            continue;
+        }
+
+        let logical_id = logical_device_identity(&record);
+        match match_for_device.as_ref() {
+            Some(existing_logical_id) if existing_logical_id != &logical_id => {
+                return Ok(None);
+            }
+            Some(_) => {}
+            None => match_for_device = Some(logical_id),
+        }
+    }
+    Ok(match_for_device)
+}
+
+pub fn customer_device_key_for_browser_token(
+    session_id: &str,
+    token: &str,
+) -> Result<Option<String>, String> {
     let token_hash = hash_recovery_token(token);
     let db = get_db();
     let txn = db.begin_read().map_err(|error| error.to_string())?;
-    let table = txn
-        .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+    let key_hash = {
+        let table = txn
+            .open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|error| error.to_string())?;
+        table
+            .get(token_hash.as_str())
+            .map_err(|error| error.to_string())?
+            .map(|value| value.value().to_string())
+    };
+    let Some(key_hash) = key_hash else {
+        return Ok(None);
+    };
+    let keys = txn
+        .open_table(CUSTOMER_DEVICE_KEYS_TABLE)
         .map_err(|error| error.to_string())?;
-    table
-        .get(token_hash.as_str())
-        .map_err(|error| error.to_string())
-        .map(|value| value.map(|value| value.value().to_string()))
+    let record = keys
+        .get(key_hash.as_str())
+        .map_err(|error| error.to_string())?
+        .map(|value| serde_json::from_str::<CustomerDeviceKey>(value.value()))
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    Ok(record
+        .filter(|record| record.session_id == session_id && record.revoked_at.is_none())
+        .map(|record| logical_device_identity(&record)))
 }
 
 /// Reconcile every registered device for one customer session with the
@@ -1020,7 +1307,7 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
                     continue;
                 }
 
-                let Some(mac) = record.last_mac else {
+                let Some(mac) = record.last_mac.as_deref() else {
                     continue;
                 };
                 let normalized = mac.trim().replace('-', ":").to_ascii_lowercase();
@@ -1037,11 +1324,18 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
                     target_macs.insert(normalized.clone());
                 }
 
-                if let Some(Some(timeout)) = active_timeouts.get(&record.session_id) {
-                    authorized_macs
-                        .entry(normalized)
-                        .and_modify(|existing| *existing = (*existing).max(*timeout))
-                        .or_insert(*timeout);
+                let logical_device_id = logical_device_identity(&record);
+                let device_is_active = crate::utils::wifi_monitor::is_device_active(
+                    &record.session_id,
+                    &logical_device_id,
+                );
+                if device_is_active {
+                    if let Some(Some(timeout)) = active_timeouts.get(&record.session_id) {
+                        authorized_macs
+                            .entry(normalized)
+                            .and_modify(|existing| *existing = (*existing).max(*timeout))
+                            .or_insert(*timeout);
+                    }
                 }
             }
 
@@ -1052,7 +1346,7 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
         let mut commands = Vec::with_capacity(target_macs.len() * 2);
         for mac in target_macs {
             commands.push(format!(
-                "delete element inet librefi allowed_macs {{ {mac} }}"
+                "destroy element inet librefi allowed_macs {{ {mac} }}"
             ));
             if let Some(timeout) = authorized_macs.get(&mac) {
                 commands.push(format!(
@@ -1067,7 +1361,7 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
 
 /// Returns active device addresses for gateway-side traffic monitoring.
 pub fn list_customer_device_clients()
--> Result<Vec<(String, String, String, Option<String>)>, String> {
+-> Result<Vec<(String, String, String, String, Option<String>)>, String> {
     let db = get_db();
     let txn = db.begin_read().map_err(|error| error.to_string())?;
     let keys = txn
@@ -1080,8 +1374,15 @@ pub fn list_customer_device_clients()
             let (_, value) = entry.map_err(|error| error.to_string())?;
             let record: CustomerDeviceKey =
                 serde_json::from_str(value.value()).map_err(|error| error.to_string())?;
+            let logical_device_id = logical_device_identity(&record);
             Ok(match (record.revoked_at, record.last_ip) {
-                (None, Some(ip)) => Some((record.key_hash, record.session_id, ip, record.last_mac)),
+                (None, Some(ip)) => Some((
+                    record.key_hash.clone(),
+                    logical_device_id,
+                    record.session_id,
+                    ip,
+                    record.last_mac,
+                )),
                 _ => None,
             })
         })
@@ -1183,6 +1484,167 @@ pub fn revoke_customer_credentials_in_transaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_keys_for_one_logical_device_share_one_identity() {
+        let first = CustomerDeviceKey {
+            key_hash: "browser-key-one".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-one".to_string(),
+            created_at: 1,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: Some("physical-device-one".to_string()),
+        };
+        let second = CustomerDeviceKey {
+            key_hash: "browser-key-two".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-two".to_string(),
+            created_at: 2,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: Some("physical-device-one".to_string()),
+        };
+        assert_eq!(
+            logical_device_identity(&first),
+            logical_device_identity(&second)
+        );
+    }
+
+    #[test]
+    fn mac_lookup_rejects_ambiguous_logical_devices() {
+        use crate::utils::db::init_test_db_once;
+
+        init_test_db_once();
+        let session_id = generate_secure_id().unwrap();
+        let mac = "02:00:00:00:ab:cd";
+        let first = CustomerDeviceKey {
+            key_hash: generate_secure_id().unwrap(),
+            session_id: session_id.clone(),
+            public_key: "public-one".to_string(),
+            created_at: 1,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: Some(mac.to_string()),
+            logical_device_id: Some("logical-one".to_string()),
+        };
+        let second = CustomerDeviceKey {
+            key_hash: generate_secure_id().unwrap(),
+            session_id: session_id.clone(),
+            public_key: "public-two".to_string(),
+            created_at: 2,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: Some(mac.to_string()),
+            logical_device_id: Some("logical-one".to_string()),
+        };
+        {
+            let txn = get_db().begin_write().unwrap();
+            let mut keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            keys.insert(
+                first.key_hash.as_str(),
+                serde_json::to_string(&first).unwrap().as_str(),
+            )
+            .unwrap();
+            keys.insert(
+                second.key_hash.as_str(),
+                serde_json::to_string(&second).unwrap().as_str(),
+            )
+            .unwrap();
+            drop(keys);
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_write().unwrap();
+            let resolved =
+                registered_device_key_for_mac_in_transaction(&txn, &session_id, mac).unwrap();
+            assert!(resolved.is_some());
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_write().unwrap();
+            let third = CustomerDeviceKey {
+                key_hash: generate_secure_id().unwrap(),
+                session_id: session_id.clone(),
+                public_key: "public-three".to_string(),
+                created_at: 3,
+                revoked_at: None,
+                last_ip: None,
+                last_mac: Some(mac.to_string()),
+                logical_device_id: Some("logical-two".to_string()),
+            };
+            let mut keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            keys.insert(
+                third.key_hash.as_str(),
+                serde_json::to_string(&third).unwrap().as_str(),
+            )
+            .unwrap();
+            drop(keys);
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_write().unwrap();
+            assert!(
+                registered_device_key_for_mac_in_transaction(&txn, &session_id, mac)
+                    .unwrap()
+                    .is_none()
+            );
+            txn.commit().unwrap();
+        }
+        {
+            let txn = get_db().begin_read().unwrap();
+            assert!(
+                logical_device_identity_for_mac_in_read_transaction(&txn, &session_id, mac)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_key_records_without_logical_ids_remain_readable() {
+        let encoded = r#"{
+            "key_hash":"legacy-browser-key",
+            "session_id":"legacy-session",
+            "public_key":"legacy-public-key",
+            "created_at":1,
+            "revoked_at":null,
+            "last_ip":null,
+            "last_mac":null
+        }"#;
+        let record: CustomerDeviceKey = serde_json::from_str(encoded).unwrap();
+        assert_eq!(logical_device_identity(&record), "legacy-browser-key");
+    }
+
+    #[test]
+    fn legacy_browser_keys_remain_separate_logical_devices() {
+        let first = CustomerDeviceKey {
+            key_hash: "legacy-key-one".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-one".to_string(),
+            created_at: 1,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: None,
+        };
+        let second = CustomerDeviceKey {
+            key_hash: "legacy-key-two".to_string(),
+            session_id: "session".to_string(),
+            public_key: "public-two".to_string(),
+            created_at: 2,
+            revoked_at: None,
+            last_ip: None,
+            last_mac: None,
+            logical_device_id: None,
+        };
+        assert_ne!(
+            logical_device_identity(&first),
+            logical_device_identity(&second)
+        );
+    }
     use ed25519_dalek::{Signer, SigningKey};
 
     #[test]
@@ -1244,7 +1706,10 @@ mod tests {
         );
         create_session_without_device(&session_id, &session, &browser_token).unwrap();
 
-        let signing_key = SigningKey::from_bytes(&[13u8; 32]);
+        // Use a fresh key so this shared test database cannot collide with
+        // another identity test that registers a deterministic public key.
+        let signing_key_bytes = decode_hex::<32>(&generate_secure_id().unwrap()).unwrap();
+        let signing_key = SigningKey::from_bytes(&signing_key_bytes);
         let public_key = encode_hex(signing_key.verifying_key().as_bytes());
 
         let (register_id, register_challenge, _) =
@@ -1264,12 +1729,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(registered.session_id, session_id);
-        assert_eq!(
-            customer_device_key_for_browser_token(&browser_token)
+        let registered_device_id =
+            customer_device_key_for_browser_token(&session_id, &browser_token)
                 .unwrap()
-                .as_deref(),
-            Some(hash_recovery_token(&public_key).as_str())
-        );
+                .expect("registered browser token should map to its logical device");
         assert!(
             complete_customer_challenge(
                 "register",
@@ -1301,10 +1764,10 @@ mod tests {
         assert_eq!(authenticated.session_id, session_id);
         let recovered_token = authenticated.browser_token.unwrap();
         assert_eq!(
-            customer_device_key_for_browser_token(&recovered_token)
+            customer_device_key_for_browser_token(&session_id, &recovered_token)
                 .unwrap()
                 .as_deref(),
-            Some(hash_recovery_token(&public_key).as_str())
+            Some(registered_device_id.as_str())
         );
         assert_eq!(
             find_session_by_browser_token(&recovered_token)
@@ -1359,7 +1822,8 @@ mod tests {
             txn.commit().unwrap();
         }
 
-        let register = |seed: u8, ip: &str| {
+        let register = |seed: u8, ip: &str, mac: &str| {
+            set_test_client_mac(ip, Some(mac));
             let signing_key = SigningKey::from_bytes(&[seed; 32]);
             let public_key = encode_hex(signing_key.verifying_key().as_bytes());
             let (challenge_id, challenge, _) = issue_customer_challenge(
@@ -1387,12 +1851,24 @@ mod tests {
             (public_key, result)
         };
 
-        let (first_key, first) = register(31, "192.168.1.21");
+        let first_mac = "02:00:00:00:01:01";
+        let second_device_mac = "02:00:00:00:01:02";
+        let (first_key, first) = register(31, "192.168.1.21", first_mac);
         assert!(first.unwrap().browser_token.is_some());
-        let (_, second) = register(32, "192.168.1.22");
-        assert!(second.unwrap().browser_token.is_some());
+
+        // A second browser with the same observed MAC joins the existing
+        // logical device instead of consuming another max_devices slot.
+        let (_, second_browser) = register(32, "192.168.1.22", first_mac);
+        assert!(second_browser.unwrap().browser_token.is_some());
+
+        // A different MAC is a distinct logical device and consumes slot two.
+        let (_, second_device) = register(33, "192.168.1.23", second_device_mac);
+        assert!(second_device.unwrap().browser_token.is_some());
 
         // Rejoining with the first key does not consume another device slot.
+        // Keep its original MAC in the test neighbor table so it does not
+        // accidentally make the two logical devices share an address.
+        set_test_client_mac("192.168.1.23", Some(first_mac));
         let signing_key = SigningKey::from_bytes(&[31u8; 32]);
         let (challenge_id, challenge, _) = issue_customer_challenge(
             "join",
@@ -1422,14 +1898,202 @@ mod tests {
             .is_some()
         );
 
-        let (_, third) = register(33, "192.168.1.24");
-        assert!(third.is_err());
-        let registered_for_session = list_customer_device_clients()
+        // A third distinct device must be rejected once both slots are used.
+        let (_, third_device) = register(34, "192.168.1.24", "02:00:00:00:01:03");
+        assert!(third_device.is_err());
+        set_test_client_mac("192.168.1.24", None);
+        let registered_devices_for_session = list_customer_device_clients()
             .unwrap()
             .into_iter()
-            .filter(|(_, registered_session, _, _)| registered_session == &session_id)
-            .count();
-        assert_eq!(registered_for_session, 2);
+            .filter_map(|(_, logical_device_id, registered_session, _, _)| {
+                (registered_session == session_id).then_some(logical_device_id)
+            })
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(registered_devices_for_session.len(), 2);
+    }
+
+    #[test]
+    fn second_browser_linked_to_registered_device_does_not_consume_another_slot() {
+        use crate::utils::db::{
+            Session, VOUCHERS_TABLE, Voucher, create_session_without_device,
+            generate_browser_token, generate_secure_id, init_test_db_once,
+        };
+
+        init_test_db_once();
+        let now = current_timestamp();
+        let session_id = generate_secure_id().unwrap();
+        let first_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mut session = Session::new(
+            "Same physical device test".to_string(),
+            "192.0.2.70".to_string(),
+            now,
+        );
+        session.remaining_seconds = 900;
+        session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(&session_id, &session, &first_token).unwrap();
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 20.0,
+            time: 900,
+            used: true,
+            max_devices: 1,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(now),
+            session_id: Some(session_id.clone()),
+            redeemed_at: Some(now),
+            voucher_reference: None,
+        };
+        let encoded = serde_json::to_string(&voucher).unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(VOUCHERS_TABLE)
+                .unwrap()
+                .insert(voucher_code.as_str(), encoded.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        let first_signing_key = SigningKey::from_bytes(&[71u8; 32]);
+        let first_public_key = encode_hex(first_signing_key.verifying_key().as_bytes());
+        let (register_id, register_challenge, _) = issue_customer_challenge(
+            "register",
+            &first_public_key,
+            Some(&first_token),
+            None,
+            Some("192.0.2.71"),
+        )
+        .unwrap();
+        let register_signature = encode_hex(
+            &first_signing_key
+                .sign(&signature_message(
+                    "register",
+                    &register_id,
+                    &register_challenge,
+                ))
+                .to_bytes(),
+        );
+        complete_customer_challenge(
+            "register",
+            &register_id,
+            &first_public_key,
+            &register_signature,
+            Some(&first_token),
+            None,
+            Some("192.0.2.71"),
+        )
+        .unwrap();
+
+        // The gateway's MAC+voucher recovery path creates a fresh browser
+        // token and maps it to the already-registered logical device key.
+        let second_token = generate_browser_token().unwrap();
+        let second_token_hash = hash_recovery_token(&second_token);
+        let first_key_hash = hash_recovery_token(&first_public_key);
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(BROWSER_TOKENS_TABLE)
+                .unwrap()
+                .insert(second_token_hash.as_str(), session_id.as_str())
+                .unwrap();
+            txn.open_table(CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(second_token_hash.as_str(), first_key_hash.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        // A new browser key presented with the recovered browser token is
+        // attached to the same logical device and does not consume a slot.
+        let second_signing_key = SigningKey::from_bytes(&[72u8; 32]);
+        let second_public_key = encode_hex(second_signing_key.verifying_key().as_bytes());
+        let (second_id, second_challenge, _) = issue_customer_challenge(
+            "register",
+            &second_public_key,
+            Some(&second_token),
+            None,
+            Some("192.0.2.72"),
+        )
+        .unwrap();
+        let second_signature = encode_hex(
+            &second_signing_key
+                .sign(&signature_message(
+                    "register",
+                    &second_id,
+                    &second_challenge,
+                ))
+                .to_bytes(),
+        );
+        complete_customer_challenge(
+            "register",
+            &second_id,
+            &second_public_key,
+            &second_signature,
+            Some(&second_token),
+            None,
+            Some("192.0.2.72"),
+        )
+        .unwrap();
+
+        let first_record = {
+            let txn = get_db().begin_read().unwrap();
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            let encoded = keys.get(first_key_hash.as_str()).unwrap().unwrap();
+            serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
+        };
+        let second_key_hash = hash_recovery_token(&second_public_key);
+        let second_record = {
+            let txn = get_db().begin_read().unwrap();
+            let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
+            let encoded = keys.get(second_key_hash.as_str()).unwrap().unwrap();
+            serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
+        };
+        assert_eq!(
+            logical_device_identity(&first_record),
+            logical_device_identity(&second_record)
+        );
+
+        // A separate browser/device cannot exceed the single-device limit.
+        let third_signing_key = SigningKey::from_bytes(&[73u8; 32]);
+        let third_public_key = encode_hex(third_signing_key.verifying_key().as_bytes());
+        let third_token = generate_browser_token().unwrap();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(BROWSER_TOKENS_TABLE)
+                .unwrap()
+                .insert(
+                    hash_recovery_token(&third_token).as_str(),
+                    session_id.as_str(),
+                )
+                .unwrap();
+            txn.commit().unwrap();
+        }
+        let (third_id, third_challenge, _) = issue_customer_challenge(
+            "register",
+            &third_public_key,
+            Some(&third_token),
+            None,
+            Some("192.0.2.73"),
+        )
+        .unwrap();
+        let third_signature = encode_hex(
+            &third_signing_key
+                .sign(&signature_message("register", &third_id, &third_challenge))
+                .to_bytes(),
+        );
+        assert!(
+            complete_customer_challenge(
+                "register",
+                &third_id,
+                &third_public_key,
+                &third_signature,
+                Some(&third_token),
+                None,
+                Some("192.0.2.73"),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1527,6 +2191,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.0.2.62".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -1603,6 +2268,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.0.2.63".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -1667,6 +2333,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.0.2.65".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
@@ -1732,6 +2399,7 @@ mod tests {
                 revoked_at: None,
                 last_ip: Some("192.168.1.41".to_string()),
                 last_mac: None,
+                logical_device_id: None,
             };
             let encoded = serde_json::to_string(&record).unwrap();
             txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)

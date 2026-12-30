@@ -2541,6 +2541,41 @@ pub fn link_device_and_browser_to_session(
         devices.insert(mac, session_id).map_err(|e| e.to_string())?;
     }
 
+    // When this MAC belongs to a registered physical device, bind the new
+    // browser token to that same logical identity. Ambiguous or unknown MACs
+    // must not silently become an identity for a multi-device session.
+    let registered_key =
+        crate::utils::customer_identity::registered_device_key_for_mac_in_transaction(
+            &write_txn, session_id, mac,
+        )?;
+    let has_registered_keys = {
+        let keys = write_txn
+            .open_table(crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        keys.iter()
+            .map_err(|e| e.to_string())?
+            .map(|entry| {
+                let (_, value) = entry.map_err(|e| e.to_string())?;
+                let record: crate::utils::customer_identity::CustomerDeviceKey =
+                    serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                Ok(record.session_id == session_id && record.revoked_at.is_none())
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .any(|matches| matches)
+    };
+    if has_registered_keys && registered_key.is_none() {
+        return Err("MAC does not identify one registered device in this session".to_string());
+    }
+    if let Some(key_hash) = registered_key {
+        let mut mappings = write_txn
+            .open_table(crate::utils::customer_identity::CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+            .map_err(|e| e.to_string())?;
+        mappings
+            .insert(token_hash.as_str(), key_hash.as_str())
+            .map_err(|e| e.to_string())?;
+    }
+
     write_txn.commit().map_err(|e| e.to_string())
 }
 pub fn settle_and_get_session(session_id: &str, now: u64) -> Result<Option<Session>, String> {
@@ -2673,6 +2708,48 @@ pub fn set_session_wifi_connected(session_id: &str, connected: bool) -> Result<(
         Some(&context),
     );
     Ok(())
+}
+
+/// Reconnect a session after the caller has authenticated its existing
+/// browser token or registered device identity. A paused session is resumed
+/// only while it still has valid, unexpired voucher time.
+pub fn reconnect_authenticated_customer_session(
+    session_id: &str,
+    now: u64,
+) -> Result<Session, String> {
+    let db = get_db();
+    let write_txn = db.begin_write().map_err(|error| error.to_string())?;
+    let mut session = {
+        let sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        let value = sessions
+            .get(session_id)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Customer session not found".to_string())?;
+        serde_json::from_str::<Session>(value.value()).map_err(|error| error.to_string())?
+    };
+
+    session.settle(now);
+    if session.paused {
+        if session.remaining_seconds == 0 || session.expired_at.is_some() {
+            return Err("Customer session has expired and cannot be resumed".to_string());
+        }
+        session.set_paused(false, now);
+    }
+    session.set_wifi_connected(true, now);
+
+    let encoded = serde_json::to_string(&session).map_err(|error| error.to_string())?;
+    {
+        let mut sessions = write_txn
+            .open_table(SESSIONS_TABLE)
+            .map_err(|error| error.to_string())?;
+        sessions
+            .insert(session_id, encoded.as_str())
+            .map_err(|error| error.to_string())?;
+    }
+    write_txn.commit().map_err(|error| error.to_string())?;
+    Ok(session)
 }
 
 /// Automatically pause a shared customer session after every registered
@@ -2988,6 +3065,25 @@ fn credit_session_for_payment_in_transaction(
             .open_table(VOUCHERS_TABLE)
             .map_err(|e| e.to_string())?;
 
+        // Carry the current voucher's device limit into the coin recovery
+        // credential. Coin payments replace the recovery code, not the
+        // session's device authorization policy.
+        let inherited_max_devices = match result_session.recovery_voucher_code.as_deref() {
+            Some(current_code) => match vouchers.get(current_code).map_err(|e| e.to_string())? {
+                Some(value) => {
+                    let current_voucher: Voucher =
+                        serde_json::from_str(value.value()).map_err(|e| e.to_string())?;
+                    if current_voucher.session_id.as_deref() == Some(result_id.as_str()) {
+                        current_voucher.max_devices.max(1)
+                    } else {
+                        1
+                    }
+                }
+                None => 1,
+            },
+            None => 1,
+        };
+
         let mut recovery_code = None;
         for _ in 0..100 {
             let code = generate_coin_recovery_code()?;
@@ -3009,7 +3105,7 @@ fn credit_session_for_payment_in_transaction(
             price: 0.0,
             time: 0,
             used: true,
-            max_devices: 1,
+            max_devices: inherited_max_devices,
             customer_id: Some(customer_id),
             pdf_download_count: 0,
             created_at: Some(now),
@@ -3498,8 +3594,8 @@ pub struct Voucher {
     pub price: f64,
     pub time: u32,
     pub used: bool,
-    /// Maximum unique Ed25519 device keys allowed to join this voucher session.
-    /// Legacy voucher records deserialize to one device.
+    /// Maximum distinct logical customer devices allowed in this voucher session.
+    /// Multiple browser keys may map to one logical device; legacy records default to one.
     #[serde(default = "default_voucher_max_devices")]
     pub max_devices: u64,
     #[serde(default)]
@@ -3544,14 +3640,6 @@ pub fn redeem_voucher_for_customer_session(
     };
 
     if voucher.used {
-        // Multi-device vouchers are recovered through their registered Ed25519
-        // device keys. Do not let the legacy MAC recovery path revoke every key.
-        if voucher.max_devices > 1 {
-            return Err(
-                "Reconnect using a registered device identity for this multi-device voucher"
-                    .to_string(),
-            );
-        }
         if voucher.voucher_reference.is_none() {
             voucher.voucher_reference = Some(format!("VCHREF-{}", &generate_secure_id()?[..16]));
         }
@@ -3565,6 +3653,7 @@ pub fn redeem_voucher_for_customer_session(
         // customer browser retains this token between reconnects.
         // Do not rotate or revoke it during recovery: the same device must be
         // able to reuse this original recovery code after a later disconnect.
+        let mut recovery_logical_device_id: Option<String> = None;
         let new_browser_token = if let Some(token) = browser_token {
             let token = token.trim();
             if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -3581,7 +3670,26 @@ pub fn redeem_voucher_for_customer_session(
                     .map(|value| value.value().to_string())
             };
             match token_session.as_deref() {
-                Some(associated) if associated == session_id => Some(token.to_string()),
+                Some(associated) if associated == session_id => {
+                    let key_hash =
+                        crate::utils::customer_identity::registered_device_key_for_browser_token_in_transaction(
+                            &write_txn,
+                            &session_id,
+                            token,
+                        )?;
+                    if voucher.max_devices > 1 && key_hash.is_none() {
+                        return Err("Reconnect using a registered device identity for this multi-device voucher".to_string());
+                    }
+                    if let Some(key_hash) = key_hash {
+                        recovery_logical_device_id =
+                            crate::utils::customer_identity::logical_device_identity_for_key_in_transaction(
+                                &write_txn,
+                                &session_id,
+                                &key_hash,
+                            )?;
+                    }
+                    Some(token.to_string())
+                }
                 Some(_) => {
                     return Err(
                         "Voucher recovery is only available from the originally registered device"
@@ -3607,11 +3715,40 @@ pub fn redeem_voucher_for_customer_session(
                     .map_err(|error| error.to_string())?
                     .map(|value| value.value().to_string())
             };
-            if associated_session.as_deref() != Some(session_id.as_str()) {
+            let registered_key_hash =
+                crate::utils::customer_identity::registered_device_key_for_mac_in_transaction(
+                    &write_txn,
+                    &session_id,
+                    &normalized_mac,
+                )?;
+            match associated_session.as_deref() {
+                Some(associated) if associated != session_id => {
+                    return Err(
+                        "Voucher recovery is only available from the originally registered device"
+                            .to_string(),
+                    );
+                }
+                None if voucher.max_devices <= 1 => {
+                    return Err(
+                        "Voucher recovery is only available from the originally registered device"
+                            .to_string(),
+                    );
+                }
+                _ => {}
+            }
+            if voucher.max_devices > 1 && registered_key_hash.is_none() {
                 return Err(
-                    "Voucher recovery is only available from the originally registered device"
+                    "Voucher recovery is only available from a registered device identity"
                         .to_string(),
                 );
+            }
+            if let Some(key_hash) = registered_key_hash.as_deref() {
+                recovery_logical_device_id =
+                    crate::utils::customer_identity::logical_device_identity_for_key_in_transaction(
+                        &write_txn,
+                        &session_id,
+                        key_hash,
+                    )?;
             }
 
             let token = generate_browser_token()?;
@@ -3622,6 +3759,14 @@ pub fn redeem_voucher_for_customer_session(
                     .map_err(|error| error.to_string())?;
                 tokens
                     .insert(token_hash.as_str(), session_id.as_str())
+                    .map_err(|error| error.to_string())?;
+            }
+            if let Some(key_hash) = registered_key_hash {
+                let mut mappings = write_txn
+                    .open_table(crate::utils::customer_identity::CUSTOMER_BROWSER_DEVICE_KEYS_TABLE)
+                    .map_err(|error| error.to_string())?;
+                mappings
+                    .insert(token_hash.as_str(), key_hash.as_str())
                     .map_err(|error| error.to_string())?;
             }
             Some(token)
@@ -3659,16 +3804,30 @@ pub fn redeem_voucher_for_customer_session(
             return Err("Voucher session expired".to_string());
         }
 
-        if session.wifi_connected || session.disconnected_at.is_none() {
-            return Err("Voucher recovery requires a disconnected session".to_string());
-        }
-        if !session_recovery_grace_elapsed(&session, now) {
-            return Err("Voucher recovery grace period has not elapsed".to_string());
+        if voucher.max_devices > 1 {
+            let logical_device_id = recovery_logical_device_id
+                .as_deref()
+                .ok_or_else(|| "Registered device identity could not be verified".to_string())?;
+            if crate::utils::wifi_monitor::is_device_active(&session_id, logical_device_id) {
+                return Err("This registered device is already connected".to_string());
+            }
+            // The seven-minute grace governs shared-session auto-pause, not
+            // whether an individually recognized phone may reconnect.
+        } else {
+            if session.wifi_connected || session.disconnected_at.is_none() {
+                return Err("Voucher recovery requires a disconnected session".to_string());
+            }
+            if !session_recovery_grace_elapsed(&session, now) {
+                return Err("Voucher recovery grace period has not elapsed".to_string());
+            }
         }
 
-        // Recovery reconnects the existing session only after the full
-        // configured grace period. Settle first, then clear the disconnect
-        // timestamp and resume the remaining countdown.
+        // Recovery never adds credit. If the shared session was paused
+        // after every phone disconnected, resume only the existing remaining
+        // balance after the registered device has been verified.
+        if session.paused {
+            session.set_paused(false, now);
+        }
         session.set_wifi_connected(true, now);
 
         // Preserve existing browser tokens and registered device keys.
@@ -3925,6 +4084,122 @@ mod session_logic_tests {
             sessions.insert(session_id, encoded.as_str()).unwrap();
         }
         txn.commit().unwrap();
+    }
+
+    #[test]
+    fn multi_device_mac_voucher_recovery_reuses_registered_logical_device_without_credit() {
+        use crate::utils::customer_identity::CUSTOMER_DEVICE_KEYS_TABLE;
+        use crate::utils::wifi_monitor::set_device_recovery_state_for_test;
+
+        init_test_db_once();
+        let now = current_timestamp();
+        let session_id = generate_secure_id().unwrap();
+        let browser_token = generate_browser_token().unwrap();
+        let voucher_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
+        let mac_id = generate_secure_id().unwrap();
+        let mac = format!(
+            "02:00:00:{}:{}:{}",
+            &mac_id[0..2],
+            &mac_id[2..4],
+            &mac_id[4..6],
+        );
+        let logical_device_id = "logical-device-multi-recovery";
+        let public_key = "11".repeat(32);
+        let key_hash = hash_recovery_token(&public_key);
+
+        let mut session = Session::new(
+            "Multi-device MAC recovery".to_string(),
+            "192.0.2.121".to_string(),
+            now,
+        );
+        session.remaining_seconds = 900;
+        session.last_accounted_at = now;
+        session.recovery_voucher_code = Some(voucher_code.clone());
+        create_session_without_device(&session_id, &session, &browser_token).unwrap();
+        let customer_id = get_session(&session_id)
+            .unwrap()
+            .unwrap()
+            .customer_id
+            .expect("created customer session must have a customer ID");
+
+        let voucher = Voucher {
+            code: voucher_code.clone(),
+            price: 20.0,
+            time: 900,
+            used: true,
+            max_devices: 2,
+            customer_id: Some(customer_id),
+            pdf_download_count: 0,
+            created_at: Some(now),
+            session_id: Some(session_id.clone()),
+            redeemed_at: Some(now),
+            voucher_reference: None,
+        };
+        let voucher_json = serde_json::to_string(&voucher).unwrap();
+        let key_json = serde_json::json!({
+            "key_hash": key_hash.as_str(),
+            "session_id": session_id.as_str(),
+            "public_key": public_key.as_str(),
+            "created_at": now,
+            "revoked_at": null,
+            "last_ip": "192.0.2.121",
+            "last_mac": mac.as_str(),
+            "logical_device_id": logical_device_id
+        })
+        .to_string();
+        {
+            let txn = get_db().begin_write().unwrap();
+            txn.open_table(VOUCHERS_TABLE)
+                .unwrap()
+                .insert(voucher_code.as_str(), voucher_json.as_str())
+                .unwrap();
+            txn.open_table(DEVICE_SESSIONS_TABLE)
+                .unwrap()
+                .insert(mac.as_str(), session_id.as_str())
+                .unwrap();
+            txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE)
+                .unwrap()
+                .insert(key_hash.as_str(), key_json.as_str())
+                .unwrap();
+            txn.commit().unwrap();
+        }
+
+        set_device_recovery_state_for_test(
+            &session_id,
+            logical_device_id,
+            false,
+            Some(now.saturating_sub(configured_wifi_grace_seconds())),
+        );
+        let (recovered_id, recovered, credited, new_token) =
+            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac.as_str())).unwrap();
+        assert_eq!(recovered_id, session_id);
+        assert!(!credited, "used-voucher recovery must not add credit");
+        assert!(recovered.wifi_connected);
+        assert!(recovered.remaining_seconds <= 900);
+        let new_token = new_token.expect("MAC recovery must issue a browser token");
+        assert_eq!(
+            find_session_by_browser_token(&new_token).unwrap(),
+            Some(session_id.clone())
+        );
+
+        // Simulate a later disconnect of the same logical device and recover
+        // again with the original voucher and unchanged MAC.
+        let before_repeat = recovered.remaining_seconds;
+        set_device_recovery_state_for_test(
+            &session_id,
+            logical_device_id,
+            false,
+            Some(current_timestamp().saturating_sub(configured_wifi_grace_seconds())),
+        );
+        let (repeated_id, repeated, repeated_credit, _) =
+            redeem_voucher_for_customer_session(&voucher_code, None, Some(mac.as_str())).unwrap();
+        assert_eq!(repeated_id, session_id);
+        assert!(!repeated_credit);
+        assert!(repeated.wifi_connected);
+        assert!(
+            repeated.remaining_seconds <= before_repeat,
+            "repeated recovery must never increase the customer's remaining credit"
+        );
     }
 
     #[test]
@@ -4303,6 +4578,22 @@ mod session_logic_tests {
         assert!(!repeated_credited);
         assert!(repeated_session.wifi_connected);
 
+        // Verify coin recovery vouchers inherit the original voucher's
+        // device limit when replacing its recovery credential.
+        {
+            let write_txn = get_db().begin_write().unwrap();
+            {
+                let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).unwrap();
+                let record = vouchers.get("TESTVOUCHER1").unwrap().unwrap();
+                let mut retail_voucher: Voucher = serde_json::from_str(record.value()).unwrap();
+                drop(record);
+                retail_voucher.max_devices = 2;
+                let encoded = serde_json::to_string(&retail_voucher).unwrap();
+                vouchers.insert("TESTVOUCHER1", encoded.as_str()).unwrap();
+            }
+            write_txn.commit().unwrap();
+        }
+
         // A later coin payment must replace the redeemed retail voucher with
         // the session's coin-generated recovery voucher.
         let coin_recovery_session = {
@@ -4323,6 +4614,30 @@ mod session_logic_tests {
             .clone()
             .expect("Voucher-to-coin payment must issue a coin recovery voucher");
         assert_ne!(coin_recovery_code, "TESTVOUCHER1");
+        {
+            let read_txn = get_db().begin_read().unwrap();
+            let vouchers = read_txn.open_table(VOUCHERS_TABLE).unwrap();
+            let record = vouchers.get(coin_recovery_code.as_str()).unwrap().unwrap();
+            let coin_voucher: Voucher = serde_json::from_str(record.value()).unwrap();
+            assert_eq!(coin_voucher.max_devices, 2);
+        }
+        // Keep the remainder of this legacy single-device recovery test
+        // focused on its original grace-period behavior.
+        {
+            let write_txn = get_db().begin_write().unwrap();
+            {
+                let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).unwrap();
+                let record = vouchers.get(coin_recovery_code.as_str()).unwrap().unwrap();
+                let mut coin_voucher: Voucher = serde_json::from_str(record.value()).unwrap();
+                drop(record);
+                coin_voucher.max_devices = 1;
+                let encoded = serde_json::to_string(&coin_voucher).unwrap();
+                vouchers
+                    .insert(coin_recovery_code.as_str(), encoded.as_str())
+                    .unwrap();
+            }
+            write_txn.commit().unwrap();
+        }
 
         // The current coin recovery code is also usable after the configured
         // disconnect grace, restores only the remaining balance, reconnects

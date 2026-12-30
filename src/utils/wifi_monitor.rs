@@ -25,6 +25,8 @@ static DEVICE_DISCONNECTED_AT: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static CUSTOMER_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+static CUSTOMER_DEVICE_REQUEST_ACTIVITY: LazyLock<Mutex<HashMap<String, u64>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WifiDetectionSettings {
@@ -35,7 +37,7 @@ pub struct WifiDetectionSettings {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct TrackedClient {
     session_id: String,
-    device_key_hash: Option<String>,
+    logical_device_id: Option<String>,
     ip: String,
     mac: Option<String>,
 }
@@ -110,6 +112,24 @@ pub fn record_customer_activity(session_id: &str) {
     }
 }
 
+/// Marks only the cryptographically or token-authenticated logical device as
+/// active. This does not mark the other phones sharing the voucher as active.
+pub fn record_device_activity(session_id: &str, logical_device_id: &str) {
+    let now = db::current_timestamp();
+    if let Ok(mut activity) = CUSTOMER_DEVICE_REQUEST_ACTIVITY.lock() {
+        activity.insert(format!("{session_id}:{logical_device_id}"), now);
+    }
+    if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        active
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(logical_device_id.to_string());
+    }
+    if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+        disconnected.remove(&format!("{session_id}:{logical_device_id}"));
+    }
+}
+
 fn take_customer_request_activity() -> HashMap<String, u64> {
     CUSTOMER_REQUEST_ACTIVITY
         .lock()
@@ -118,50 +138,79 @@ fn take_customer_request_activity() -> HashMap<String, u64> {
 }
 
 /// Returns whether a different registered device for this session has recent
-/// gateway traffic. The current device is excluded by its stable key hash.
+/// gateway traffic. All browser keys belonging to the current logical device
+/// are excluded together.
 fn device_is_active_in(
     active: &HashMap<String, HashSet<String>>,
     session_id: &str,
-    device_key_hash: &str,
+    logical_device_id: &str,
 ) -> bool {
     active
         .get(session_id)
-        .is_some_and(|keys| keys.contains(device_key_hash))
+        .is_some_and(|keys| keys.contains(logical_device_id))
 }
 
 fn has_other_active_device_in(
     active: &HashMap<String, HashSet<String>>,
     session_id: &str,
-    current_device_key: Option<&str>,
+    current_logical_device_id: Option<&str>,
 ) -> bool {
     active.get(session_id).is_some_and(|keys| {
         keys.iter()
-            .any(|key| Some(key.as_str()) != current_device_key)
+            .any(|key| Some(key.as_str()) != current_logical_device_id)
     })
 }
 
-pub fn is_device_active(session_id: &str, device_key_hash: &str) -> bool {
+pub fn is_device_active(session_id: &str, logical_device_id: &str) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
-        .map(|active| device_is_active_in(&active, session_id, device_key_hash))
+        .map(|active| device_is_active_in(&active, session_id, logical_device_id))
         .unwrap_or(true)
 }
 
 /// Returns the time this registered device was first observed inactive by the
 /// gateway traffic monitor. A missing value means disconnection is not yet
 /// established, so recovery must remain pending.
-pub fn device_disconnected_at(session_id: &str, device_key_hash: &str) -> Option<u64> {
-    let key = format!("{session_id}:{device_key_hash}");
+#[cfg(test)]
+pub(crate) fn set_device_recovery_state_for_test(
+    session_id: &str,
+    logical_device_id: &str,
+    active: bool,
+    disconnected_at: Option<u64>,
+) {
+    let key = format!("{session_id}:{logical_device_id}");
+    if let Ok(mut devices) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        let entry = devices.entry(session_id.to_string()).or_default();
+        if active {
+            entry.insert(logical_device_id.to_string());
+        } else {
+            entry.remove(logical_device_id);
+        }
+    }
+    if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
+        match disconnected_at {
+            Some(timestamp) => {
+                disconnected.insert(key, timestamp);
+            }
+            None => {
+                disconnected.remove(&key);
+            }
+        }
+    }
+}
+
+pub fn device_disconnected_at(session_id: &str, logical_device_id: &str) -> Option<u64> {
+    let key = format!("{session_id}:{logical_device_id}");
     DEVICE_DISCONNECTED_AT
         .lock()
         .ok()
         .and_then(|disconnected| disconnected.get(&key).copied())
 }
 
-pub fn has_other_active_device(session_id: &str, current_device_key: Option<&str>) -> bool {
+pub fn has_other_active_device(session_id: &str, current_logical_device_id: Option<&str>) -> bool {
     ACTIVE_CUSTOMER_DEVICES
         .lock()
-        .map(|active| has_other_active_device_in(&active, session_id, current_device_key))
+        .map(|active| has_other_active_device_in(&active, session_id, current_logical_device_id))
         .unwrap_or(true)
 }
 
@@ -170,37 +219,82 @@ fn publish_active_devices(
     last_activity_at: &HashMap<String, u64>,
     now: u64,
     timeout_seconds: u64,
-) {
+) -> HashSet<String> {
     let previous_disconnected = DEVICE_DISCONNECTED_AT
         .lock()
         .map(|disconnected| disconnected.clone())
         .unwrap_or_default();
+    let mut authenticated_activity = CUSTOMER_DEVICE_REQUEST_ACTIVITY
+        .lock()
+        .map(|activity| activity.clone())
+        .unwrap_or_default();
+    authenticated_activity
+        .retain(|_, timestamp| !inactivity_timeout_elapsed(*timestamp, now, timeout_seconds));
+    if let Ok(mut activity) = CUSTOMER_DEVICE_REQUEST_ACTIVITY.lock() {
+        *activity = authenticated_activity.clone();
+    }
     let mut active_by_session = HashMap::<String, HashSet<String>>::new();
     let mut disconnected_by_device = HashMap::<String, u64>::new();
 
     for (counter_key, client) in clients {
-        let Some(device_key_hash) = client.device_key_hash.as_ref() else {
+        let Some(logical_device_id) = client.logical_device_id.as_ref() else {
             continue;
         };
-        let last = last_activity_at.get(counter_key).copied().unwrap_or(now);
+        let request_key = format!("{}:{}", client.session_id, logical_device_id);
+        let last = last_activity_at
+            .get(counter_key)
+            .copied()
+            .unwrap_or(now)
+            .max(
+                authenticated_activity
+                    .get(&request_key)
+                    .copied()
+                    .unwrap_or(0),
+            );
         if !inactivity_timeout_elapsed(last, now, timeout_seconds) {
             active_by_session
                 .entry(client.session_id.clone())
                 .or_default()
-                .insert(device_key_hash.clone());
+                .insert(logical_device_id.clone());
         } else {
-            let key = format!("{}:{}", client.session_id, device_key_hash);
+            let key = format!("{}:{}", client.session_id, logical_device_id);
             let disconnected_at = previous_disconnected.get(&key).copied().unwrap_or(now);
             disconnected_by_device.insert(key, disconnected_at);
         }
     }
 
+    // A logical device may have several browser keys/IPs. If any one of
+    // those browser paths is still active, clear its disconnect marker so a
+    // later idle transition starts a fresh grace period.
+    for (session_id, active_ids) in &active_by_session {
+        for logical_device_id in active_ids {
+            disconnected_by_device.remove(&format!("{session_id}:{logical_device_id}"));
+        }
+    }
+
+    let mut changed_sessions = HashSet::new();
     if let Ok(mut active) = ACTIVE_CUSTOMER_DEVICES.lock() {
+        let all_sessions: HashSet<String> = active
+            .keys()
+            .chain(active_by_session.keys())
+            .cloned()
+            .collect();
+        for session_id in all_sessions {
+            let before = active.get(&session_id).cloned().unwrap_or_default();
+            let after = active_by_session
+                .get(&session_id)
+                .cloned()
+                .unwrap_or_default();
+            if before != after {
+                changed_sessions.insert(session_id);
+            }
+        }
         *active = active_by_session;
     }
     if let Ok(mut disconnected) = DEVICE_DISCONNECTED_AT.lock() {
         *disconnected = disconnected_by_device;
     }
+    changed_sessions
 }
 
 fn session_key(session_id: &str) -> String {
@@ -214,7 +308,7 @@ fn session_key(session_id: &str) -> String {
 
 fn desired_clients(
     sessions: &[(String, Session)],
-    device_clients: &[(String, String, String, Option<String>)],
+    device_clients: &[(String, String, String, String, Option<String>)],
 ) -> HashMap<String, TrackedClient> {
     let sessions_by_id: HashMap<&str, &Session> = sessions
         .iter()
@@ -224,7 +318,7 @@ fn desired_clients(
     let mut sessions_with_device_ip = HashSet::new();
     let mut ip_owners = HashMap::<String, HashSet<String>>::new();
 
-    for (key_hash, session_id, raw_ip, raw_mac) in device_clients {
+    for (key_hash, logical_device_id, session_id, raw_ip, raw_mac) in device_clients {
         let Some(session) = sessions_by_id.get(session_id.as_str()) else {
             continue;
         };
@@ -244,7 +338,7 @@ fn desired_clients(
             session_key(&format!("{session_id}:{key_hash}")),
             TrackedClient {
                 session_id: session_id.clone(),
-                device_key_hash: Some(key_hash.clone()),
+                logical_device_id: Some(logical_device_id.clone()),
                 ip,
                 mac: raw_mac.clone(),
             },
@@ -271,7 +365,7 @@ fn desired_clients(
             session_key(session_id),
             TrackedClient {
                 session_id: session_id.clone(),
-                device_key_hash: None,
+                logical_device_id: None,
                 ip,
                 mac: None,
             },
@@ -502,7 +596,10 @@ fn monitor_loop() {
                     // the inactivity baseline for every tracked client rather
                     // than risk a false disconnect from an unobserved sample.
                     for key in desired.keys() {
-                        last_activity_at.insert(key.clone(), now);
+                        // Preserve each existing phone's inactivity clock when
+                        // another phone joins or disconnects. Only a newly
+                        // observed client receives a fresh baseline.
+                        last_activity_at.entry(key.clone()).or_insert(now);
                     }
                     last_activity_at.retain(|key, _| desired.contains_key(key));
                     previous_bytes.clear();
@@ -552,12 +649,21 @@ fn monitor_loop() {
 
         // Publish per-device activity separately from the aggregate session
         // state. A request from one phone must not make every phone appear active.
-        publish_active_devices(
+        let device_state_changes = publish_active_devices(
             &clients,
             &last_activity_at,
             now,
             settings.inactivity_timeout_seconds,
         );
+        for session_id in device_state_changes {
+            if let Err(error) =
+                crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
+            {
+                eprintln!(
+                    "Customer Wi-Fi monitor could not refresh per-device authorization for {session_id}: {error}"
+                );
+            }
+        }
 
         for (session_id, request_at) in take_customer_request_activity() {
             let last = last_session_request_activity_at
@@ -658,20 +764,29 @@ mod tests {
         let devices = vec![
             (
                 "key-one".to_string(),
+                "logical-device-one".to_string(),
                 "shared-session".to_string(),
                 "192.168.1.10".to_string(),
                 Some("02:00:00:00:00:10".to_string()),
             ),
             (
                 "key-two".to_string(),
+                "logical-device-two".to_string(),
                 "shared-session".to_string(),
                 "192.168.1.11".to_string(),
                 Some("02:00:00:00:00:11".to_string()),
             ),
+            (
+                "key-three".to_string(),
+                "logical-device-one".to_string(),
+                "shared-session".to_string(),
+                "192.168.1.12".to_string(),
+                Some("02:00:00:00:00:12".to_string()),
+            ),
         ];
 
         let clients = desired_clients(&sessions, &devices);
-        assert_eq!(clients.len(), 2);
+        assert_eq!(clients.len(), 3);
         assert!(
             clients
                 .values()
@@ -679,6 +794,17 @@ mod tests {
         );
         assert!(clients.values().any(|client| client.ip == "192.168.1.10"));
         assert!(clients.values().any(|client| client.ip == "192.168.1.11"));
+        assert!(clients.values().any(|client| client.ip == "192.168.1.12"));
+        assert!(
+            clients
+                .values()
+                .any(|client| client.logical_device_id.as_deref() == Some("logical-device-one"))
+        );
+        assert!(
+            clients
+                .values()
+                .any(|client| client.logical_device_id.as_deref() == Some("logical-device-two"))
+        );
     }
 
     #[test]
@@ -734,12 +860,14 @@ mod tests {
         let devices = vec![
             (
                 "key-one".to_string(),
+                "logical-one".to_string(),
                 "first-session".to_string(),
                 "192.168.1.10".to_string(),
                 None,
             ),
             (
                 "key-two".to_string(),
+                "logical-two".to_string(),
                 "second-session".to_string(),
                 "192.168.1.10".to_string(),
                 None,
@@ -817,15 +945,122 @@ mod per_device_disconnect_grace_tests {
     use std::collections::HashMap;
 
     #[test]
+    fn active_browser_path_prevents_logical_device_disconnect_and_restarts_grace() {
+        use super::is_device_active;
+
+        let session_id = "logical-aggregate-session";
+        let logical_device_id = "logical-aggregate-device";
+        let first = "logical-aggregate-browser-one";
+        let second = "logical-aggregate-browser-two";
+        let clients = HashMap::from([
+            (
+                first.to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(logical_device_id.to_string()),
+                    ip: "10.0.0.51".to_string(),
+                    mac: None,
+                },
+            ),
+            (
+                second.to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(logical_device_id.to_string()),
+                    ip: "10.0.0.52".to_string(),
+                    mac: None,
+                },
+            ),
+        ]);
+
+        let activity = HashMap::from([
+            (first.to_string(), 1_000_u64),
+            (second.to_string(), 1_110_u64),
+        ]);
+        publish_active_devices(&clients, &activity, 1_120, 120);
+        assert!(is_device_active(session_id, logical_device_id));
+        assert_eq!(device_disconnected_at(session_id, logical_device_id), None);
+
+        let idle_activity = HashMap::from([
+            (first.to_string(), 1_000_u64),
+            (second.to_string(), 1_000_u64),
+        ]);
+        publish_active_devices(&clients, &idle_activity, 1_300, 120);
+        assert!(!is_device_active(session_id, logical_device_id));
+        assert_eq!(
+            device_disconnected_at(session_id, logical_device_id),
+            Some(1_300)
+        );
+    }
+
+    #[test]
+    fn one_phone_disconnecting_does_not_mark_the_other_phone_disconnected() {
+        use super::is_device_active;
+
+        let session_id = "shared-two-phone-session";
+        let phone_a = "shared-two-phone-a";
+        let phone_b = "shared-two-phone-b";
+        let clients = HashMap::from([
+            (
+                "shared-two-phone-counter-a".to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(phone_a.to_string()),
+                    ip: "10.0.0.61".to_string(),
+                    mac: None,
+                },
+            ),
+            (
+                "shared-two-phone-counter-b".to_string(),
+                TrackedClient {
+                    session_id: session_id.to_string(),
+                    logical_device_id: Some(phone_b.to_string()),
+                    ip: "10.0.0.62".to_string(),
+                    mac: None,
+                },
+            ),
+        ]);
+        let activity = HashMap::from([
+            ("shared-two-phone-counter-a".to_string(), 1_000_u64),
+            ("shared-two-phone-counter-b".to_string(), 1_110_u64),
+        ]);
+
+        let changed = publish_active_devices(&clients, &activity, 1_120, 120);
+        assert!(changed.contains(session_id));
+        assert!(!is_device_active(session_id, phone_a));
+        assert!(is_device_active(session_id, phone_b));
+        assert_eq!(device_disconnected_at(session_id, phone_a), Some(1_120));
+        assert_eq!(device_disconnected_at(session_id, phone_b), None);
+    }
+
+    #[test]
+    fn authenticated_reconnect_marks_only_the_matching_phone_active() {
+        use super::{is_device_active, record_device_activity, set_device_recovery_state_for_test};
+
+        let session_id = "authenticated-reconnect-session";
+        let phone_a = "authenticated-reconnect-phone-a";
+        let phone_b = "authenticated-reconnect-phone-b";
+        set_device_recovery_state_for_test(session_id, phone_a, false, Some(1_000));
+        set_device_recovery_state_for_test(session_id, phone_b, false, Some(1_000));
+
+        record_device_activity(session_id, phone_a);
+
+        assert!(is_device_active(session_id, phone_a));
+        assert!(!is_device_active(session_id, phone_b));
+        assert_eq!(device_disconnected_at(session_id, phone_a), None);
+        assert_eq!(device_disconnected_at(session_id, phone_b), Some(1_000));
+    }
+
+    #[test]
     fn device_disconnect_timestamp_is_stable_until_gateway_traffic_returns() {
         let session_id = "per-device-grace-test-session";
-        let device_key_hash = "per-device-grace-test-key";
+        let logical_device_id = "per-device-grace-test-key";
         let counter_key = "per-device-grace-counter";
         let clients = HashMap::from([(
             counter_key.to_string(),
             TrackedClient {
                 session_id: session_id.to_string(),
-                device_key_hash: Some(device_key_hash.to_string()),
+                logical_device_id: Some(logical_device_id.to_string()),
                 ip: "10.0.0.50".to_string(),
                 mac: None,
             },
@@ -834,13 +1069,13 @@ mod per_device_disconnect_grace_tests {
         let mut activity = HashMap::from([(counter_key.to_string(), 1_000_u64)]);
         publish_active_devices(&clients, &activity, 1_120, 120);
         assert_eq!(
-            device_disconnected_at(session_id, device_key_hash),
+            device_disconnected_at(session_id, logical_device_id),
             Some(1_120)
         );
 
         publish_active_devices(&clients, &activity, 1_135, 120);
         assert_eq!(
-            device_disconnected_at(session_id, device_key_hash),
+            device_disconnected_at(session_id, logical_device_id),
             Some(1_120),
             "repeated idle samples must not restart the grace period"
         );
@@ -848,7 +1083,7 @@ mod per_device_disconnect_grace_tests {
         activity.insert(counter_key.to_string(), 1_140);
         publish_active_devices(&clients, &activity, 1_140, 120);
         assert_eq!(
-            device_disconnected_at(session_id, device_key_hash),
+            device_disconnected_at(session_id, logical_device_id),
             None,
             "gateway traffic must clear the previous disconnect timestamp"
         );

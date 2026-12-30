@@ -1,10 +1,10 @@
 use crate::network::server::{Response, Server};
 use crate::utils::db::{
     BROWSER_TOKENS_TABLE, CONFIG_TABLE, DEVICE_SESSIONS_TABLE, SESSIONS_TABLE, Session,
-    VOUCHERS_TABLE, Voucher, configured_wifi_grace_seconds, current_timestamp,
-    disconnect_grace_elapsed, get_db, hash_recovery_token, redeem_voucher_for_customer_session,
+    VOUCHERS_TABLE, Voucher, current_timestamp, get_db, hash_recovery_token,
+    redeem_voucher_for_customer_session,
 };
-use redb::{ReadableDatabase, ReadableTable};
+use redb::ReadableDatabase;
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -180,6 +180,7 @@ pub fn redeem(server: &mut Server) {
             // Prefer the browser token issued after registered-device
             // authentication. The token is hashed before lookup and is never
             // stored or logged in plaintext.
+            let mut recovery_logical_device_id: Option<String> = None;
             let device_verified = if let Some(token) = body.browser_token.as_deref() {
                 let token = token.trim();
                 if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -193,14 +194,22 @@ pub fn redeem(server: &mut Server) {
                     .get(token_hash.as_str())
                     .map_err(|e| e.to_string())?
                     .map(|value| value.value().to_string());
-                token_session.as_deref() == Some(session_id.as_str())
+                if token_session.as_deref() == Some(session_id.as_str()) {
+                    recovery_logical_device_id =
+                        crate::utils::customer_identity::customer_device_key_for_browser_token(&session_id, token)
+                            .map_err(|error| error.to_string())?;
+                    voucher.max_devices <= 1 || recovery_logical_device_id.is_some()
+                } else {
+                    false
+                }
             } else {
-                // Compatibility fallback for older clients that do not yet
-                // retain a browser token. MAC is resolved server-side only.
+                // MAC is only a lookup hint. The original used voucher is still
+                // required, and multi-device recovery must match an existing
+                // registered key for this same session.
                 let Some(mac) = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip) else {
                     return Ok("device_unverified");
                 };
-                let normalized_mac = mac.trim().to_ascii_lowercase();
+                let normalized_mac = mac.replace('-', ":").trim().to_ascii_lowercase();
                 let devices = read_txn
                     .open_table(DEVICE_SESSIONS_TABLE)
                     .map_err(|e| e.to_string())?;
@@ -208,7 +217,23 @@ pub fn redeem(server: &mut Server) {
                     .get(normalized_mac.as_str())
                     .map_err(|e| e.to_string())?
                     .map(|value| value.value().to_string());
-                associated_session.as_deref() == Some(session_id.as_str())
+                if voucher.max_devices <= 1 {
+                    associated_session.as_deref() == Some(session_id.as_str())
+                } else if associated_session
+                    .as_deref()
+                    .is_some_and(|associated| associated != session_id)
+                {
+                    false
+                } else {
+                    recovery_logical_device_id =
+                        crate::utils::customer_identity::logical_device_identity_for_mac_in_read_transaction(
+                            &read_txn,
+                            &session_id,
+                            &normalized_mac,
+                        )
+                        .map_err(|error| error.to_string())?;
+                    recovery_logical_device_id.is_some()
+                }
             };
             if !device_verified {
                 return Ok("device_mismatch");
@@ -247,29 +272,22 @@ pub fn redeem(server: &mut Server) {
             // Another registered phone may remain online without blocking this
             // phone from restoring its own authorization.
             if voucher.max_devices > 1 {
-                let Some(token) = body.browser_token.as_deref() else {
-                    return Ok("device_mismatch");
-                };
-                let Some(device_key_hash) =
-                    crate::utils::customer_identity::customer_device_key_for_browser_token(token)
-                        .map_err(|error| error.to_string())?
-                else {
+                let Some(device_key_hash) = recovery_logical_device_id else {
                     return Ok("device_mismatch");
                 };
                 if crate::utils::wifi_monitor::is_device_active(&session_id, &device_key_hash) {
                     return Ok("pending");
                 }
-                let Some(disconnected_at) = crate::utils::wifi_monitor::device_disconnected_at(
-                    &session_id,
-                    &device_key_hash,
-                ) else {
-                    return Ok("pending");
-                };
-                if !disconnect_grace_elapsed(
-                    disconnected_at,
-                    status_now,
-                    configured_wifi_grace_seconds(),
-                ) {
+                // The shared seven-minute timer is only for automatic pause.
+                // A registered phone may recover as soon as its own inactivity
+                // has been observed, or after the shared session is paused.
+                if !session.paused
+                    && crate::utils::wifi_monitor::device_disconnected_at(
+                        &session_id,
+                        &device_key_hash,
+                    )
+                    .is_none()
+                {
                     return Ok("pending");
                 }
                 return Ok("recoverable");
@@ -354,13 +372,27 @@ pub fn redeem(server: &mut Server) {
             fail_count = 0;
         }
 
-        let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip);
+        let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip)
+            .map(|mac| mac.replace('-', ":").to_ascii_lowercase());
         match redeem_voucher_for_customer_session(
             code,
             body.browser_token.as_deref(),
             device_mac.as_deref(),
         ) {
             Ok((session_id, session, credited, new_browser_token)) => {
+                if let Some(token) = new_browser_token.as_deref() {
+                    if let Ok(Some(logical_device_id)) =
+                        crate::utils::customer_identity::customer_device_key_for_browser_token(
+                            &session_id,
+                            token,
+                        )
+                    {
+                        crate::utils::wifi_monitor::record_device_activity(
+                            &session_id,
+                            &logical_device_id,
+                        );
+                    }
+                }
                 if let Err(error) =
                     crate::utils::customer_identity::refresh_customer_session_authorization(&session_id)
                 {

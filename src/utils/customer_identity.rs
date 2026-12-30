@@ -60,63 +60,6 @@ pub struct CustomerAuthResult {
     pub browser_token: Option<String>,
 }
 
-fn is_empty_provisional_session(
-    write_txn: &redb::WriteTransaction,
-    session_id: &str,
-) -> Result<bool, String> {
-    let session_json = {
-        let sessions = write_txn
-            .open_table(SESSIONS_TABLE)
-            .map_err(|error| error.to_string())?;
-        sessions
-            .get(session_id)
-            .map_err(|error| error.to_string())?
-            .map(|value| value.value().to_string())
-    };
-    let Some(session_json) = session_json else {
-        return Ok(false);
-    };
-    let session: crate::utils::db::Session =
-        serde_json::from_str(&session_json).map_err(|error| error.to_string())?;
-
-    // /api/init creates an empty, unnamed session before a customer redeems
-    // a voucher. A proven device key may move from that placeholder only;
-    // any session carrying customer identity, voucher history, or credit
-    // remains protected from cross-session reassignment.
-    // Session creation assigns a customer record even to a brand-new,
-    // empty /api/init placeholder. Accept that generated association only
-    // while it still points back to this same provisional session.
-    let customer_association_is_valid = if let Some(customer_id) = session.customer_id.as_deref() {
-        let customers = write_txn
-            .open_table(CUSTOMERS_TABLE)
-            .map_err(|error| error.to_string())?;
-        let customer_json = customers
-            .get(customer_id)
-            .map_err(|error| error.to_string())?
-            .map(|value| value.value().to_string());
-        drop(customers);
-        match customer_json {
-            Some(encoded) => {
-                let customer: Customer =
-                    serde_json::from_str(&encoded).map_err(|error| error.to_string())?;
-                customer.customer_id == customer_id && customer.active_session_id == session_id
-            }
-            None => false,
-        }
-    } else {
-        true
-    };
-
-    Ok(customer_association_is_valid
-        && session.name.trim().is_empty()
-        && session.remaining_seconds == 0
-        && session.credits.is_empty()
-        && session.recovery_voucher_code.is_none()
-        && session.session_voucher_reference.is_none()
-        && session.expired_at.is_none()
-        && !session.paused)
-}
-
 fn max_devices_for_session(
     write_txn: &redb::WriteTransaction,
     session_id: &str,
@@ -1805,7 +1748,7 @@ mod tests {
             price: 20.0,
             time: 900,
             used: true,
-            max_devices: 3,
+            max_devices: 2,
             customer_id: None,
             pdf_download_count: 0,
             created_at: Some(current_timestamp()),
@@ -2126,7 +2069,7 @@ mod tests {
             price: 100.0,
             time: 900,
             used: true,
-            max_devices: 2,
+            max_devices: 3,
             customer_id: None,
             pdf_download_count: 0,
             created_at: Some(now),

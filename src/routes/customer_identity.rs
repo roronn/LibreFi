@@ -86,6 +86,8 @@ pub fn customer_identity(server: &mut Server) {
                     .to_string()
                     .into_bytes();
                     response.content_type = "application/json".to_string();
+                } else if body.purpose == "join" {
+                    json_error(401, &error, response);
                 } else {
                     json_error(401, "Customer identity could not be verified", response);
                 }
@@ -174,7 +176,7 @@ pub fn customer_identity(server: &mut Server) {
                     "Customer device join rejected from {}: {}",
                     request.ip, error
                 );
-                json_error(401, "Voucher could not authorize this device", response);
+                json_error(401, &error, response);
             }
         }
     });

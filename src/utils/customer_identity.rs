@@ -1802,7 +1802,7 @@ mod tests {
             price: 20.0,
             time: 900,
             used: true,
-            max_devices: 2,
+            max_devices: 3,
             customer_id: None,
             pdf_download_count: 0,
             created_at: Some(current_timestamp()),
@@ -2097,7 +2097,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_device_join_moves_key_from_empty_provisional_session_only() {
+    fn multi_device_join_moves_key_from_prior_session_and_enforces_limit() {
         use crate::utils::db::{
             Session, VOUCHERS_TABLE, Voucher, create_session_without_device,
             generate_browser_token, generate_secure_id, init_test_db_once,
@@ -2164,7 +2164,7 @@ mod tests {
             (public_key, result)
         };
 
-        // First device occupies one of the two allowed slots.
+        // First device occupies one of the three allowed slots.
         assert!(join(61, "192.0.2.61").1.unwrap().browser_token.is_some());
 
         // A fresh browser gets an empty /api/init session and registers its
@@ -2256,7 +2256,7 @@ mod tests {
         assert_eq!(moved_record.session_id, target_session_id);
         assert!(moved_record.revoked_at.is_none());
 
-        // A key tied to a session with customer credit must not be moved.
+        // A device with an existing credited session may join a multi-device voucher.
         let protected_session_id = generate_secure_id().unwrap();
         let protected_token = generate_browser_token().unwrap();
         let protected_code = generate_secure_id().unwrap()[..6].to_ascii_lowercase();
@@ -2308,27 +2308,26 @@ mod tests {
                 ))
                 .to_bytes(),
         );
-        assert!(
-            complete_customer_challenge(
-                "join",
-                &protected_join_id,
-                &protected_public_key,
-                &protected_signature,
-                None,
-                Some(&voucher_code),
-                Some("192.0.2.64"),
-            )
-            .is_err()
-        );
+        let protected_joined = complete_customer_challenge(
+            "join",
+            &protected_join_id,
+            &protected_public_key,
+            &protected_signature,
+            None,
+            Some(&voucher_code),
+            Some("192.0.2.64"),
+        )
+        .expect("a previously used device must join a multi-device voucher");
+        assert_eq!(protected_joined.session_id, target_session_id);
         let protected_record = {
             let txn = get_db().begin_read().unwrap();
             let keys = txn.open_table(CUSTOMER_DEVICE_KEYS_TABLE).unwrap();
             let encoded = keys.get(protected_key_hash.as_str()).unwrap().unwrap();
             serde_json::from_str::<CustomerDeviceKey>(encoded.value()).unwrap()
         };
-        assert_eq!(protected_record.session_id, protected_session_id);
+        assert_eq!(protected_record.session_id, target_session_id);
 
-        // The two-device limit still rejects a third device, even if its
+        // The three-device limit still rejects a fourth device, even if its
         // existing key belongs only to an empty provisional session.
         let third_session_id = generate_secure_id().unwrap();
         let third_token = generate_browser_token().unwrap();

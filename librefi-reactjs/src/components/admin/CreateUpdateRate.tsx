@@ -55,7 +55,7 @@ export default function CreateUpdateRate({ getRates, id, price, time, maxUsers, 
                     <div className="border-b p-3"><h4 className="m-0 font-semibold">{id ? "Edit Rate" : "New Rate"}</h4><p className="text-muted-foreground">{id ? "View and update rate details." : "Create a new rate"}</p></div>
                     <div className="space-y-3 p-3 pb-4">
                         <div className="space-y-1.5"><Label>Price</Label><Input type="number" min="0.01" step="0.01" placeholder="E.g 20" onChange={(e) => fields && setFields({ ...fields, price: Number(e.target.value) })} value={fields?.price ?? ""} /></div>
-                        <div className="space-y-1.5"><Label>Max Users</Label><Input type="number" min="1" step="1" inputMode="numeric" placeholder="E.g 10" onChange={(e) => fields && setFields({ ...fields, maxUsers: e.target.value })} value={fields?.maxUsers ?? "1"} /><p className="text-xs text-muted-foreground">Display only; does not change voucher device limits.</p></div>
+                        <div className="space-y-1.5"><Label>Default max devices</Label><Input type="number" min="1" step="1" inputMode="numeric" placeholder="E.g 2" onChange={(e) => fields && setFields({ ...fields, maxUsers: e.target.value })} value={fields?.maxUsers ?? "1"} /><p className="text-xs text-muted-foreground">Prefills the device limit when this rate is selected. You can change it for each voucher batch.</p></div>
                         <div className="space-y-1.5">
                             <Label>Time</Label>
                             <div className="grid grid-cols-3 gap-2">

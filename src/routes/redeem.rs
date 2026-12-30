@@ -59,9 +59,9 @@ fn is_active_multi_device_retail_voucher(
         return false;
     }
 
-    let Some(session_id) = voucher.session_id.as_deref() else {
+    if voucher.session_id.is_none() {
         return false;
-    };
+    }
     if voucher
         .customer_id
         .as_deref()

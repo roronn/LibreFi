@@ -4,7 +4,7 @@ use crate::utils::db::{
     VOUCHERS_TABLE, Voucher, current_timestamp, get_db, hash_recovery_token,
     redeem_voucher_for_customer_session,
 };
-use redb::ReadableDatabase;
+use redb::{ReadableDatabase, ReadableTable};
 use serde::Deserialize;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -36,6 +36,100 @@ fn json_retry_error(status: u16, message: &str, retry_after_seconds: u64, res: &
     res.body = serde_json::json!({
         "error": message,
         "retry_after_seconds": retry_after_seconds
+    })
+    .to_string()
+    .into_bytes();
+    res.content_type = "application/json".to_string();
+}
+
+fn is_active_multi_device_retail_voucher(
+    code: &str,
+    voucher: &Voucher,
+    session: &Session,
+    now: u64,
+) -> bool {
+    if code.len() != 6
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        || voucher.code != code
+        || !voucher.used
+        || voucher.max_devices <= 1
+    {
+        return false;
+    }
+
+    let Some(session_id) = voucher.session_id.as_deref() else {
+        return false;
+    };
+    if voucher.customer_id.as_deref().is_some_and(|customer_id| {
+        session.customer_id.as_deref() != Some(customer_id)
+    }) {
+        return false;
+    }
+
+    let mut settled_session = session.clone();
+    settled_session.settle(now);
+
+    voucher.session_id.as_deref() == Some(session_id)
+        && settled_session.recovery_voucher_code.as_deref() == Some(code)
+        && settled_session.expired_at.is_none()
+        && settled_session.remaining_seconds > 0
+}
+
+/// A valid, current multi-device retail voucher may enroll another device.
+/// The join endpoint performs the actual signature, session, and slot checks.
+fn multi_device_join_required(code: &str) -> bool {
+    if code.len() != 6
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+    {
+        return false;
+    }
+
+    let Ok(read_txn) = get_db().begin_read() else {
+        return false;
+    };
+
+    let voucher_json = {
+        let Ok(vouchers) = read_txn.open_table(VOUCHERS_TABLE) else {
+            return false;
+        };
+        let Ok(Some(value)) = vouchers.get(code) else {
+            return false;
+        };
+        value.value().to_string()
+    };
+    let Ok(voucher) = serde_json::from_str::<Voucher>(&voucher_json) else {
+        return false;
+    };
+    let Some(session_id) = voucher.session_id.as_deref() else {
+        return false;
+    };
+
+    let session_json = {
+        let Ok(sessions) = read_txn.open_table(SESSIONS_TABLE) else {
+            return false;
+        };
+        let Ok(Some(value)) = sessions.get(session_id) else {
+            return false;
+        };
+        value.value().to_string()
+    };
+    let Ok(session) = serde_json::from_str::<Session>(&session_json) else {
+        return false;
+    };
+
+    is_active_multi_device_retail_voucher(code, &voucher, &session, current_timestamp())
+}
+
+fn json_device_join_required(res: &mut Response) {
+    res.status = 409;
+    res.body = serde_json::json!({
+        "ok": false,
+        "code": "DEVICE_JOIN_REQUIRED",
+        "error": "This voucher requires this device to join the existing customer session."
     })
     .to_string()
     .into_bytes();
@@ -122,7 +216,7 @@ pub fn redeem(server: &mut Server) {
             }
         };
 
-        let code = body.code.trim();
+        let code = body.code.trim().to_ascii_lowercase();
 
         if code.is_empty() || code.len() > 64 {
             json_error(400, "Invalid voucher code", res);
@@ -161,7 +255,7 @@ pub fn redeem(server: &mut Server) {
                     .open_table(VOUCHERS_TABLE)
                     .map_err(|e| e.to_string())?;
 
-                match table.get(code).map_err(|e| e.to_string())? {
+                match table.get(code.as_str()).map_err(|e| e.to_string())? {
                     Some(value) => {
                         serde_json::from_str::<Voucher>(value.value()).map_err(|e| e.to_string())?
                     }
@@ -258,7 +352,7 @@ pub fn redeem(server: &mut Server) {
                 serde_json::from_str(&session_json).map_err(|e| e.to_string())?;
 
             // Only the current recovery credential remains valid.
-            if session.recovery_voucher_code.as_deref() != Some(code) {
+            if session.recovery_voucher_code.as_deref() != Some(code.as_str()) {
                 return Ok("superseded");
             }
 
@@ -345,7 +439,7 @@ pub fn redeem(server: &mut Server) {
             }
         };
 
-        let code = body.code.trim();
+        let code = body.code.trim().to_ascii_lowercase();
         if code.is_empty() || code.len() > 64 {
             json_error(400, "Invalid voucher code", res);
             return;
@@ -375,7 +469,7 @@ pub fn redeem(server: &mut Server) {
         let device_mac = crate::utils::get_mac_from_ip::get_mac_from_ip(&req.ip)
             .map(|mac| mac.replace('-', ":").to_ascii_lowercase());
         match redeem_voucher_for_customer_session(
-            code,
+            code.as_str(),
             body.browser_token.as_deref(),
             device_mac.as_deref(),
         ) {
@@ -403,10 +497,10 @@ pub fn redeem(server: &mut Server) {
                 let voucher_details = (|| {
                     let read_txn = get_db().begin_read().ok()?;
                     let table = read_txn.open_table(VOUCHERS_TABLE).ok()?;
-                    let value = table.get(code).ok()??;
+                    let value = table.get(code.as_str()).ok()??;
                     serde_json::from_str::<Voucher>(value.value()).ok()
                 })();
-                let masked_code = masked_voucher_code(code);
+                let masked_code = masked_voucher_code(code.as_str());
                 let voucher_record_ref = voucher_details
                     .as_ref()
                     .and_then(|voucher| voucher.voucher_reference.as_deref())
@@ -468,6 +562,13 @@ pub fn redeem(server: &mut Server) {
                 // unknown voucher codes. This also slows guessing valid codes
                 // that belong to another device.
                 set_fail_count(&client_key, fail_count.saturating_add(1));
+                if multi_device_join_required(code.as_str()) {
+                    // Do not treat an unregistered browser token as a failed
+                    // same-device recovery. A multi-device retail voucher
+                    // must continue through the signed device-join endpoint.
+                    json_device_join_required(res);
+                    return;
+                }
                 if error == "Voucher not found" {
                     json_error(404, "Voucher not found", res);
                 } else if error == "Voucher recovery requires a disconnected session" {
@@ -506,4 +607,82 @@ pub fn redeem(server: &mut Server) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod device_join_handoff_tests {
+    use super::is_active_multi_device_retail_voucher;
+    use crate::utils::db::{Session, Voucher};
+
+    fn sample_voucher(max_devices: u64) -> Voucher {
+        Voucher {
+            code: "3mc1g7".to_string(),
+            price: 100.0,
+            time: 7 * 24 * 60 * 60,
+            used: true,
+            max_devices,
+            customer_id: None,
+            pdf_download_count: 0,
+            created_at: Some(1_000),
+            session_id: Some("shared-session".to_string()),
+            redeemed_at: Some(1_000),
+            voucher_reference: None,
+        }
+    }
+
+    fn sample_session(now: u64) -> Session {
+        let mut session = Session::new(String::new(), "192.0.2.10".to_string(), now);
+        session.remaining_seconds = 600;
+        session.recovery_voucher_code = Some("3mc1g7".to_string());
+        session
+    }
+
+    #[test]
+    fn only_current_active_multi_device_retail_voucher_requests_join() {
+        let now = 1_000;
+        let session = sample_session(now);
+        assert!(is_active_multi_device_retail_voucher(
+            "3mc1g7",
+            &sample_voucher(2),
+            &session,
+            now
+        ));
+        assert!(!is_active_multi_device_retail_voucher(
+            "3mc1g7",
+            &sample_voucher(1),
+            &session,
+            now
+        ));
+
+        let mut unused = sample_voucher(2);
+        unused.used = false;
+        assert!(!is_active_multi_device_retail_voucher(
+            "3mc1g7", &unused, &session, now
+        ));
+
+        let mut superseded = session.clone();
+        superseded.recovery_voucher_code = Some("other1".to_string());
+        assert!(!is_active_multi_device_retail_voucher(
+            "3mc1g7",
+            &sample_voucher(2),
+            &superseded,
+            now
+        ));
+
+        let mut expired = sample_session(now);
+        expired.remaining_seconds = 0;
+        assert!(!is_active_multi_device_retail_voucher(
+            "3mc1g7",
+            &sample_voucher(2),
+            &expired,
+            now
+        ));
+
+        assert!(!is_active_multi_device_retail_voucher(
+            "coin123",
+            &sample_voucher(2),
+            &session,
+            now
+        ));
+    }
 }

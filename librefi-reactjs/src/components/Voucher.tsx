@@ -130,7 +130,7 @@ function Voucher({
             setIsRedeeming(true);
 
             try {
-                const normalizedCode = code.replace(/\s/g, "");
+                const normalizedCode = code.replace(/\s/g, "").toLowerCase();
                 const res = await fetch("/api/redeem", {
                     method: "POST",
                     headers: {
@@ -144,14 +144,17 @@ function Voucher({
 
                 if (!res.ok) {
                     let serverErrorMessage = "Failed to update status";
+                    let serverErrorCode = "";
 
                     let retryAfterSeconds = 0;
                     try {
                         const errorData = await res.json() as {
                             error?: string;
+                            code?: string;
                             retry_after_seconds?: number;
                         };
                         serverErrorMessage = errorData.error || serverErrorMessage;
+                        serverErrorCode = typeof errorData.code === "string" ? errorData.code : "";
                         retryAfterSeconds = typeof errorData.retry_after_seconds === "number"
                             ? Math.max(1, Math.ceil(errorData.retry_after_seconds))
                             : 0;
@@ -175,10 +178,17 @@ function Voucher({
                         throw new Error(serverErrorMessage);
                     }
 
-                    // Six-character retail vouchers may add a new logical
-                    // device when a slot is available. Seven-character coin
-                    // recovery codes use the ordinary recovery path only.
-                    if (/^[a-z0-9]{6}$/.test(normalizedCode)) {
+                    // The backend explicitly identifies a valid, current
+                    // multi-device retail voucher that must use signed device
+                    // enrollment. Keep the narrow legacy message fallback for
+                    // compatibility with an older backend during deployment.
+                    const isRetailVoucher = /^[a-z0-9]{6}$/.test(normalizedCode);
+                    const legacyJoinRequired =
+                        /this voucher can only recover the session from its originally registered device|voucher recovery is only available from the originally registered device|original device association could not be verified|registered device identity could not be verified/i.test(serverErrorMessage);
+                    if (
+                        isRetailVoucher &&
+                        (serverErrorCode === "DEVICE_JOIN_REQUIRED" || legacyJoinRequired)
+                    ) {
                         try {
                             const joinedBrowserToken = await joinCustomerSession(normalizedCode);
                             await onRedeemed(joinedBrowserToken, normalizedCode, true);

@@ -1,0 +1,34 @@
+name: Build one-time voucher cleanup utility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
+          rustup target add x86_64-unknown-linux-musl --toolchain nightly
+
+      - name: Build OpenWrt x86-64 utility
+        run: cargo build --release --locked --bin clear_vouchers --target x86_64-unknown-linux-musl
+
+      - name: Verify binary
+        run: file target/x86_64-unknown-linux-musl/release/clear_vouchers
+
+      - name: Upload utility
+        uses: actions/upload-artifact@v4
+        with:
+          name: clear-vouchers-openwrt-x86_64
+          path: target/x86_64-unknown-linux-musl/release/clear_vouchers
+          if-no-files-found: error
+          retention-days: 3

@@ -1346,7 +1346,7 @@ pub fn refresh_customer_session_authorization(session_id: &str) -> Result<(), St
         let mut commands = Vec::with_capacity(target_macs.len() * 2);
         for mac in target_macs {
             commands.push(format!(
-                "delete element inet librefi allowed_macs {{ {mac} }}"
+                "destroy element inet librefi allowed_macs {{ {mac} }}"
             ));
             if let Some(timeout) = authorized_macs.get(&mac) {
                 commands.push(format!(

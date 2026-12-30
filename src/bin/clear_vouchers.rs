@@ -1,4 +1,4 @@
-use redb::{Database, TableDefinition};
+use redb::{Database, ReadableTable, TableDefinition};
 use std::error::Error;
 
 const VOUCHERS_TABLE: TableDefinition<&str, &str> =

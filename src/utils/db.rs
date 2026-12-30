@@ -4590,6 +4590,7 @@ mod session_logic_tests {
                 let record = vouchers.get("TESTVOUCHER1").unwrap().unwrap();
                 let mut retail_voucher: Voucher =
                     serde_json::from_str(record.value()).unwrap();
+                drop(record);
                 retail_voucher.max_devices = 2;
                 let encoded = serde_json::to_string(&retail_voucher).unwrap();
                 vouchers.insert("TESTVOUCHER1", encoded.as_str()).unwrap();
@@ -4632,6 +4633,7 @@ mod session_logic_tests {
                 let mut vouchers = write_txn.open_table(VOUCHERS_TABLE).unwrap();
                 let record = vouchers.get(coin_recovery_code.as_str()).unwrap().unwrap();
                 let mut coin_voucher: Voucher = serde_json::from_str(record.value()).unwrap();
+                drop(record);
                 coin_voucher.max_devices = 1;
                 let encoded = serde_json::to_string(&coin_voucher).unwrap();
                 vouchers.insert(coin_recovery_code.as_str(), encoded.as_str()).unwrap();
